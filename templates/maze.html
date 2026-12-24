@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>🌀 Лабиринт</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0a0f1a;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI', sans-serif;
+            touch-action: none;
+        }
+        .game-container {
+            background: #16213e;
+            padding: 20px;
+            border-radius: 30px;
+            box-shadow: 0 10px 0 #0f3460;
+            text-align: center;
+            max-width: 500px;
+            width: 100%;
+        }
+        canvas {
+            background: #1a1a2e;
+            border: 3px solid #e94560;
+            border-radius: 15px;
+            display: block;
+            margin: 0 auto;
+            width: 100%;
+            height: auto;
+            touch-action: none;
+        }
+        .game-panel {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(8px);
+            border-radius: 60px;
+            padding: 8px 16px;
+            margin-bottom: 15px;
+            color: white;
+            border: 1px solid rgba(255, 215, 0, 0.3);
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .info { display: flex; gap: 12px; }
+        .score-box {
+            background: #0b1215;
+            border-radius: 40px;
+            padding: 6px 14px;
+            text-align: center;
+            box-shadow: inset 0 1px 2px rgba(0,0,0,0.5);
+            min-width: 80px;
+        }
+        .score-label {
+            font-size: 11px; letter-spacing: 1px; font-weight: 600;
+            color: #ffd966; text-transform: uppercase;
+        }
+        .score-value {
+            font-size: 20px; font-weight: 800; color: #f5f9ff;
+            line-height: 1; text-shadow: 0 2px 3px black;
+        }
+        .buttons-group { display: flex; gap: 12px; flex-shrink: 0; }
+        .btn {
+            background: radial-gradient(circle at 30% 10%, #ffb347, #ff7e05);
+            border: none; font-weight: bold; font-size: 1.1rem;
+            padding: 8px 18px; border-radius: 60px; color: white;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.4);
+            box-shadow: 0 6px 0 #a34000; transition: 0.07s linear;
+            cursor: pointer; touch-action: manipulation;
+            white-space: nowrap; text-decoration: none; display: inline-block;
+        }
+        .btn:active { transform: translateY(3px); box-shadow: 0 3px 0 #a34000; }
+        .restart-btn { background: radial-gradient(circle at 30% 10%, #6e906b, #42633b); box-shadow: 0 6px 0 #2b4a25; }
+        .exit-btn { background: radial-gradient(circle at 30% 10%, #4a5a3a, #2e3a22); box-shadow: 0 6px 0 #1f2a14; }
+        .sound-btn { background: radial-gradient(circle at 30% 10%, #5c6e7e, #3a4e5e); box-shadow: 0 6px 0 #2a3a4a; }
+        .gyro-btn { background: radial-gradient(circle at 30% 10%, #2ecc71, #27ae60); box-shadow: 0 6px 0 #1e8449; }
+        .gyro-btn.inactive { background: #555; box-shadow: 0 6px 0 #333; }
+        .controls-panel { display: flex; justify-content: center; gap: 10px; margin-top: 15px; }
+        .ctrl-btn {
+            background: #2c3e50; border: 2px solid #ffc107; color: #ffc107;
+            font-size: 24px; width: 50px; height: 50px; border-radius: 15px;
+            cursor: pointer; touch-action: manipulation;
+        }
+        .ctrl-btn:active { background: #ffc107; color: #000; }
+        @media (max-width: 500px) {
+            .btn { font-size: 0.9rem; padding: 6px 12px; }
+        }
+    </style>
+</head>
+<body>
+<div class="game-container">
+    <div class="game-panel">
+        <div class="info">
+            <div class="score-box">
+                <div class="score-label">⏱ Время</div>
+                <div class="score-value" id="timerDisplay">0.0 с</div>
+            </div>
+            <div class="score-box">
+                <div class="score-label">🏆 Лучшее</div>
+                <div class="score-value" id="bestTimeDisplay">—</div>
+            </div>
+        </div>
+        <div class="buttons-group">
+            <button class="btn restart-btn" id="restartBtn">🔄</button>
+            <button class="btn gyro-btn" id="gyroToggleBtn">📳 Гиро</button>
+            <button class="btn sound-btn" id="soundToggleBtn">🔊 ВКЛ</button>
+            <a href="/games" class="btn exit-btn">🚪 ВЫХОД</a>
+        </div>
+    </div>
+    <canvas id="mazeCanvas" width="400" height="400"></canvas>
+    <div class="controls-panel">
+        <button class="ctrl-btn" id="btnUp">▲</button>
+        <button class="ctrl-btn" id="btnDown">▼</button>
+        <button class="ctrl-btn" id="btnLeft">◀</button>
+        <button class="ctrl-btn" id="btnRight">▶</button>
+    </div>
+    <div style="color:#aaa; margin-top:10px; font-size:14px;">
+        📳 Наклоняйте устройство (или используйте кнопки / свайпы)
+    </div>
+</div>
+
+<script>
+    (function() {
+        const canvas = document.getElementById('mazeCanvas');
+        const ctx = canvas.getContext('2d');
+        const timerDisplay = document.getElementById('timerDisplay');
+        const bestTimeDisplay = document.getElementById('bestTimeDisplay');
+
+        const MAZE_SIZE = 15;
+        let cellSize = canvas.width / MAZE_SIZE;
+        let maze = [];
+        let ball = { x: 1, y: 1 };
+        let exit = { x: MAZE_SIZE - 2, y: MAZE_SIZE - 2 };
+        let gameActive = false;
+        let startTime = 0;
+        let timerInterval = null;
+        let bestTime = parseFloat(localStorage.getItem('mazeBest')) || null;
+
+        // Статистика и звук
+        let gameSessionId = null;
+        let audioEnabled = true;
+        const soundBtn = document.getElementById('soundToggleBtn');
+
+        // Гироскоп
+        let gyroEnabled = false;
+        let lastAccelX = 0, lastAccelY = 0;
+        let gyroInterval = null;
+        const gyroBtn = document.getElementById('gyroToggleBtn');
+
+        // ---------- Запрос разрешения гироскопа ----------
+        function requestGyroPermission() {
+            if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+                DeviceMotionEvent.requestPermission()
+                    .then(permissionState => {
+                        if (permissionState === 'granted') {
+                            enableGyro();
+                        } else {
+                            alert('Разрешение на датчики движения не получено.');
+                        }
+                    })
+                    .catch(err => {
+                        console.error('Ошибка запроса разрешения:', err);
+                        alert('Не удалось запросить разрешение гироскопа.');
+                    });
+            } else {
+                enableGyro(); // Android или другой браузер
+            }
+        }
+
+        function enableGyro() {
+            gyroEnabled = true;
+            updateGyroButton();
+            window.addEventListener('devicemotion', handleMotion);
+            startGyroLoop();
+            console.log('Гироскоп активирован');
+        }
+
+        function disableGyro() {
+            gyroEnabled = false;
+            updateGyroButton();
+            window.removeEventListener('devicemotion', handleMotion);
+            stopGyroLoop();
+            console.log('Гироскоп отключён');
+        }
+
+        function updateGyroButton() {
+            if (gyroEnabled) {
+                gyroBtn.textContent = '📳 Гиро';
+                gyroBtn.classList.remove('inactive');
+            } else {
+                gyroBtn.textContent = '📴 Гиро';
+                gyroBtn.classList.add('inactive');
+            }
+        }
+
+        function handleMotion(event) {
+            const accel = event.accelerationIncludingGravity;
+            if (!accel) return;
+            lastAccelX = accel.x || 0;
+            lastAccelY = accel.y || 0;
+        }
+
+        function startGyroLoop() {
+            if (gyroInterval) clearInterval(gyroInterval);
+            gyroInterval = setInterval(() => {
+                if (!gyroEnabled || !gameActive) return;
+                const threshold = 2.2;    // снизили порог для чувствительности
+                let dx = 0, dy = 0;
+
+                if (Math.abs(lastAccelX) > threshold) {
+                    dx = lastAccelX > 0 ? 1 : -1;
+                }
+                if (Math.abs(lastAccelY) > threshold) {
+                    dy = lastAccelY > 0 ? -1 : 1;  // инвертируем, чтобы наклон "от себя" двигал шарик вверх
+                }
+
+                if (dx !== 0 || dy !== 0) {
+                    moveBall(dx, dy);
+                }
+            }, 80); // чаще опрашиваем для плавности
+        }
+
+        function stopGyroLoop() {
+            if (gyroInterval) {
+                clearInterval(gyroInterval);
+                gyroInterval = null;
+            }
+        }
+
+        // Попытка автоматического включения гироскопа при старте
+        if (typeof DeviceMotionEvent !== 'undefined') {
+            if (typeof DeviceMotionEvent.requestPermission === 'function') {
+                // iOS: запросим разрешение при загрузке (может быть заблокировано без клика)
+                // Поэтому вешаем на кнопку, но также можно сразу запросить
+                gyroBtn.addEventListener('click', requestGyroPermission);
+            } else {
+                // Android и другие – включаем сразу
+                enableGyro();
+            }
+        } else {
+            gyroBtn.style.display = 'none'; // устройство не поддерживает
+        }
+
+        // Ручное переключение гироскопа (если уже активирован)
+        gyroBtn.addEventListener('click', function(e) {
+            if (gyroEnabled) {
+                disableGyro();
+            } else {
+                if (typeof DeviceMotionEvent.requestPermission === 'function') {
+                    requestGyroPermission();
+                } else {
+                    enableGyro();
+                }
+            }
+        });
+
+        // ---------- Генерация лабиринта ----------
+        function generateMaze() {
+            const grid = [];
+            for (let row = 0; row < MAZE_SIZE; row++) {
+                grid[row] = [];
+                for (let col = 0; col < MAZE_SIZE; col++) {
+                    grid[row][col] = {
+                        top: true, bottom: true, left: true, right: true,
+                        visited: false
+                    };
+                }
+            }
+
+            const stack = [];
+            const startCell = grid[1][1];
+            startCell.visited = true;
+            stack.push({ row: 1, col: 1 });
+
+            const directions = [
+                { row: -1, col: 0, wall: 'top', opposite: 'bottom' },
+                { row: 1, col: 0, wall: 'bottom', opposite: 'top' },
+                { row: 0, col: -1, wall: 'left', opposite: 'right' },
+                { row: 0, col: 1, wall: 'right', opposite: 'left' }
+            ];
+
+            while (stack.length > 0) {
+                const current = stack[stack.length - 1];
+                const neighbors = [];
+
+                for (const dir of directions) {
+                    const nr = current.row + dir.row;
+                    const nc = current.col + dir.col;
+                    if (nr >= 0 && nr < MAZE_SIZE && nc >= 0 && nc < MAZE_SIZE && !grid[nr][nc].visited) {
+                        neighbors.push({ ...dir, row: nr, col: nc });
+                    }
+                }
+
+                if (neighbors.length > 0) {
+                    const chosen = neighbors[Math.floor(Math.random() * neighbors.length)];
+                    grid[current.row][current.col][chosen.wall] = false;
+                    grid[chosen.row][chosen.col][chosen.opposite] = false;
+                    grid[chosen.row][chosen.col].visited = true;
+                    stack.push({ row: chosen.row, col: chosen.col });
+                } else {
+                    stack.pop();
+                }
+            }
+            return grid;
+        }
+
+        // ---------- Отрисовка ----------
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            cellSize = canvas.width / MAZE_SIZE;
+
+            ctx.strokeStyle = '#e94560';
+            ctx.lineWidth = 2;
+            for (let row = 0; row < MAZE_SIZE; row++) {
+                for (let col = 0; col < MAZE_SIZE; col++) {
+                    const cell = maze[row][col];
+                    const x = col * cellSize;
+                    const y = row * cellSize;
+
+                    if (cell.top) {
+                        ctx.beginPath();
+                        ctx.moveTo(x, y);
+                        ctx.lineTo(x + cellSize, y);
+                        ctx.stroke();
+                    }
+                    if (cell.bottom) {
+                        ctx.beginPath();
+                        ctx.moveTo(x, y + cellSize);
+                        ctx.lineTo(x + cellSize, y + cellSize);
+                        ctx.stroke();
+                    }
+                    if (cell.left) {
+                        ctx.beginPath();
+                        ctx.moveTo(x, y);
+                        ctx.lineTo(x, y + cellSize);
+                        ctx.stroke();
+                    }
+                    if (cell.right) {
+                        ctx.beginPath();
+                        ctx.moveTo(x + cellSize, y);
+                        ctx.lineTo(x + cellSize, y + cellSize);
+                        ctx.stroke();
+                    }
+                }
+            }
+
+            // Выход
+            ctx.fillStyle = 'rgba(231, 76, 60, 0.6)';
+            ctx.fillRect(exit.x * cellSize + 2, exit.y * cellSize + 2, cellSize - 4, cellSize - 4);
+            ctx.fillStyle = '#e74c3c';
+            ctx.font = `${cellSize*0.6}px "Segoe UI"`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('🏁', exit.x * cellSize + cellSize/2, exit.y * cellSize + cellSize/2);
+
+            // Игрок
+            const ballX = ball.x * cellSize + cellSize / 2;
+            const ballY = ball.y * cellSize + cellSize / 2;
+            ctx.beginPath();
+            ctx.arc(ballX, ballY, cellSize * 0.35, 0, Math.PI * 2);
+            ctx.fillStyle = '#2ecc71';
+            ctx.fill();
+            ctx.strokeStyle = '#27ae60';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+
+        // ---------- Движение ----------
+        function moveBall(dx, dy) {
+            if (!gameActive) return;
+            const newX = ball.x + dx;
+            const newY = ball.y + dy;
+            if (newX < 0 || newX >= MAZE_SIZE || newY < 0 || newY >= MAZE_SIZE) return;
+
+            const current = maze[ball.y][ball.x];
+            const target = maze[newY][newX];
+
+            if (dx === 1 && current.right) return;
+            if (dx === -1 && current.left) return;
+            if (dy === 1 && current.bottom) return;
+            if (dy === -1 && current.top) return;
+
+            ball.x = newX;
+            ball.y = newY;
+            draw();
+
+            if (ball.x === exit.x && ball.y === exit.y) {
+                finishGame();
+            }
+        }
+
+        function finishGame() {
+            gameActive = false;
+            clearInterval(timerInterval);
+            stopGyroLoop();
+            const elapsed = (Date.now() - startTime) / 1000;
+            timerDisplay.textContent = elapsed.toFixed(1) + ' с';
+
+            if (bestTime === null || elapsed < bestTime) {
+                bestTime = elapsed;
+                localStorage.setItem('mazeBest', bestTime);
+                bestTimeDisplay.textContent = bestTime.toFixed(1) + ' с';
+            }
+
+            endGameSession();
+            setTimeout(() => alert(`🎉 Лабиринт пройден за ${elapsed.toFixed(1)} секунд!`), 100);
+        }
+
+        // ---------- Статистика ----------
+        async function startGameSession() {
+            try {
+                const res = await fetch('/api/game/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ game_id: 'maze' })
+                });
+                const data = await res.json();
+                gameSessionId = data.session_id;
+            } catch (e) {}
+        }
+        async function endGameSession() {
+            if (!gameSessionId) return;
+            try {
+                await fetch('/api/game/end', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: gameSessionId })
+                });
+                gameSessionId = null;
+            } catch (e) {}
+        }
+
+        // ---------- Звук ----------
+        soundBtn.addEventListener('click', () => {
+            audioEnabled = !audioEnabled;
+            soundBtn.textContent = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
+        });
+
+        // ---------- Управление кнопками ----------
+        document.getElementById('btnUp').addEventListener('click', () => moveBall(0, -1));
+        document.getElementById('btnDown').addEventListener('click', () => moveBall(0, 1));
+        document.getElementById('btnLeft').addEventListener('click', () => moveBall(-1, 0));
+        document.getElementById('btnRight').addEventListener('click', () => moveBall(1, 0));
+
+        window.addEventListener('keydown', (e) => {
+            e.preventDefault();
+            if (!gameActive) return;
+            switch (e.key) {
+                case 'ArrowUp': moveBall(0, -1); break;
+                case 'ArrowDown': moveBall(0, 1); break;
+                case 'ArrowLeft': moveBall(-1, 0); break;
+                case 'ArrowRight': moveBall(1, 0); break;
+            }
+        });
+
+        // Свайпы
+        let touchStartX = 0, touchStartY = 0;
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            if (!gameActive) return;
+            const touch = e.touches[0];
+            touchStartX = touch.clientX;
+            touchStartY = touch.clientY;
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            if (!gameActive) return;
+            const touch = e.changedTouches[0];
+            const dx = touch.clientX - touchStartX;
+            const dy = touch.clientY - touchStartY;
+            if (Math.abs(dx) > Math.abs(dy)) {
+                moveBall(dx > 0 ? 1 : -1, 0);
+            } else if (Math.abs(dy) > Math.abs(dx)) {
+                moveBall(0, dy > 0 ? 1 : -1);
+            }
+        });
+
+        // ---------- Запуск и перезапуск ----------
+        function resetGame() {
+            endGameSession();
+            maze = generateMaze();
+            ball = { x: 1, y: 1 };
+            exit = { x: MAZE_SIZE - 2, y: MAZE_SIZE - 2 };
+            gameActive = true;
+            startTime = Date.now();
+            timerDisplay.textContent = '0.0 с';
+            if (bestTime !== null) bestTimeDisplay.textContent = bestTime.toFixed(1) + ' с';
+            else bestTimeDisplay.textContent = '—';
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                if (gameActive) {
+                    const elapsed = (Date.now() - startTime) / 1000;
+                    timerDisplay.textContent = elapsed.toFixed(1) + ' с';
+                }
+            }, 100);
+            draw();
+            startGameSession();
+        }
+
+        document.getElementById('restartBtn').addEventListener('click', resetGame);
+        window.addEventListener('beforeunload', () => endGameSession());
+
+        window.addEventListener('resize', () => {
+            draw();
+        });
+
+        resetGame();
+    })();
+</script>
+</body>
+</html>

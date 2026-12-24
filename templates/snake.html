@@ -2,45 +2,34 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>🐍 Змейка</title>
     <style>
-        * {
-            user-select: none;
-            -webkit-tap-highlight-color: transparent;
-            touch-action: manipulation;
-        }
         body {
             margin: 0;
             min-height: 100vh;
-            background: linear-gradient(145deg, #0a1f0a 0%, #051505 100%);
+            background: #0a1f0a;
             display: flex;
             justify-content: center;
             align-items: center;
-            font-family: 'Segoe UI', system-ui, sans-serif;
-            padding: 16px;
-            box-sizing: border-box;
+            font-family: 'Segoe UI', sans-serif;
+            touch-action: none;
         }
         .game-container {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 16px;
-            width: 100%;
-            max-width: 480px;
+            text-align: center;
+            background: #1a3a1a;
+            padding: 20px;
+            border-radius: 30px;
+            box-shadow: 0 10px 0 #0a2a0a;
         }
         canvas {
-            width: 100%;
-            height: auto;
-            background: #0a1a0a;
-            border-radius: 36px;
-            box-shadow: 0 20px 35px rgba(0, 0, 0, 0.6), inset 0 1px 2px rgba(255, 255, 255, 0.1);
-            cursor: pointer;
-            touch-action: none;
-            display: block;
-            margin: 0 auto;
+            background: #000;
             border: 3px solid #2e8b57;
+            border-radius: 10px;
+            width: 100%;
+            max-width: 400px;
+            height: auto;
+            touch-action: none;
         }
         .game-panel {
             display: flex;
@@ -50,31 +39,31 @@
             backdrop-filter: blur(8px);
             border-radius: 60px;
             padding: 8px 16px;
-            box-sizing: border-box;
-            border: 1px solid rgba(46, 139, 87, 0.5);
+            margin-bottom: 15px;
+            color: white;
+            border: 1px solid rgba(255, 215, 0, 0.3);
             flex-wrap: wrap;
-            width: 100%;
+            gap: 10px;
         }
-        .score-box, .best-box {
+        .score-box {
             background: #0b1215;
             border-radius: 40px;
             padding: 6px 14px;
             text-align: center;
-            box-shadow: inset 0 1px 2px rgba(0,0,0,0.5), 0 4px 8px rgba(0,0,0,0.2);
-            flex: 1;
+            box-shadow: inset 0 1px 2px rgba(0,0,0,0.5);
             min-width: 80px;
         }
-        .score-label, .best-label {
+        .score-label {
             font-size: 11px;
             letter-spacing: 1px;
             font-weight: 600;
-            color: #9f9;
+            color: #ffd966;
             text-transform: uppercase;
         }
-        .score-value, .best-value {
+        .score-value {
             font-size: 24px;
             font-weight: 800;
-            color: #cfc;
+            color: #f5f9ff;
             line-height: 1;
             text-shadow: 0 2px 3px black;
         }
@@ -83,9 +72,8 @@
             gap: 12px;
             flex-shrink: 0;
         }
-        /* Единый стиль кнопок */
         .btn {
-            background: radial-gradient(circle at 30% 10%, #2e8b57, #1b5e20);
+            background: radial-gradient(circle at 30% 10%, #ffb347, #ff7e05);
             border: none;
             font-weight: bold;
             font-size: 1.1rem;
@@ -94,7 +82,7 @@
             border-radius: 60px;
             color: white;
             text-shadow: 0 1px 2px rgba(0,0,0,0.4);
-            box-shadow: 0 6px 0 #0d3b14;
+            box-shadow: 0 6px 0 #a34000;
             transition: 0.07s linear;
             cursor: pointer;
             touch-action: manipulation;
@@ -104,333 +92,211 @@
             display: inline-block;
             text-align: center;
         }
-        .btn:active {
-            transform: translateY(3px);
-            box-shadow: 0 3px 0 #0d3b14;
-        }
+        .btn:active { transform: translateY(3px); box-shadow: 0 3px 0 #a34000; }
         .restart-btn { background: radial-gradient(circle at 30% 10%, #6e906b, #42633b); box-shadow: 0 6px 0 #2b4a25; }
         .exit-btn { background: radial-gradient(circle at 30% 10%, #4a5a3a, #2e3a22); box-shadow: 0 6px 0 #1f2a14; }
-        .pause-btn { background: radial-gradient(circle at 30% 10%, #7c6e5e, #5c4e3e); box-shadow: 0 6px 0 #3a3028; }
-
-        .controls-hint {
-            font-size: 14px;
-            background: rgba(0,0,0,0.5);
-            padding: 6px 14px;
-            border-radius: 40px;
-            color: #bbb;
-            text-align: center;
-            backdrop-filter: blur(4px);
-            margin-top: 4px;
-        }
-        .touch-panel {
-            display: flex;
-            justify-content: center;
-            gap: 10px;
-            margin-top: 5px;
-            width: 100%;
-        }
-        .touch-btn {
-            background: #0f3460;
-            box-shadow: 0 4px 0 #0a1a2a;
-            padding: 12px 0;
-            flex: 1;
-            font-size: 20px;
-            border-radius: 30px;
-            color: white;
-            border: none;
-            cursor: pointer;
-        }
-        .touch-btn:active {
-            transform: translateY(4px);
-            box-shadow: none;
+        .sound-btn { background: radial-gradient(circle at 30% 10%, #5c6e7e, #3a4e5e); box-shadow: 0 6px 0 #2a3a4a; }
+        .back-link {
+            color: #cfc;
+            margin-top: 15px;
+            display: block;
+            text-decoration: none;
+            font-size: 18px;
         }
     </style>
 </head>
 <body>
 <div class="game-container">
-    <canvas id="gameCanvas" width="400" height="400"></canvas>
-
     <div class="game-panel">
         <div class="score-box">
             <div class="score-label">🍎 СЧЁТ</div>
             <div class="score-value" id="scoreDisplay">0</div>
         </div>
-        <div class="best-box">
-            <div class="best-label">🏆 РЕКОРД</div>
-            <div class="best-value" id="bestDisplay">0</div>
-        </div>
         <div class="buttons-group">
-            <button class="btn pause-btn" id="pauseBtn">⏸</button>
             <button class="btn restart-btn" id="restartBtn">🔄</button>
-            <button class="btn sound-btn" id="soundToggleBtn" title="Включить/выключить звук">🔊 ВКЛ</button>
+            <button class="btn sound-btn" id="soundToggleBtn">🔊 ВКЛ</button>
             <a href="/games" class="btn exit-btn">🚪 ВЫХОД</a>
         </div>
     </div>
-
-    <div class="touch-panel">
-        <button class="touch-btn" id="btnUp">⬆️</button>
-        <button class="touch-btn" id="btnLeft">⬅️</button>
-        <button class="touch-btn" id="btnDown">⬇️</button>
-        <button class="touch-btn" id="btnRight">➡️</button>
-    </div>
-
-    <div class="controls-hint">
-        ←↑↓→ / свайпы / кнопки
-    </div>
+    <canvas id="gameCanvas" width="400" height="400"></canvas>
+    <div class="back-link" id="gameStatus" style="color:#9f9; margin-top:10px;">🐍 Ешь яблоки и расти!</div>
 </div>
-
 <script>
     (function(){
         const canvas = document.getElementById('gameCanvas');
         const ctx = canvas.getContext('2d');
         const scoreSpan = document.getElementById('scoreDisplay');
-        const bestSpan = document.getElementById('bestDisplay');
+        const statusDiv = document.getElementById('gameStatus');
 
         const gridSize = 20;
         const tileCount = canvas.width / gridSize;
 
         let snake = [{x: 10, y: 10}];
-        let direction = {x: 1, y: 0}; // начинаем движение вправо
-        let nextDirection = {x: 1, y: 0};
-        let food = {x: 15, y: 10};
+        let direction = {x: 1, y: 0};  // движение вправо
+        let food = {};
         let score = 0;
-        let highScore = 0;
-        let gameActive = true;
-        let isPaused = false;
-        let gameLoopInterval = null;
+        let gameLoop;
+        let gameActive = false;
 
-        // Загрузка рекорда
-        try {
-            const saved = localStorage.getItem('snakeHighScore');
-            if (saved) highScore = parseInt(saved) || 0;
-        } catch(e) {}
-        bestSpan.textContent = highScore;
+        // Статистика
+        let gameSessionId = null;
 
-        // Убедимся, что еда не на змейке
-        function generateValidFood() {
-            const freeCells = [];
-            // Простой перебор всех клеток
-            for (let i = 0; i < tileCount; i++) {
-                for (let j = 0; j < tileCount; j++) {
-                    if (!snake.some(s => s.x === i && s.y === j)) {
-                        freeCells.push({x: i, y: j});
-                    }
-                }
+        // Звук (заглушка)
+        let audioEnabled = true;
+        let backgroundMusic = null;
+        const soundBtn = document.getElementById('soundToggleBtn');
+
+        // ---------- Статистика ----------
+        async function startGameSession() {
+            try {
+                const res = await fetch('/api/game/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ game_id: 'snake' })
+                });
+                const data = await res.json();
+                gameSessionId = data.session_id;
+            } catch (e) {
+                console.warn('Не удалось начать сессию:', e);
             }
-            if (freeCells.length === 0) {
-                // Победа! Змейка заняла всё поле
-                gameActive = false;
-                return null;
+        }
+
+        async function endGameSession() {
+            if (!gameSessionId) return;
+            try {
+                await fetch('/api/game/end', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: gameSessionId })
+                });
+                gameSessionId = null;
+            } catch (e) {
+                console.warn('Не удалось завершить сессию:', e);
             }
-            const rand = Math.floor(Math.random() * freeCells.length);
-            return freeCells[rand];
+        }
+
+        // ---------- Звук ----------
+        function toggleSound() {
+            audioEnabled = !audioEnabled;
+            soundBtn.textContent = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
+            if (backgroundMusic) {
+                if (audioEnabled) backgroundMusic.play().catch(()=>{});
+                else backgroundMusic.pause();
+            }
+        }
+        soundBtn.addEventListener('click', toggleSound);
+
+        function randomFood() {
+            let pos;
+            do {
+                pos = {
+                    x: Math.floor(Math.random() * tileCount),
+                    y: Math.floor(Math.random() * tileCount)
+                };
+            } while (snake.some(s => s.x === pos.x && s.y === pos.y));
+            return pos;
         }
 
         function draw() {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            
-            // Отрисовка сетки (фон)
-            ctx.fillStyle = '#0a1a0a';
+            ctx.fillStyle = '#000';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            
-            // Еда
-            ctx.fillStyle = '#ff4d4d';
-            ctx.shadowColor = '#ff9999';
-            ctx.shadowBlur = 8;
-            ctx.beginPath();
-            ctx.arc(food.x * gridSize + gridSize/2, food.y * gridSize + gridSize/2, gridSize/2 - 2, 0, 2 * Math.PI);
-            ctx.fill();
-            
-            // Змейка
-            snake.forEach((segment, index) => {
-                const isHead = index === 0;
-                ctx.fillStyle = isHead ? '#8bc34a' : '#4caf50';
-                ctx.shadowBlur = isHead ? 10 : 5;
-                ctx.shadowColor = '#7ccf7c';
-                ctx.fillRect(segment.x * gridSize + 2, segment.y * gridSize + 2, gridSize - 4, gridSize - 4);
-                // Глаза головы
-                if (isHead) {
-                    ctx.fillStyle = '#fff';
-                    ctx.shadowBlur = 0;
-                    const eyeSize = 3;
-                    const offset = 5;
-                    if (direction.x === 1) { // вправо
-                        ctx.fillRect(segment.x * gridSize + gridSize - 8, segment.y * gridSize + 6, eyeSize, eyeSize);
-                        ctx.fillRect(segment.x * gridSize + gridSize - 8, segment.y * gridSize + gridSize - 10, eyeSize, eyeSize);
-                    } else if (direction.x === -1) { // влево
-                        ctx.fillRect(segment.x * gridSize + 4, segment.y * gridSize + 6, eyeSize, eyeSize);
-                        ctx.fillRect(segment.x * gridSize + 4, segment.y * gridSize + gridSize - 10, eyeSize, eyeSize);
-                    } else if (direction.y === 1) { // вниз
-                        ctx.fillRect(segment.x * gridSize + 6, segment.y * gridSize + gridSize - 8, eyeSize, eyeSize);
-                        ctx.fillRect(segment.x * gridSize + gridSize - 10, segment.y * gridSize + gridSize - 8, eyeSize, eyeSize);
-                    } else { // вверх
-                        ctx.fillRect(segment.x * gridSize + 6, segment.y * gridSize + 4, eyeSize, eyeSize);
-                        ctx.fillRect(segment.x * gridSize + gridSize - 10, segment.y * gridSize + 4, eyeSize, eyeSize);
-                    }
-                }
-            });
-            ctx.shadowBlur = 0;
 
-            // Сообщения
-            if (!gameActive) {
-                ctx.fillStyle = 'rgba(0,0,0,0.7)';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.font = 'bold 24px "Segoe UI"';
-                ctx.fillStyle = '#ffd966';
-                ctx.textAlign = 'center';
-                ctx.fillText('ИГРА ОКОНЧЕНА', canvas.width/2, canvas.height/2);
-            } else if (isPaused) {
-                ctx.fillStyle = 'rgba(0,0,0,0.5)';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.font = 'bold 28px "Segoe UI"';
-                ctx.fillStyle = '#cfc';
-                ctx.textAlign = 'center';
-                ctx.fillText('ПАУЗА', canvas.width/2, canvas.height/2);
+            // Еда
+            ctx.fillStyle = '#ff3333';
+            ctx.fillRect(food.x * gridSize, food.y * gridSize, gridSize-2, gridSize-2);
+
+            // Змейка
+            ctx.fillStyle = '#4caf50';
+            for (let segment of snake) {
+                ctx.fillRect(segment.x * gridSize, segment.y * gridSize, gridSize-2, gridSize-2);
             }
+
+            // Голова
+            ctx.fillStyle = '#8bc34a';
+            ctx.fillRect(snake[0].x * gridSize, snake[0].y * gridSize, gridSize-2, gridSize-2);
         }
 
         function update() {
-            if (!gameActive || isPaused) return;
+            if (!gameActive) return;
 
-            // Применяем следующее направление (не может быть противоположным)
-            if ((nextDirection.x !== 0 || nextDirection.y !== 0) &&
-                (direction.x !== -nextDirection.x || direction.y !== -nextDirection.y)) {
-                direction = {...nextDirection};
-            }
-
-            const head = snake[0];
-            const newHead = {
-                x: head.x + direction.x,
-                y: head.y + direction.y
-            };
+            const head = {x: snake[0].x + direction.x, y: snake[0].y + direction.y};
 
             // Проверка столкновения со стенами
-            if (newHead.x < 0 || newHead.x >= tileCount || newHead.y < 0 || newHead.y >= tileCount) {
-                gameActive = false;
-                stopGameLoop();
-                updateHighScore();
-                draw();
+            if (head.x < 0 || head.x >= tileCount || head.y < 0 || head.y >= tileCount) {
+                gameOver();
                 return;
             }
 
-            // Проверка, съели ли еду
-            const isEating = (newHead.x === food.x && newHead.y === food.y);
-
-            // Строим новую змейку
-            let newSnake = [newHead, ...snake];
-            if (!isEating) {
-                newSnake.pop();
-            }
-
-            // Проверка столкновения с собой (голова не должна совпадать с телом)
-            const headCollision = newSnake.slice(1).some(segment => segment.x === newHead.x && segment.y === newHead.y);
-            if (headCollision) {
-                gameActive = false;
-                stopGameLoop();
-                updateHighScore();
-                draw();
-                return;
-            }
-
-            snake = newSnake;
-
-            if (isEating) {
-                score++;
-                scoreSpan.textContent = score;
-                const newFood = generateValidFood();
-                if (newFood) {
-                    food = newFood;
-                } else {
-                    // Победа, поле заполнено
-                    gameActive = false;
-                    stopGameLoop();
-                    updateHighScore();
-                    draw();
+            // Проверка столкновения с собой
+            for (let segment of snake) {
+                if (head.x === segment.x && head.y === segment.y) {
+                    gameOver();
                     return;
                 }
             }
 
+            snake.unshift(head);
+
+            // Съели еду?
+            if (head.x === food.x && head.y === food.y) {
+                score++;
+                scoreSpan.textContent = score;
+                food = randomFood();
+            } else {
+                snake.pop();
+            }
+
             draw();
         }
 
-        function updateHighScore() {
-            if (score > highScore) {
-                highScore = score;
-                bestSpan.textContent = highScore;
-                try {
-                    localStorage.setItem('snakeHighScore', highScore);
-                } catch(e) {}
-            }
+        function gameOver() {
+            gameActive = false;
+            clearInterval(gameLoop);
+            ctx.fillStyle = 'rgba(0,0,0,0.7)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.font = 'bold 24px "Segoe UI"';
+            ctx.fillStyle = '#fff';
+            ctx.textAlign = 'center';
+            ctx.fillText('ИГРА ОКОНЧЕНА', canvas.width/2, canvas.height/2);
+            statusDiv.innerText = '😵 Игра окончена. Нажмите 🔄';
+            endGameSession();
         }
 
-        function stopGameLoop() {
-            if (gameLoopInterval) {
-                clearInterval(gameLoopInterval);
-                gameLoopInterval = null;
+        function changeDirection(newDir) {
+            if (!gameActive) return;
+            // Запрет разворота на 180
+            if ((direction.x === 0 && newDir.x !== 0) || (direction.y === 0 && newDir.y !== 0)) {
+                direction = newDir;
             }
-        }
-
-        function startGameLoop() {
-            if (gameLoopInterval) clearInterval(gameLoopInterval);
-            gameLoopInterval = setInterval(() => update(), 120);
         }
 
         function resetGame() {
-            stopGameLoop();
+            endGameSession();  // завершаем старую сессию
             snake = [{x: 10, y: 10}];
-            direction = {x: 1, y: 0};
-            nextDirection = {x: 1, y: 0};
+            direction = {x: 1, y: 0};  // начальное движение вправо
             score = 0;
             scoreSpan.textContent = '0';
             gameActive = true;
-            isPaused = false;
-            document.getElementById('pauseBtn').textContent = '⏸';
-            
-            food = generateValidFood() || {x: 5, y: 5};
-            // Дополнительная проверка
-            if (!food) {
-                food = {x: 5, y: 5};
-            }
+            food = randomFood();
+            statusDiv.innerText = '🐍 Ешь яблоки и расти!';
             draw();
-            startGameLoop();
+            clearInterval(gameLoop);
+            gameLoop = setInterval(update, 100);
+            startGameSession();
         }
 
-        function togglePause() {
-            if (!gameActive) return;
-            isPaused = !isPaused;
-            document.getElementById('pauseBtn').textContent = isPaused ? '▶' : '⏸';
-            draw();
-        }
-
-        // Управление направлением
-        function setDirection(newDir) {
-            if (!gameActive || isPaused) return;
-            // Нельзя развернуться на 180
-            if (direction.x === -newDir.x && direction.y === -newDir.y) return;
-            nextDirection = newDir;
-        }
-
-        // Обработчики событий
-        document.addEventListener('keydown', (e) => {
-            if (e.key.startsWith('Arrow')) e.preventDefault();
+        // Управление с клавиатуры
+        window.addEventListener('keydown', (e) => {
+            e.preventDefault();
             switch(e.key) {
-                case 'ArrowUp': setDirection({x: 0, y: -1}); break;
-                case 'ArrowDown': setDirection({x: 0, y: 1}); break;
-                case 'ArrowLeft': setDirection({x: -1, y: 0}); break;
-                case 'ArrowRight': setDirection({x: 1, y: 0}); break;
-                case ' ': togglePause(); e.preventDefault(); break;
+                case 'ArrowUp': changeDirection({x: 0, y: -1}); break;
+                case 'ArrowDown': changeDirection({x: 0, y: 1}); break;
+                case 'ArrowLeft': changeDirection({x: -1, y: 0}); break;
+                case 'ArrowRight': changeDirection({x: 1, y: 0}); break;
             }
         });
 
-        // Кнопки интерфейса
-        document.getElementById('btnUp').addEventListener('click', () => setDirection({x: 0, y: -1}));
-        document.getElementById('btnDown').addEventListener('click', () => setDirection({x: 0, y: 1}));
-        document.getElementById('btnLeft').addEventListener('click', () => setDirection({x: -1, y: 0}));
-        document.getElementById('btnRight').addEventListener('click', () => setDirection({x: 1, y: 0}));
-        document.getElementById('restartBtn').addEventListener('click', resetGame);
-        document.getElementById('pauseBtn').addEventListener('click', togglePause);
-
-        // Свайпы
+        // Сенсорное управление (свайпы)
         let touchStartX = 0, touchStartY = 0;
         canvas.addEventListener('touchstart', (e) => {
             e.preventDefault();
@@ -438,54 +304,30 @@
             touchStartX = touch.clientX;
             touchStartY = touch.clientY;
         });
+
         canvas.addEventListener('touchmove', (e) => e.preventDefault());
+
         canvas.addEventListener('touchend', (e) => {
             e.preventDefault();
-            if (!gameActive || isPaused) return;
+            if (!gameActive) return;
             const touch = e.changedTouches[0];
             const dx = touch.clientX - touchStartX;
             const dy = touch.clientY - touchStartY;
             if (Math.abs(dx) > Math.abs(dy)) {
-                setDirection({x: dx > 0 ? 1 : -1, y: 0});
-            } else {
-                setDirection({x: 0, y: dy > 0 ? 1 : -1});
+                changeDirection({x: dx > 0 ? 1 : -1, y: 0});
+            } else if (Math.abs(dy) > Math.abs(dx)) {
+                changeDirection({x: 0, y: dy > 0 ? 1 : -1});
             }
         });
 
-        // Запрет контекстного меню
-        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+        document.getElementById('restartBtn').addEventListener('click', resetGame);
 
-        // Запуск
+        // Завершение сессии при уходе со страницы
+        window.addEventListener('beforeunload', () => endGameSession());
+
+        // Старт
         resetGame();
     })();
-    // --- Аудио (заготовка) ---
-let audioEnabled = false;
-let backgroundMusic = null;
-const soundBtn = document.getElementById('soundToggleBtn');
-
-function initAudio() {
-    // Здесь позже будет создание Audio объекта и загрузка файла
-    // backgroundMusic = new Audio('/static/sounds/game_music.mp3');
-    // backgroundMusic.loop = true;
-}
-
-function toggleSound() {
-    audioEnabled = !audioEnabled;
-    soundBtn.innerHTML = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
-    if (backgroundMusic) {
-        if (audioEnabled) {
-            backgroundMusic.play().catch(e => console.log('Автовоспроизведение заблокировано'));
-        } else {
-            backgroundMusic.pause();
-        }
-    }
-    // Виброотклик (опционально)
-    if (navigator.vibrate) navigator.vibrate(20);
-}
-
-// В обработчике загрузки страницы:
-initAudio();
-soundBtn.addEventListener('click', toggleSound);
 </script>
 </body>
 </html>

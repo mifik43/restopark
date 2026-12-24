@@ -1,6 +1,6 @@
 import os
 from datetime import datetime, timedelta
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for, flash, send_file
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for, flash, send_file, abort
 from flask_migrate import Migrate
 from werkzeug.utils import secure_filename
 from config import Config
@@ -79,6 +79,14 @@ def snake():
 def tetris():
     return render_template('tetris.html')
 
+@app.route('/sudoku')
+def sudoku():
+    return render_template('sudoku.html')
+
+@app.route('/maze')
+def maze():
+    return render_template('maze.html')
+
 # ---------- Камеры ----------
 @app.route('/cameras')
 def cameras_page():
@@ -137,14 +145,15 @@ def api_create_order():
     db.session.flush()
 
     for item_data in cart_items:
-        menu_item = MenuItem.query.get(item_data['id'])
+        menu_item = db.session.get(MenuItem, item_data['id'])
         if not menu_item:
             continue
         order_item = OrderItem(
             order_id=order.id,
             menu_item_id=menu_item.id,
             quantity=item_data['quantity'],
-            price=menu_item.price
+            price=menu_item.price,
+            estimated_time=menu_item.estimated_time  # <-- добавить
         )
         db.session.add(order_item)
         total_price += menu_item.price * item_data['quantity']
@@ -156,7 +165,7 @@ def api_create_order():
 
 @app.route('/api/orders/active')
 def api_active_orders():
-    orders = Order.query.filter(Order.status.in_(['confirmed', 'cooking'])).order_by(Order.created_at.asc()).all()
+    orders = Order.query.filter(Order.status.in_(['confirmed', 'cooking', 'paid'])).order_by(Order.created_at.desc()).all()
     return jsonify([order.to_dict() for order in orders])
 
 @app.route('/api/order/<int:order_id>/status', methods=['POST'])
@@ -289,6 +298,7 @@ def admin_item_add():
     fats = request.form.get('fats', '')
     carbs = request.form.get('carbs', '')
     is_available = bool(request.form.get('is_available'))
+    estimated_time = int(request.form.get('estimated_time', 15))
 
     image_file = request.files.get('image')
     image_path = None
@@ -332,6 +342,7 @@ def admin_item_edit(id):
     item.fats = request.form.get('fats', '')
     item.carbs = request.form.get('carbs', '')
     item.is_available = bool(request.form.get('is_available'))
+    estimated_time = int(request.form.get('estimated_time', 15))
 
     image_file = request.files.get('image')
     if image_file and image_file.filename:
@@ -375,7 +386,6 @@ def admin_orders():
 @app.route('/admin/stats')
 @admin_required
 def admin_stats():
-    # сессии игр сгруппируем для показа
     sessions = GameSession.query.order_by(GameSession.start_time.desc()).limit(100).all()
     return render_template('admin/stats.html', sessions=sessions)
 
@@ -398,75 +408,50 @@ def admin_sales():
     return render_template('admin/dashboard_sales.html')
 
 @app.route('/api/sales/data')
-@admin_required
 def api_sales_data():
-    # Параметры периода (по умолчанию последние 30 дней)
     days = request.args.get('days', 30, type=int)
-    end_date = datetime.utcnow()
-    start_date = end_date - timedelta(days=days)
+    since = datetime.utcnow() - timedelta(days=days)
 
-    # 1. Выручка по дням
-    revenue_query = db.session.query(
-        func.date(Order.created_at).label('date'),
-        func.sum(Order.total_price).label('revenue')
-    ).filter(
-        Order.created_at >= start_date,
-        Order.status.in_(['paid', 'cooking', 'ready', 'completed'])
-    ).group_by(func.date(Order.created_at)).order_by('date').all()
+    # Заказы за период (все статусы, кроме, возможно, отменённых)
+    orders = Order.query.filter(Order.created_at >= since).order_by(Order.created_at.asc()).all()
 
-    revenue_dates = [r.date.strftime('%d.%m') for r in revenue_query]
-    revenue_values = [float(r.revenue) for r in revenue_query]
+    # Группировка по дням
+    daily_revenue = {}
+    for order in orders:
+        day = order.created_at.strftime('%Y-%m-%d')
+        daily_revenue[day] = daily_revenue.get(day, 0) + order.total_price
 
-    # 2. Топ-блюд (по количеству продаж)
-    top_items_query = db.session.query(
-        MenuItem.name,
-        func.sum(OrderItem.quantity).label('total_qty')
-    ).join(OrderItem).join(Order).filter(
-        Order.created_at >= start_date,
-        Order.status.in_(['paid', 'cooking', 'ready', 'completed'])
-    ).group_by(MenuItem.name).order_by(func.sum(OrderItem.quantity).desc()).limit(10).all()
+    # Топ‑10 блюд
+    item_sales = {}
+    for order in orders:
+        for item in order.items:
+            name = item.menu_item.name if item.menu_item else 'Удалённое блюдо'
+            item_sales[name] = item_sales.get(name, 0) + item.quantity
 
-    top_items_names = [item.name for item in top_items_query]
-    top_items_qty = [item.total_qty for item in top_items_query]
-
-    # 3. Средний чек
-    avg_check_query = db.session.query(
-        func.avg(Order.total_price).label('avg_check')
-    ).filter(
-        Order.created_at >= start_date,
-        Order.status.in_(['paid', 'cooking', 'ready', 'completed'])
-    ).scalar()
-    avg_check = round(float(avg_check_query) if avg_check_query else 0, 2)
-
-    # 4. Загруженность кухни (среднее время от confirmed до cooking)
-    cooking_time_query = db.session.query(
-        func.avg(
-            func.julianday(Order.updated_at) - func.julianday(Order.created_at)
-        ).label('avg_minutes')
-    ).filter(
-        Order.created_at >= start_date,
-        Order.status.in_(['cooking', 'ready', 'completed']),
-        Order.updated_at != None
-    ).scalar()
-
-    avg_cooking_time = round(float(cooking_time_query) * 24 * 60, 1) if cooking_time_query else 0  # в минутах
+    top_items = sorted(item_sales.items(), key=lambda x: x[1], reverse=True)[:10]
 
     # Общая статистика
-    total_orders = Order.query.filter(Order.created_at >= start_date).count()
-    total_revenue = db.session.query(func.sum(Order.total_price)).filter(
-        Order.created_at >= start_date,
-        Order.status.in_(['paid', 'cooking', 'ready', 'completed'])
-    ).scalar() or 0
+    total_orders = len(orders)
+    total_revenue = sum(o.total_price for o in orders)
+    avg_check = total_revenue / total_orders if total_orders > 0 else 0
+
+    # Среднее время приготовления (для заказов, которые были завершены)
+    completed_orders = [o for o in orders if o.status in ('completed', 'ready')]
+    total_cooking_time = 0
+    count_cooking = 0
+    for o in completed_orders:
+        if o.updated_at and o.created_at:
+            total_cooking_time += (o.updated_at - o.created_at).total_seconds()
+            count_cooking += 1
+    avg_cooking_time = total_cooking_time / count_cooking if count_cooking > 0 else 0
 
     return jsonify({
-        'revenue_dates': revenue_dates,
-        'revenue_values': revenue_values,
-        'top_items_names': top_items_names,
-        'top_items_qty': top_items_qty,
-        'avg_check': avg_check,
-        'avg_cooking_time': avg_cooking_time,
+        'daily_revenue': daily_revenue,
+        'top_items': top_items,
         'total_orders': total_orders,
-        'total_revenue': float(total_revenue)
+        'total_revenue': total_revenue,
+        'avg_check': avg_check,
+        'avg_cooking_time': avg_cooking_time
     })
 
 @app.route('/api/game/end', methods=['POST'])
@@ -481,6 +466,28 @@ def api_game_end():
         db.session.commit()
     return jsonify({'status': 'ok'})
 
+@app.route('/api/stats/games')
+def api_stats_games():
+    from sqlalchemy import func
+    sessions = db.session.query(
+        GameSession.game_id,
+        func.count(GameSession.id).label('count'),
+        func.sum(
+            (func.julianday(GameSession.end_time) - func.julianday(GameSession.start_time)) * 86400
+        ).label('total_seconds')
+    ).filter(GameSession.end_time != None).group_by(GameSession.game_id).all()
+
+    data = {}
+    for game_id, count, total_seconds in sessions:
+        total_seconds = total_seconds or 0
+        avg_seconds = total_seconds / count if count > 0 else 0
+        data[game_id] = {
+            'count': count,
+            'total_seconds': round(total_seconds, 2),
+            'avg_seconds': round(avg_seconds, 2)
+        }
+    return jsonify(data)
+
 @app.route('/kitchen-admin')
 def kitchen_admin():
     return render_template('kitchen.html')
@@ -490,7 +497,7 @@ def init_db():
     db.create_all()
     print("Database initialized.")
 
-@app.route('/api/help/request', methods=['POST'])
+@app.route('/api/help-request', methods=['POST'])
 def api_help_request():
     data = request.get_json()
     table = data.get('table', '')
@@ -499,7 +506,7 @@ def api_help_request():
     db.session.commit()
     return jsonify({'status': 'ok'})
 
-@app.route('/api/help/requests/active')
+@app.route('/api/help-requests/active')
 def api_help_requests_active():
     requests = HelpRequest.query.filter_by(resolved=False).order_by(HelpRequest.created_at.desc()).all()
     return jsonify([{
@@ -508,9 +515,11 @@ def api_help_requests_active():
         'created_at': r.created_at.isoformat()
     } for r in requests])
 
-@app.route('/api/help/request/<int:id>/resolve', methods=['POST'])
+@app.route('/api/help-request/<int:id>/resolve', methods=['POST'])
 def api_help_request_resolve(id):
-    req = HelpRequest.query.get_or_404(id)
+    req = db.session.get(HelpRequest, id)
+    if not req:
+        abort(404)
     req.resolved = True
     db.session.commit()
     return jsonify({'status': 'ok'})
@@ -590,13 +599,25 @@ def admin_orders_export_print():
 @app.route('/admin/order/<int:id>/print')
 @admin_required
 def admin_print_receipt(id):
-    order = Order.query.get_or_404(id)
+    order = db.session.get(Order, id)
+    if not order:
+        abort(404)
     try:
-        # Здесь будет вызов печати (пока имитация)
-        flash(f'Чек для заказа {order.order_number} отправлен на печать', 'success')
+        from printer import print_receipt
+        print_receipt(order)
+        flash('Чек отправлен на печать', 'success')
     except Exception as e:
         flash(f'Ошибка печати: {e}', 'danger')
     return redirect(url_for('admin_orders'))
+
+
+
+#################################################
+######-----для официантов------##################
+#################################################
+@app.route('/waiter')
+def waiter_page():
+    return render_template('waiter.html')
 
 if __name__ == '__main__':
     app.run(debug=True, host='0.0.0.0', port=5000)

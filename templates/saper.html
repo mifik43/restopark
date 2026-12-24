@@ -106,6 +106,7 @@
         }
         .restart-btn { background: radial-gradient(circle at 30% 10%, #6e906b, #42633b); box-shadow: 0 6px 0 #2b4a25; }
         .exit-btn { background: radial-gradient(circle at 30% 10%, #4a5a3a, #2e3a22); box-shadow: 0 6px 0 #1f2a14; }
+        .sound-btn { background: radial-gradient(circle at 30% 10%, #5c6e7e, #3a4e5e); box-shadow: 0 6px 0 #2a3a4a; }
 
         .status {
             background: #1f2a18;
@@ -220,7 +221,7 @@
                 <option value="hard">🔥 16x16</option>
             </select>
             <button class="btn restart-btn" id="reset-game">🔄</button>
-            <button class="btn sound-btn" id="soundToggleBtn" title="Включить/выключить звук">🔊 ВКЛ</button>
+            <button class="btn sound-btn" id="soundToggleBtn">🔊 ВКЛ</button>
             <a href="/games" class="btn exit-btn">🚪 ВЫХОД</a>
         </div>
     </div>
@@ -250,6 +251,15 @@
     let currentHealth = MAX_HEALTH;
     let winFlag = false;
     
+    // Статистика
+    let gameSessionId = null;
+    let gameStarted = false;
+
+    // Звук (заглушка)
+    let audioEnabled = true;
+    let backgroundMusic = null; // new Audio('/static/sounds/saper.mp3')
+    const soundBtn = document.getElementById('soundToggleBtn');
+    
     const gridContainer = document.getElementById('grid-container');
     const flytrapCounterSpan = document.getElementById('flytrap-counter');
     const healthDisplaySpan = document.getElementById('health-display');
@@ -259,6 +269,50 @@
     
     let touchTimer = null;
     let currentTouchTarget = null;
+    
+    // ---------- Статистика ----------
+    async function startGameSession() {
+        if (gameStarted) return;
+        gameStarted = true;
+        try {
+            const res = await fetch('/api/game/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ game_id: 'saper' })
+            });
+            const data = await res.json();
+            gameSessionId = data.session_id;
+        } catch (e) {
+            console.warn('Не удалось начать сессию:', e);
+        }
+    }
+
+    async function endGameSession() {
+        if (!gameSessionId) return;
+        try {
+            await fetch('/api/game/end', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session_id: gameSessionId })
+            });
+            gameSessionId = null;
+        } catch (e) {
+            console.warn('Не удалось завершить сессию:', e);
+        } finally {
+            gameStarted = false;
+        }
+    }
+
+    // ---------- Звук ----------
+    function toggleSound() {
+        audioEnabled = !audioEnabled;
+        soundBtn.textContent = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
+        if (backgroundMusic) {
+            if (audioEnabled) backgroundMusic.play().catch(()=>{});
+            else backgroundMusic.pause();
+        }
+    }
+    soundBtn.addEventListener('click', toggleSound);
     
     function updateFlytrapsCount() {
         const flaggedCount = board.flat().filter(cell => cell.flagged).length;
@@ -452,6 +506,7 @@
             gameStatusSpan.style.color = '#f7e05e';
             revealAllForWinLose(false);
             renderGrid();
+            endGameSession();
             return true;
         }
         return false;
@@ -464,6 +519,7 @@
         gameStatusSpan.style.color = '#ff8866';
         revealAllForWinLose(true);
         renderGrid();
+        endGameSession();
     }
     
     function revealAllForWinLose(showAll = true) {
@@ -547,6 +603,7 @@
     }
     
     function resetAndNewGame() {
+        endGameSession();  // завершаем предыдущую сессию
         applyDifficulty();
         gameActive = true;
         winFlag = false;
@@ -556,6 +613,7 @@
         gameStatusSpan.innerText = '🌿 ИГРА';
         gameStatusSpan.style.color = '#d8d0a8';
         updateUIStats();
+        startGameSession();
     }
     
     difficultySelect.addEventListener('change', () => {
@@ -564,6 +622,9 @@
     });
     resetBtn.addEventListener('click', resetAndNewGame);
     
+    // Завершение сессии при уходе со страницы
+    window.addEventListener('beforeunload', () => endGameSession());
+    
     applyDifficulty();
     initBoard();
     gameActive = true;
@@ -571,34 +632,7 @@
     currentHealth = MAX_HEALTH;
     renderGrid();
     updateUIStats();
-    // --- Аудио (заготовка) ---
-let audioEnabled = false;
-let backgroundMusic = null;
-const soundBtn = document.getElementById('soundToggleBtn');
-
-function initAudio() {
-    // Здесь позже будет создание Audio объекта и загрузка файла
-    // backgroundMusic = new Audio('/static/sounds/game_music.mp3');
-    // backgroundMusic.loop = true;
-}
-
-function toggleSound() {
-    audioEnabled = !audioEnabled;
-    soundBtn.innerHTML = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
-    if (backgroundMusic) {
-        if (audioEnabled) {
-            backgroundMusic.play().catch(e => console.log('Автовоспроизведение заблокировано'));
-        } else {
-            backgroundMusic.pause();
-        }
-    }
-    // Виброотклик (опционально)
-    if (navigator.vibrate) navigator.vibrate(20);
-}
-
-// В обработчике загрузки страницы:
-initAudio();
-soundBtn.addEventListener('click', toggleSound);
+    startGameSession();
 </script>
 </body>
 </html>

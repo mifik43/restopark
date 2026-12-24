@@ -31,56 +31,126 @@
             height: auto;
             touch-action: none;
         }
-        .info {
+        .game-panel {
             display: flex;
             justify-content: space-between;
-            color: #f5f5f5;
-            margin: 10px 0;
-            font-size: 20px;
-        }
-        button {
-            background: #e94560;
-            border: none;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(8px);
+            border-radius: 60px;
+            padding: 8px 16px;
+            margin-bottom: 15px;
             color: white;
-            font-size: 18px;
-            padding: 12px 20px;
+            border: 1px solid rgba(255, 215, 0, 0.3);
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .info {
+            display: flex;
+            gap: 12px;
+        }
+        .score-box {
+            background: #0b1215;
             border-radius: 40px;
+            padding: 6px 14px;
+            text-align: center;
+            box-shadow: inset 0 1px 2px rgba(0,0,0,0.5);
+            min-width: 80px;
+        }
+        .score-label {
+            font-size: 11px;
+            letter-spacing: 1px;
+            font-weight: 600;
+            color: #ffd966;
+            text-transform: uppercase;
+        }
+        .score-value {
+            font-size: 24px;
+            font-weight: 800;
+            color: #f5f9ff;
+            line-height: 1;
+            text-shadow: 0 2px 3px black;
+        }
+        .buttons-group {
+            display: flex;
+            gap: 12px;
+            flex-shrink: 0;
+        }
+        .btn {
+            background: radial-gradient(circle at 30% 10%, #ffb347, #ff7e05);
+            border: none;
             font-weight: bold;
-            box-shadow: 0 5px 0 #b0304a;
-            transition: 0.1s;
+            font-size: 1.1rem;
+            font-family: inherit;
+            padding: 8px 18px;
+            border-radius: 60px;
+            color: white;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.4);
+            box-shadow: 0 6px 0 #a34000;
+            transition: 0.07s linear;
             cursor: pointer;
-            margin-top: 10px;
+            touch-action: manipulation;
+            letter-spacing: 1px;
+            white-space: nowrap;
+            text-decoration: none;
+            display: inline-block;
+            text-align: center;
         }
-        button:active {
-            transform: translateY(5px);
-            box-shadow: none;
+        .btn:active { transform: translateY(3px); box-shadow: 0 3px 0 #a34000; }
+        .restart-btn { background: radial-gradient(circle at 30% 10%, #6e906b, #42633b); box-shadow: 0 6px 0 #2b4a25; }
+        .exit-btn { background: radial-gradient(circle at 30% 10%, #4a5a3a, #2e3a22); box-shadow: 0 6px 0 #1f2a14; }
+        .sound-btn { background: radial-gradient(circle at 30% 10%, #5c6e7e, #3a4e5e); box-shadow: 0 6px 0 #2a3a4a; }
+        .touch-panel {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 15px;
+            flex-wrap: wrap;
         }
+        .touch-btn {
+            background: radial-gradient(circle at 30% 10%, #0f3460, #0a1a2a);
+            border: none;
+            font-weight: bold;
+            font-size: 1.2rem;
+            font-family: inherit;
+            padding: 12px 0;
+            border-radius: 60px;
+            color: white;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.4);
+            box-shadow: 0 6px 0 #060d1a;
+            transition: 0.07s linear;
+            cursor: pointer;
+            touch-action: manipulation;
+            flex: 1;
+            min-width: 60px;
+        }
+        .touch-btn:active { transform: translateY(3px); box-shadow: 0 3px 0 #060d1a; }
         .back-link {
             color: #ccc;
             margin-top: 15px;
             display: block;
             text-decoration: none;
         }
-        .touch-panel {
-            display: flex;
-            justify-content: center;
-            gap: 10px;
-            margin-top: 15px;
-        }
-        .touch-btn {
-            background: #0f3460;
-            box-shadow: 0 4px 0 #0a1a2a;
-            padding: 15px 0;
-            flex: 1;
-            font-size: 24px;
-        }
     </style>
 </head>
 <body>
 <div class="game-container">
-    <div class="info">
-        <span>🎯 <span id="scoreDisplay">0</span></span>
-        <span>📊 <span id="linesDisplay">0</span></span>
+    <div class="game-panel">
+        <div class="info">
+            <div class="score-box">
+                <div class="score-label">🎯 ОЧКИ</div>
+                <div class="score-value" id="scoreDisplay">0</div>
+            </div>
+            <div class="score-box">
+                <div class="score-label">📊 ЛИНИИ</div>
+                <div class="score-value" id="linesDisplay">0</div>
+            </div>
+        </div>
+        <div class="buttons-group">
+            <button class="btn restart-btn" id="restartBtn">🔄</button>
+            <button class="btn sound-btn" id="soundToggleBtn">🔊 ВКЛ</button>
+            <a href="/games" class="btn exit-btn">🚪 ВЫХОД</a>
+        </div>
     </div>
     <canvas id="gameCanvas" width="300" height="600"></canvas>
     <div class="touch-panel">
@@ -89,9 +159,6 @@
         <button class="touch-btn" id="rotateBtn">↻</button>
         <button class="touch-btn" id="hardDropBtn">⬇⬇</button>
     </div>
-    <button id="restartBtn">🔄 Новая игра</button>
-    <button class="btn sound-btn" id="soundToggleBtn" title="Включить/выключить звук">🔊 ВКЛ</button>
-    <a href="/games" class="back-link">← К списку игр</a>
 </div>
 <script>
     (function(){
@@ -105,8 +172,16 @@
 
         let board = Array(ROWS).fill().map(() => Array(COLS).fill(0));
         let score = 0, lines = 0;
-        let gameActive = true;
+        let gameActive = false;
         let gameLoop;
+
+        // Статистика
+        let gameSessionId = null;
+
+        // Звук (заглушка)
+        let audioEnabled = true;
+        let backgroundMusic = null; // new Audio('/static/sounds/tetris.mp3')
+        const soundBtn = document.getElementById('soundToggleBtn');
 
         const PIECES = [
             { shape: [[1,1,1,1]], color: '#00f0f0' }, // I
@@ -121,6 +196,46 @@
         let currentPiece = null;
         let pieceX = 0, pieceY = 0;
 
+        // ---------- Статистика ----------
+        async function startGameSession() {
+            try {
+                const res = await fetch('/api/game/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ game_id: 'tetris' })
+                });
+                const data = await res.json();
+                gameSessionId = data.session_id;
+            } catch (e) {
+                console.warn('Не удалось начать сессию:', e);
+            }
+        }
+
+        async function endGameSession() {
+            if (!gameSessionId) return;
+            try {
+                await fetch('/api/game/end', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: gameSessionId })
+                });
+                gameSessionId = null;
+            } catch (e) {
+                console.warn('Не удалось завершить сессию:', e);
+            }
+        }
+
+        // ---------- Звук ----------
+        function toggleSound() {
+            audioEnabled = !audioEnabled;
+            soundBtn.textContent = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
+            if (backgroundMusic) {
+                if (audioEnabled) backgroundMusic.play().catch(()=>{});
+                else backgroundMusic.pause();
+            }
+        }
+        soundBtn.addEventListener('click', toggleSound);
+
         function spawnPiece() {
             const idx = Math.floor(Math.random() * PIECES.length);
             currentPiece = {
@@ -132,7 +247,8 @@
             if (collision()) {
                 gameActive = false;
                 clearInterval(gameLoop);
-                alert('Игра окончена!');
+                endGameSession();
+                drawGameOver();
             }
         }
 
@@ -238,6 +354,17 @@
             }
         }
 
+        function drawGameOver() {
+            ctx.fillStyle = 'rgba(0,0,0,0.7)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.font = 'bold 24px "Segoe UI"';
+            ctx.fillStyle = '#fff';
+            ctx.textAlign = 'center';
+            ctx.fillText('ИГРА ОКОНЧЕНА', canvas.width/2, canvas.height/2);
+            ctx.font = '16px "Segoe UI"';
+            ctx.fillText('Нажмите 🔄', canvas.width/2, canvas.height/2 + 40);
+        }
+
         function updateUI() {
             scoreSpan.textContent = score;
             linesSpan.textContent = lines;
@@ -250,6 +377,7 @@
         }
 
         function resetGame() {
+            endGameSession();  // завершаем старую сессию
             board = Array(ROWS).fill().map(() => Array(COLS).fill(0));
             score = 0;
             lines = 0;
@@ -259,16 +387,18 @@
             draw();
             clearInterval(gameLoop);
             gameLoop = setInterval(gameStep, 400);
+            startGameSession();
         }
 
         // Управление
-        document.getElementById('moveLeft').addEventListener('click', () => { movePiece(-1, 0); draw(); });
-        document.getElementById('moveRight').addEventListener('click', () => { movePiece(1, 0); draw(); });
-        document.getElementById('rotateBtn').addEventListener('click', () => { rotatePiece(); draw(); });
-        document.getElementById('hardDropBtn').addEventListener('click', () => { hardDrop(); draw(); });
+        document.getElementById('moveLeft').addEventListener('click', () => { if (gameActive) { movePiece(-1, 0); draw(); } });
+        document.getElementById('moveRight').addEventListener('click', () => { if (gameActive) { movePiece(1, 0); draw(); } });
+        document.getElementById('rotateBtn').addEventListener('click', () => { if (gameActive) { rotatePiece(); draw(); } });
+        document.getElementById('hardDropBtn').addEventListener('click', () => { if (gameActive) { hardDrop(); draw(); } });
         document.getElementById('restartBtn').addEventListener('click', resetGame);
 
         window.addEventListener('keydown', (e) => {
+            if (!gameActive) return;
             e.preventDefault();
             switch(e.key) {
                 case 'ArrowLeft': movePiece(-1, 0); draw(); break;
@@ -279,60 +409,12 @@
             }
         });
 
-        // Сенсорные свайпы (опционально)
-        let touchStartX = 0, touchStartY = 0;
-        canvas.addEventListener('touchstart', (e) => {
-            e.preventDefault();
-            const touch = e.touches[0];
-            touchStartX = touch.clientX;
-            touchStartY = touch.clientY;
-        });
-        canvas.addEventListener('touchmove', (e) => e.preventDefault());
-        canvas.addEventListener('touchend', (e) => {
-            e.preventDefault();
-            const touch = e.changedTouches[0];
-            const dx = touch.clientX - touchStartX;
-            const dy = touch.clientY - touchStartY;
-            if (Math.abs(dx) > Math.abs(dy)) {
-                movePiece(dx > 0 ? 1 : -1, 0);
-            } else if (dy > 50) {
-                movePiece(0, 1);
-            } else if (dy < -50) {
-                rotatePiece();
-            }
-            draw();
-        });
+        // Завершение сессии при уходе со страницы
+        window.addEventListener('beforeunload', () => endGameSession());
 
+        // Старт
         resetGame();
     })();
-    // --- Аудио (заготовка) ---
-let audioEnabled = false;
-let backgroundMusic = null;
-const soundBtn = document.getElementById('soundToggleBtn');
-
-function initAudio() {
-    // Здесь позже будет создание Audio объекта и загрузка файла
-    // backgroundMusic = new Audio('/static/sounds/game_music.mp3');
-    // backgroundMusic.loop = true;
-}
-
-function toggleSound() {
-    audioEnabled = !audioEnabled;
-    soundBtn.innerHTML = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
-    if (backgroundMusic) {
-        if (audioEnabled) {
-            backgroundMusic.play().catch(e => console.log('Автовоспроизведение заблокировано'));
-        } else {
-            backgroundMusic.pause();
-        }
-    }
-    // Виброотклик (опционально)
-    if (navigator.vibrate) navigator.vibrate(20);
-}
-
-// В обработчике загрузки страницы:
-initAudio();
-soundBtn.addEventListener('click', toggleSound);
 </script>
 </body>
 </html>

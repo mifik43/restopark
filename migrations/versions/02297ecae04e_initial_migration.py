@@ -1,8 +1,8 @@
 """Initial migration
 
-Revision ID: b2756b89d0bd
+Revision ID: 02297ecae04e
 Revises: 
-Create Date: 2026-05-04 14:10:28.613478
+Create Date: 2026-05-14 12:50:39.896228
 
 """
 from alembic import op
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision = 'b2756b89d0bd'
+revision = '02297ecae04e'
 down_revision = None
 branch_labels = None
 depends_on = None
@@ -33,6 +33,13 @@ def upgrade():
     sa.Column('game_id', sa.String(length=50), nullable=False),
     sa.Column('start_time', sa.DateTime(), nullable=True),
     sa.Column('end_time', sa.DateTime(), nullable=True),
+    sa.PrimaryKeyConstraint('id')
+    )
+    op.create_table('help_requests',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('table_number', sa.String(length=20), nullable=True),
+    sa.Column('created_at', sa.DateTime(), nullable=True),
+    sa.Column('resolved', sa.Boolean(), nullable=True),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_table('orders',
@@ -88,6 +95,7 @@ def downgrade():
     op.drop_table('order_items')
     op.drop_table('menu_items')
     op.drop_table('orders')
+    op.drop_table('help_requests')
     op.drop_table('game_sessions')
     op.drop_table('categories')
     # ### end Alembic commands ###

@@ -7,10 +7,68 @@
     <title>RESTOPARK — Меню</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <style>
+        :root {
+            --bg-color: #f8f8f8;
+            --text-color: #333;
+            --card-bg: white;
+            --header-bg: #1a1a1a;
+            --nav-bg: white;
+            --nav-text: #333;
+            --border-color: #e0e0e0;
+            --btn-bg: #e0e0e0;
+            --cart-modal-bg: white;
+        }
+        body.dark-mode {
+            --bg-color: #1a1a1a;
+            --text-color: #f0f0f0;
+            --card-bg: #2c2c3e;
+            --header-bg: #0d0d0d;
+            --nav-bg: #111;
+            --nav-text: #ccc;
+            --border-color: #444;
+            --btn-bg: #444;
+            --cart-modal-bg: #2c2c3e;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+        }
+        header {
+            background-color: var(--header-bg);
+        }
+        nav {
+            background-color: var(--nav-bg);
+            border-bottom: 1px solid var(--border-color);
+        }
+        .category-nav a {
+            color: var(--nav-text);
+        }
+        .menu-card {
+            background-color: var(--card-bg);
+        }
+        .cart-content {
+            background-color: var(--cart-modal-bg);
+            color: var(--text-color);
+        }
+        .cart-item {
+            border-bottom: 1px solid var(--border-color);
+        }
+        .cart-checkout {
+            background-color: #d32f2f;
+        }
+        .add-to-cart {
+            background-color: var(--btn-bg);
+            color: var(--text-color);
+        }
+        .theme-btn {
+            color: #ffc107;
+            text-decoration: none;
+            font-size: 1.5rem;
+            margin-left: 10px;
+            cursor: pointer;
+        }
         .category-nav a { font-size: clamp(13px, 2vw, 15px); padding: 8px 14px; }
         .menu-grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
         @media (max-width: 600px) {
@@ -20,16 +78,16 @@
         }
         .cart-modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; justify-content: center; align-items: center; padding: 16px; }
         .cart-modal.active { display: flex; }
-        .cart-content { background: white; width: 100%; max-width: 600px; max-height: 80vh; border-radius: 12px; padding: 24px; overflow-y: auto; }
+        .cart-content { width: 100%; max-width: 600px; max-height: 80vh; border-radius: 12px; padding: 24px; overflow-y: auto; }
         .cart-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
         .close-cart { background: none; border: none; font-size: 28px; cursor: pointer; }
-        .cart-item { display: flex; align-items: center; padding: 10px 0; border-bottom: 1px solid #eee; gap: 10px; flex-wrap: wrap; }
+        .cart-item { display: flex; align-items: center; padding: 10px 0; gap: 10px; flex-wrap: wrap; }
         .cart-item-info { flex: 1; min-width: 140px; }
         .cart-item-controls { display: flex; align-items: center; gap: 8px; }
         .cart-item-controls button { width: 36px; height: 36px; font-size: 20px; border-radius: 50%; border: 2px solid #ccc; background: white; }
         .cart-item-total { min-width: 80px; text-align: right; font-weight: bold; }
         .cart-actions { margin-top: 20px; text-align: right; }
-        .cart-checkout { background: #d32f2f; color: white; padding: 14px 24px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; width: 100%; font-size: 1.1rem; }
+        .cart-checkout { color: white; padding: 14px 24px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; width: 100%; font-size: 1.1rem; }
         .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #333; color: white; padding: 16px 24px; border-radius: 8px; z-index: 2000; opacity: 0; transition: opacity 0.3s; font-size: 16px; }
         .toast.show { opacity: 1; }
         .image-modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); z-index: 3000; justify-content: center; align-items: center; padding: 20px; }
@@ -37,7 +95,39 @@
         .image-modal-content { position: relative; max-width: 90%; max-height: 90%; }
         .image-modal-content img { max-width: 100%; max-height: 90vh; border-radius: 12px; box-shadow: 0 10px 40px rgba(0,0,0,0.5); }
         .close-image-modal { position: absolute; top: -30px; right: 0; background: none; border: none; color: white; font-size: 36px; cursor: pointer; }
-        .help-btn { color: #ffc107; text-decoration: none; font-weight: bold; padding: 8px 16px; border: 2px solid #ffc107; border-radius: 30px; margin-left: 10px; display: inline-block; }
+
+        /* Кнопка "Вызвать официанта" */
+        .call-waiter-btn {
+            display: block;
+            width: 100%;
+            max-width: 400px;
+            margin: 30px auto;
+            padding: 16px;
+            background: #ffc107;
+            color: #000;
+            font-weight: bold;
+            font-size: 1.2rem;
+            border: none;
+            border-radius: 50px;
+            box-shadow: 0 6px 0 #b38b00;
+            cursor: pointer;
+            transition: 0.1s;
+        }
+        .call-waiter-btn:active {
+            transform: translateY(3px);
+            box-shadow: 0 3px 0 #b38b00;
+        }
+        @media (max-width: 768px) {
+            .call-waiter-btn {
+                position: fixed;
+                bottom: 20px;
+                left: 50%;
+                transform: translateX(-50%);
+                z-index: 999;
+                margin: 0;
+                width: 80%;
+            }
+        }
     </style>
 </head>
 <body>
@@ -67,11 +157,11 @@
             </div>
             <div class="nav-right">
                 <a href="/" class="back-home"><i class="fas fa-arrow-left"></i><span>Назад</span></a>
-                <a href="#" class="help-btn" id="helpBtn" onclick="openHelpModal()">🆘 Нужна помощь</a>
                 <div class="cart-icon" id="cartIcon">
                     <i class="fas fa-shopping-cart"></i>
                     <span class="cart-count" id="cartCount">0</span>
                 </div>
+                <a href="#" class="theme-btn" id="themeToggleBtn" onclick="toggleTheme()">🌓</a>
             </div>
         </div>
     </nav>
@@ -170,6 +260,11 @@
         {% endfor %}
     </main>
 
+    <!-- Кнопка вызова официанта (внизу) -->
+    <button class="call-waiter-btn" id="callWaiterBtn" onclick="openHelpModal()">
+        🧑‍🍳 Вызвать официанта
+    </button>
+
     <!-- Footer -->
     <footer>
         <div class="container">
@@ -182,7 +277,7 @@
         </div>
     </footer>
 
-    <!-- Модальное окно "Нужна помощь" -->
+    <!-- Модальное окно "Вызвать официанта" -->
     <div class="cart-modal" id="helpModal">
         <div class="cart-content">
             <div class="cart-header">
@@ -199,21 +294,6 @@
         </div>
     </div>
 
-    <!-- Корзина -->
-    <div class="cart-modal" id="cartModal">
-        <div class="cart-content">
-            <div class="cart-header">
-                <h2>Ваш заказ</h2>
-                <button class="close-cart" onclick="closeCart()">&times;</button>
-            </div>
-            <div class="cart-items" id="cartItems"></div>
-            <div class="cart-total">Итого: <span id="cartTotal">0</span> ₽</div>
-            <div class="cart-actions">
-                <button class="cart-checkout" id="checkoutBtn" style="display:none;" onclick="submitOrder()">Оплатить</button>
-            </div>
-        </div>
-    </div>
-
     <!-- Модальное окно для увеличенного изображения -->
     <div class="image-modal" id="imageModal">
         <div class="image-modal-content">
@@ -225,6 +305,20 @@
     <div class="toast" id="toast"></div>
 
     <script>
+        // --- Тема ---
+        function toggleTheme() {
+            document.body.classList.toggle('dark-mode');
+            const isDark = document.body.classList.contains('dark-mode');
+            localStorage.setItem('theme', isDark ? 'dark' : 'light');
+            document.getElementById('themeToggleBtn').textContent = isDark ? '☀️' : '🌓';
+        }
+        (function() {
+            if (localStorage.getItem('theme') === 'dark') {
+                document.body.classList.add('dark-mode');
+                document.getElementById('themeToggleBtn').textContent = '☀️';
+            }
+        })();
+
         // --- Навигация ---
         function showCategory(slug) {
             document.querySelectorAll('.category-section').forEach(s => s.classList.remove('active'));
@@ -335,15 +429,43 @@
             if (item.quantity <= 0) removeFromCart(id);
             else { saveCart(); updateCartCount(); renderCart(); }
         }
+
         function renderCart() {
+            let cartModal = document.getElementById('cartModal');
+            if (!cartModal) {
+                cartModal = document.createElement('div');
+                cartModal.className = 'cart-modal';
+                cartModal.id = 'cartModal';
+                cartModal.innerHTML = `
+                    <div class="cart-content">
+                        <div class="cart-header">
+                            <h2>Ваш заказ</h2>
+                            <button class="close-cart" id="closeCartBtn">&times;</button>
+                        </div>
+                        <div class="cart-items" id="cartItems"></div>
+                        <div class="cart-total">Итого: <span id="cartTotal">0</span> ₽</div>
+                        <div class="cart-actions">
+                            <button class="cart-checkout" id="checkoutBtn" style="display:none;">Оплатить</button>
+                        </div>
+                    </div>
+                `;
+                document.body.appendChild(cartModal);
+                document.getElementById('closeCartBtn').addEventListener('click', closeCart);
+                cartModal.addEventListener('click', (e) => { if (e.target === cartModal) closeCart(); });
+                document.getElementById('checkoutBtn').addEventListener('click', submitOrder);
+            }
+
             const container = document.getElementById('cartItems');
             const totalSpan = document.getElementById('cartTotal');
+            const checkoutBtn = document.getElementById('checkoutBtn');
+
             if (cart.length === 0) {
                 container.innerHTML = '<p>Корзина пуста</p>';
                 totalSpan.textContent = '0';
-                document.getElementById('checkoutBtn').style.display = 'none';
+                checkoutBtn.style.display = 'none';
                 return;
             }
+
             let html = ''; let total = 0;
             cart.forEach(item => {
                 const itemTotal = item.price * item.quantity;
@@ -365,16 +487,27 @@
             });
             container.innerHTML = html;
             totalSpan.textContent = total;
-            document.getElementById('checkoutBtn').style.display = 'block';
+            checkoutBtn.style.display = 'block';
         }
-        function openCart() { renderCart(); document.getElementById('cartModal').classList.add('active'); document.body.style.overflow = 'hidden'; }
-        function closeCart() { document.getElementById('cartModal').classList.remove('active'); document.body.style.overflow = ''; }
 
-        // --- Оформление заказа с оплатой ---
+        function openCart() {
+            renderCart();
+            const cartModal = document.getElementById('cartModal');
+            if (cartModal) {
+                cartModal.classList.add('active');
+                document.body.style.overflow = 'hidden';
+            }
+        }
+        function closeCart() {
+            const cartModal = document.getElementById('cartModal');
+            if (cartModal) {
+                cartModal.classList.remove('active');
+                document.body.style.overflow = '';
+            }
+        }
+
         async function submitOrder() {
             if (cart.length === 0) return;
-
-            // Создаём заказ (статус confirmed)
             try {
                 const response = await fetch('/api/order/create', {
                     method: 'POST',
@@ -383,8 +516,9 @@
                 });
                 if (!response.ok) throw new Error('Ошибка создания заказа');
                 const data = await response.json();
-
-                // Показываем окно оплаты
+                cart = [];
+                saveCart();
+                updateCartCount();
                 showPaymentModal(data.order_id, data.order_number, data.total_price);
             } catch (e) {
                 showToast('Не удалось создать заказ');
@@ -392,18 +526,21 @@
         }
 
         function showPaymentModal(orderId, orderNumber, totalPrice) {
-            const modal = document.getElementById('cartModal');
-            modal.innerHTML = `
+            const cartModal = document.getElementById('cartModal');
+            cartModal.innerHTML = `
                 <div class="cart-content" style="text-align:center;">
                     <h2>Оплата заказа №${orderNumber}</h2>
                     <p>Сумма к оплате: <strong>${totalPrice} ₽</strong></p>
                     <p style="color:#666; margin:20px 0;">Это имитация оплаты. В реальной версии здесь будет форма ЮMoney.</p>
                     <button class="cart-checkout" id="payBtn">Оплатить</button>
-                    <button class="btn btn-secondary" style="margin-top:10px;" onclick="closeCart(); renderCart();">Отмена</button>
+                    <button class="btn btn-secondary" style="margin-top:10px;" id="cancelPayBtn">Отмена</button>
                 </div>
             `;
-            modal.classList.add('active');
             document.getElementById('payBtn').addEventListener('click', () => processPayment(orderId));
+            document.getElementById('cancelPayBtn').addEventListener('click', () => {
+                closeCart();
+                showToast('Оплата отменена');
+            });
         }
 
         async function processPayment(orderId) {
@@ -411,19 +548,18 @@
                 const response = await fetch(`/api/order/${orderId}/pay`, { method: 'POST' });
                 if (!response.ok) throw new Error('Ошибка оплаты');
                 const data = await response.json();
-                // Очищаем корзину и показываем успех
-                cart = [];
-                saveCart();
-                updateCartCount();
-                const modal = document.getElementById('cartModal');
-                modal.innerHTML = `
+                const cartModal = document.getElementById('cartModal');
+                cartModal.innerHTML = `
                     <div class="cart-content" style="text-align:center;">
                         <h2>Оплата прошла успешно!</h2>
                         <p>Заказ №${data.order_number} оплачен.</p>
                         <p>Кухня получила уведомление и начинает готовить.</p>
-                        <button class="cart-checkout" onclick="closeCart()">Закрыть</button>
+                        <button class="cart-checkout" id="closeAfterPayBtn">Закрыть</button>
                     </div>
                 `;
+                document.getElementById('closeAfterPayBtn').addEventListener('click', () => {
+                    closeCart();
+                });
             } catch (e) {
                 showToast('Ошибка оплаты');
             }
@@ -435,7 +571,6 @@
             setTimeout(() => t.classList.remove('show'), 2000);
         }
 
-        // Привязка кнопок "В корзину"
         document.addEventListener('click', e => {
             const btn = e.target.closest('.add-to-cart');
             if (btn) {
@@ -446,20 +581,7 @@
         });
 
         document.getElementById('cartIcon').addEventListener('click', openCart);
-        document.getElementById('cartModal').addEventListener('click', e => { if (e.target === e.currentTarget) closeCart(); });
         updateCartCount();
-        
-        if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-            navigator.serviceWorker.register('/static/service-worker.js')
-                .then(registration => {
-                    console.log('ServiceWorker registered: ', registration.scope);
-                })
-                .catch(error => {
-                    console.log('ServiceWorker registration failed: ', error);
-                });
-        });
-    }
     </script>
 </body>
 </html>

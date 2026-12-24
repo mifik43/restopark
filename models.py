@@ -1,5 +1,5 @@
 from flask_sqlalchemy import SQLAlchemy
-from datetime import datetime
+from datetime import datetime, timezone
 
 db = SQLAlchemy()
 
@@ -40,8 +40,9 @@ class MenuItem(db.Model):
     is_available = db.Column(db.Boolean, default=True)
     order = db.Column(db.Integer, default=0)
     category_id = db.Column(db.Integer, db.ForeignKey('categories.id'), nullable=False)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    estimated_time = db.Column(db.Integer, default=15)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     def to_dict(self):
         return {
@@ -60,7 +61,8 @@ class MenuItem(db.Model):
             'alcohol_content': self.alcohol_content,
             'is_available': self.is_available,
             'order': self.order,
-            'category_id': self.category_id
+            'category_id': self.category_id,
+            'estimated_time': self.estimated_time
         }
 
 class Order(db.Model):
@@ -68,9 +70,9 @@ class Order(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     order_number = db.Column(db.String(20), unique=True, nullable=False)
     status = db.Column(db.String(20), default='confirmed')
-    paid = db.Column(db.Boolean, default=False)          # <-- новое поле
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    paid = db.Column(db.Boolean, default=False)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     total_price = db.Column(db.Integer, nullable=False)
     customer_name = db.Column(db.String(100), default='Гость')
     serve_time = db.Column(db.String(20), default='now')
@@ -83,6 +85,7 @@ class Order(db.Model):
             'id': self.id,
             'order_number': self.order_number,
             'status': self.status,
+            'paid': self.paid,
             'created_at': self.created_at.isoformat(),
             'total_price': self.total_price,
             'customer_name': self.customer_name,
@@ -98,6 +101,7 @@ class OrderItem(db.Model):
     menu_item_id = db.Column(db.Integer, db.ForeignKey('menu_items.id'), nullable=False)
     quantity = db.Column(db.Integer, default=1)
     price = db.Column(db.Integer, nullable=False)
+    estimated_time = db.Column(db.Integer, default=15)
 
     menu_item = db.relationship('MenuItem')
 
@@ -107,19 +111,20 @@ class OrderItem(db.Model):
             'menu_item_id': self.menu_item_id,
             'name': self.menu_item.name if self.menu_item else 'Удалённое блюдо',
             'quantity': self.quantity,
-            'price': self.price
+            'price': self.price,
+            'estimated_time': self.estimated_time
         }
 
 class GameSession(db.Model):
     __tablename__ = 'game_sessions'
     id = db.Column(db.Integer, primary_key=True)
     game_id = db.Column(db.String(50), nullable=False)
-    start_time = db.Column(db.DateTime, default=datetime.utcnow)
+    start_time = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     end_time = db.Column(db.DateTime, nullable=True)
 
 class HelpRequest(db.Model):
     __tablename__ = 'help_requests'
     id = db.Column(db.Integer, primary_key=True)
     table_number = db.Column(db.String(20), nullable=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     resolved = db.Column(db.Boolean, default=False)

@@ -70,6 +70,10 @@
                     <label class="form-check-label">Показывать в меню</label>
                 </div>
             </div>
+            <div class="col">
+                <label class="form-label">Время приготовления (мин.)</label>
+                <input type="number" name="estimated_time" value="{{ item.estimated_time if item else 15 }}" class="form-control">
+            </div>
         </div>
         <hr>
         <h6>Пищевая ценность (необязательно)</h6>
