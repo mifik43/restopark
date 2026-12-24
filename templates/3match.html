@@ -95,6 +95,7 @@
         .restart-btn { background: radial-gradient(circle at 30% 10%, #6e906b, #42633b); box-shadow: 0 6px 0 #2b4a25; }
         .pause-btn { background: radial-gradient(circle at 30% 10%, #7c6e5e, #5c4e3e); box-shadow: 0 6px 0 #3a3028; }
         .exit-btn { background: radial-gradient(circle at 30% 10%, #4a5a3a, #2e3a22); box-shadow: 0 6px 0 #1f2a14; }
+        .sound-btn { background: radial-gradient(circle at 30% 10%, #5c6e7e, #3a4e5e); box-shadow: 0 6px 0 #2a3a4a; }
         .status {
             text-align: center;
             margin-top: 16px;
@@ -135,7 +136,7 @@
             <div class="controls">
                 <button class="btn restart-btn" id="resetGameBtn">🔄</button>
                 <button class="btn pause-btn" id="pauseBtn">⏸</button>
-                <button class="btn sound-btn" id="soundToggleBtn" title="Включить/выключить звук">🔊 ВКЛ</button>
+                <button class="btn sound-btn" id="soundToggleBtn">🔊 ВКЛ</button>
                 <a href="/games" class="btn exit-btn">🚪 ВЫХОД</a>
             </div>
         </div>
@@ -163,6 +164,13 @@
         let processingMove = false;
         let isPaused = false;
         
+        // Статистика
+        let gameSessionId = null;
+
+        // Звук (заглушка)
+        let audioEnabled = true;
+        let backgroundMusic = null; // можно создать Audio('/static/sounds/match3.mp3')
+
         // Анимация
         let animFrame = null;
         let activeSwap = null;
@@ -175,8 +183,38 @@
         const scoreSpan = document.getElementById('scoreDisplay');
         const statusDiv = document.getElementById('statusMsg');
         const pauseBtn = document.getElementById('pauseBtn');
+        const soundBtn = document.getElementById('soundToggleBtn');
 
         const GEM_COLORS = ['#E86A5A', '#5DCC8C', '#66AFFF', '#FFD966', '#C68BEF'];
+
+        // ---------- СТАТИСТИКА ----------
+        async function startGameSession(gameId) {
+            try {
+                const res = await fetch('/api/game/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ game_id: gameId })
+                });
+                const data = await res.json();
+                gameSessionId = data.session_id;
+            } catch (e) {
+                console.warn('Не удалось начать сессию:', e);
+            }
+        }
+
+        async function endGameSession() {
+            if (!gameSessionId) return;
+            try {
+                await fetch('/api/game/end', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: gameSessionId })
+                });
+                gameSessionId = null;
+            } catch (e) {
+                console.warn('Не удалось завершить сессию:', e);
+            }
+        }
 
         // ---------- УТИЛИТЫ ----------
         function getRandomGem() {
@@ -193,7 +231,6 @@
 
         function findAllLines(grid) {
             const lines = [];
-            // горизонтали
             for (let r=0; r<ROWS; r++) {
                 for (let c=0; c<COLS-2; c++) {
                     const val = grid[r][c].value;
@@ -208,7 +245,6 @@
                     }
                 }
             }
-            // вертикали
             for (let c=0; c<COLS; c++) {
                 for (let r=0; r<ROWS-2; r++) {
                     const val = grid[r][c].value;
@@ -249,7 +285,18 @@
             scoreSpan.innerText = currentScore;
         }
 
-        // ---------- АНИМАЦИЯ (плавная) ----------
+        // ---------- ЗВУК ----------
+        function toggleSound() {
+            audioEnabled = !audioEnabled;
+            soundBtn.textContent = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
+            if (backgroundMusic) {
+                if (audioEnabled) backgroundMusic.play().catch(()=>{});
+                else backgroundMusic.pause();
+            }
+        }
+        soundBtn.addEventListener('click', toggleSound);
+
+        // ---------- АНИМАЦИЯ ----------
         function startAnimLoop() {
             if (animFrame) cancelAnimationFrame(animFrame);
             function animate(now) {
@@ -290,11 +337,10 @@
             });
         }
 
-        // ---------- ОТРИСОВКА (с интерполяцией) ----------
+        // ---------- ОТРИСОВКА ----------
         function drawBoard(now) {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             
-            // Собираем смещения для падающих камней
             const offsets = new Map();
             for (let f of activeFalls) {
                 const t = Math.min(1, (now - f.startTime) / FALL_DURATION);
@@ -304,7 +350,6 @@
                 offsets.set(`${f.row},${f.col}`, { x: curX - f.startX, y: curY - f.startY });
             }
 
-            // Рисуем статичные камни
             for (let r=0; r<ROWS; r++) {
                 for (let c=0; c<COLS; c++) {
                     if (activeSwap && ((activeSwap.fromRow === r && activeSwap.fromCol === c) || 
@@ -318,7 +363,6 @@
                 }
             }
 
-            // Анимация обмена
             if (activeSwap) {
                 const t = Math.min(1, (now - activeSwap.startTime) / SWAP_DURATION);
                 const ease = t < 0.5 ? 2*t*t : 1 - Math.pow(-2*t + 2, 2)/2;
@@ -332,7 +376,6 @@
                 drawGem(curX2, curY2, { type: CELL_NORMAL, value: activeSwap.toValue }, false);
             }
 
-            // Взрывы
             for (let exp of activeExplosions) {
                 const t = Math.min(1, (now - exp.startTime) / EXPLOSION_DURATION);
                 const radius = TILE_SIZE * 0.4 * (1 + t * 2.5);
@@ -366,7 +409,6 @@
             const cx = x + TILE_SIZE/2, cy = y + TILE_SIZE/2;
             const radius = TILE_SIZE * 0.4;
             
-            // Основной цвет
             let baseColor = '#888';
             if (cell.type === CELL_NORMAL) baseColor = GEM_COLORS[cell.value % GEM_COLORS.length];
             else if (cell.type === CELL_BOMB) baseColor = '#2a2a2a';
@@ -375,27 +417,23 @@
             ctx.shadowColor = isSelected ? '#FFE484' : 'rgba(0,0,0,0.5)';
             ctx.shadowBlur = isSelected ? 15 : 8;
             
-            // Тело
             ctx.beginPath();
             ctx.arc(cx, cy, radius-2, 0, Math.PI*2);
             ctx.fillStyle = baseColor;
             ctx.fill();
             
-            // Блик
             ctx.shadowBlur = 0;
             ctx.beginPath();
             ctx.arc(cx-4, cy-4, radius-8, 0, Math.PI*2);
             ctx.fillStyle = 'rgba(255,255,240,0.35)';
             ctx.fill();
 
-            // Обводка
             ctx.strokeStyle = '#FFF1BD';
             ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.arc(cx, cy, radius-2, 0, Math.PI*2);
             ctx.stroke();
 
-            // Иконка для бомб
             if (cell.type === CELL_BOMB) {
                 ctx.font = `${Math.floor(radius*1.2)}px "Segoe UI"`;
                 ctx.fillStyle = '#FFD966';
@@ -424,7 +462,6 @@
                 await waitForAnimations();
             }
 
-            // Удаляем камни
             for (let coord of removedSet) {
                 const [r,c] = coord.split(',').map(Number);
                 board[r][c] = null;
@@ -454,7 +491,6 @@
             startAnimLoop();
             await waitForAnimations();
 
-            // Применяем новые значения
             for (let c=0; c<COLS; c++) {
                 const column = [];
                 for (let r=0; r<ROWS; r++) if (board[r][c] !== null) column.push(board[r][c]);
@@ -497,7 +533,6 @@
             const all = new Set();
             for (let r=0; r<ROWS; r++) for (let c=0; c<COLS; c++) all.add(`${r},${c}`);
             addPoints(all.size * 15);
-            // Анимация супер-взрыва
             const now = performance.now();
             for (let coord of all) {
                 const [r,c] = coord.split(',').map(Number);
@@ -595,7 +630,6 @@
         // ---------- ИНИЦИАЛИЗАЦИЯ ----------
         function initBoard() {
             board = Array.from({length: ROWS}, () => Array.from({length: COLS}, getRandomGem));
-            // Убираем начальные совпадения без бонусов
             let lines;
             while ((lines = findAllLines(board)).length > 0) {
                 for (let line of lines) {
@@ -605,6 +639,8 @@
         }
 
         function newGame() {
+            if (processingMove) return;
+            endGameSession();  // завершаем предыдущую сессию, если была
             processingMove = true;
             initBoard();
             currentScore = 0;
@@ -613,6 +649,7 @@
             drawBoard(performance.now());
             processingMove = false;
             updateStatus();
+            startGameSession('3match');
         }
 
         // ---------- ОБРАБОТКА КАСАНИЙ ----------
@@ -661,40 +698,15 @@
         // ---------- ЗАПУСК ----------
         canvas.addEventListener('touchstart', handleTap, {passive: false});
         canvas.addEventListener('mousedown', handleTap);
-        document.getElementById('resetGameBtn').addEventListener('click', () => { if (!processingMove) newGame(); });
+        document.getElementById('resetGameBtn').addEventListener('click', newGame);
         pauseBtn.addEventListener('click', togglePause);
+
+        // Завершаем сессию при уходе со страницы
+        window.addEventListener('beforeunload', () => endGameSession());
 
         newGame();
         startAnimLoop();
     })();
-    // --- Аудио (заготовка) ---
-let audioEnabled = false;
-let backgroundMusic = null;
-const soundBtn = document.getElementById('soundToggleBtn');
-
-function initAudio() {
-    // Здесь позже будет создание Audio объекта и загрузка файла
-    // backgroundMusic = new Audio('/static/sounds/game_music.mp3');
-    // backgroundMusic.loop = true;
-}
-
-function toggleSound() {
-    audioEnabled = !audioEnabled;
-    soundBtn.innerHTML = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
-    if (backgroundMusic) {
-        if (audioEnabled) {
-            backgroundMusic.play().catch(e => console.log('Автовоспроизведение заблокировано'));
-        } else {
-            backgroundMusic.pause();
-        }
-    }
-    // Виброотклик (опционально)
-    if (navigator.vibrate) navigator.vibrate(20);
-}
-
-// В обработчике загрузки страницы:
-initAudio();
-soundBtn.addEventListener('click', toggleSound);
 </script>
 </body>
 </html>

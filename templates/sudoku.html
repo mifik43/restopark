@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>🧩 Судоку</title>
+    <style>
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI', sans-serif;
+            touch-action: none;
+        }
+        .game-container {
+            background: #16213e;
+            padding: 20px;
+            border-radius: 30px;
+            box-shadow: 0 10px 0 #0f3460;
+            text-align: center;
+        }
+        canvas {
+            background: #0a0a1a;
+            border: 3px solid #e94560;
+            border-radius: 10px;
+            width: 100%;
+            max-width: 450px;
+            height: auto;
+            touch-action: none;
+        }
+        .game-panel {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(8px);
+            border-radius: 60px;
+            padding: 8px 16px;
+            margin-bottom: 15px;
+            color: white;
+            border: 1px solid rgba(255, 215, 0, 0.3);
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .info {
+            display: flex;
+            gap: 12px;
+        }
+        .score-box {
+            background: #0b1215;
+            border-radius: 40px;
+            padding: 6px 14px;
+            text-align: center;
+            box-shadow: inset 0 1px 2px rgba(0,0,0,0.5);
+            min-width: 80px;
+        }
+        .score-label {
+            font-size: 11px;
+            letter-spacing: 1px;
+            font-weight: 600;
+            color: #ffd966;
+            text-transform: uppercase;
+        }
+        .score-value {
+            font-size: 20px;
+            font-weight: 800;
+            color: #f5f9ff;
+            line-height: 1;
+            text-shadow: 0 2px 3px black;
+        }
+        .buttons-group {
+            display: flex;
+            gap: 12px;
+            flex-shrink: 0;
+        }
+        .btn {
+            background: radial-gradient(circle at 30% 10%, #ffb347, #ff7e05);
+            border: none;
+            font-weight: bold;
+            font-size: 1.1rem;
+            font-family: inherit;
+            padding: 8px 18px;
+            border-radius: 60px;
+            color: white;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.4);
+            box-shadow: 0 6px 0 #a34000;
+            transition: 0.07s linear;
+            cursor: pointer;
+            touch-action: manipulation;
+            letter-spacing: 1px;
+            white-space: nowrap;
+            text-decoration: none;
+            display: inline-block;
+            text-align: center;
+        }
+        .btn:active { transform: translateY(3px); box-shadow: 0 3px 0 #a34000; }
+        .restart-btn { background: radial-gradient(circle at 30% 10%, #6e906b, #42633b); box-shadow: 0 6px 0 #2b4a25; }
+        .exit-btn { background: radial-gradient(circle at 30% 10%, #4a5a3a, #2e3a22); box-shadow: 0 6px 0 #1f2a14; }
+        .sound-btn { background: radial-gradient(circle at 30% 10%, #5c6e7e, #3a4e5e); box-shadow: 0 6px 0 #2a3a4a; }
+        .num-panel {
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            margin-top: 15px;
+            flex-wrap: wrap;
+        }
+        .num-btn {
+            width: 44px;
+            height: 44px;
+            font-size: 20px;
+            font-weight: bold;
+            border-radius: 50%;
+            border: 2px solid #ffc107;
+            background: #1a1a2e;
+            color: #ffc107;
+            cursor: pointer;
+        }
+        .num-btn:active { background: #ffc107; color: #000; }
+    </style>
+</head>
+<body>
+<div class="game-container">
+    <div class="game-panel">
+        <div class="info">
+            <div class="score-box">
+                <div class="score-label">⏱ Время</div>
+                <div class="score-value" id="timerDisplay">0:00</div>
+            </div>
+            <div class="score-box">
+                <div class="score-label">✅ Заполнено</div>
+                <div class="score-value" id="cellsFilled">0/81</div>
+            </div>
+        </div>
+        <div class="buttons-group">
+            <button class="btn restart-btn" id="restartBtn">🔄</button>
+            <button class="btn sound-btn" id="soundToggleBtn">🔊 ВКЛ</button>
+            <a href="/games" class="btn exit-btn">🚪 ВЫХОД</a>
+        </div>
+    </div>
+    <canvas id="gameCanvas" width="450" height="450"></canvas>
+    <div class="num-panel">
+        <button class="num-btn" onclick="setNumber(1)">1</button>
+        <button class="num-btn" onclick="setNumber(2)">2</button>
+        <button class="num-btn" onclick="setNumber(3)">3</button>
+        <button class="num-btn" onclick="setNumber(4)">4</button>
+        <button class="num-btn" onclick="setNumber(5)">5</button>
+        <button class="num-btn" onclick="setNumber(6)">6</button>
+        <button class="num-btn" onclick="setNumber(7)">7</button>
+        <button class="num-btn" onclick="setNumber(8)">8</button>
+        <button class="num-btn" onclick="setNumber(9)">9</button>
+        <button class="num-btn" style="background:#333; color:#fff;" onclick="clearCell()">⌫</button>
+    </div>
+</div>
+
+<script>
+    // ---------- СУДОКУ ----------
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const timerSpan = document.getElementById('timerDisplay');
+    const cellsSpan = document.getElementById('cellsFilled');
+
+    const GRID = 9;
+    const CELL_SIZE = canvas.width / GRID;
+    let board = [];        // полное решение
+    let puzzle = [];       // начальная головоломка (с нулями)
+    let solution = [];     // текущее состояние игрока
+    let selectedRow = -1, selectedCol = -1;
+    let gameActive = false;
+    let timerInterval, seconds = 0;
+
+    // Статистика
+    let gameSessionId = null;
+    let audioEnabled = true;
+    const soundBtn = document.getElementById('soundToggleBtn');
+
+    // ---------- Генерация судоку ----------
+    function generateSudoku() {
+        // Создаём пустую доску и заполняем рекурсивно
+        const board = Array.from({length: GRID}, () => Array(GRID).fill(0));
+        fillBoard(board);
+        const puzzle = board.map(row => [...row]);
+        // Убираем ячейки (оставляем ~36-45 подсказок)
+        let clues = 40;
+        while (clues < 81) {
+            const r = Math.floor(Math.random() * GRID);
+            const c = Math.floor(Math.random() * GRID);
+            if (puzzle[r][c] !== 0) {
+                puzzle[r][c] = 0;
+                clues++;
+            }
+        }
+        return { board, puzzle };
+    }
+
+    function fillBoard(board) {
+        const numbers = [1,2,3,4,5,6,7,8,9];
+        for (let r = 0; r < GRID; r++) {
+            for (let c = 0; c < GRID; c++) {
+                if (board[r][c] === 0) {
+                    shuffle(numbers);
+                    for (let n of numbers) {
+                        if (isValid(board, r, c, n)) {
+                            board[r][c] = n;
+                            if (fillBoard(board)) return true;
+                            board[r][c] = 0;
+                        }
+                    }
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    function isValid(board, row, col, num) {
+        for (let x = 0; x < GRID; x++) {
+            if (board[row][x] === num) return false;
+        }
+        for (let x = 0; x < GRID; x++) {
+            if (board[x][col] === num) return false;
+        }
+        const boxRow = Math.floor(row / 3) * 3;
+        const boxCol = Math.floor(col / 3) * 3;
+        for (let r = boxRow; r < boxRow + 3; r++) {
+            for (let c = boxCol; c < boxCol + 3; c++) {
+                if (board[r][c] === num) return false;
+            }
+        }
+        return true;
+    }
+
+    function shuffle(arr) {
+        for (let i = arr.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+    }
+
+    // ---------- Отрисовка ----------
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        // Сетка
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= GRID; i++) {
+            ctx.beginPath();
+            ctx.moveTo(i * CELL_SIZE, 0);
+            ctx.lineTo(i * CELL_SIZE, canvas.height);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(0, i * CELL_SIZE);
+            ctx.lineTo(canvas.width, i * CELL_SIZE);
+            ctx.stroke();
+        }
+        // Жирные линии для блоков 3x3
+        ctx.lineWidth = 3;
+        for (let i = 0; i <= GRID; i += 3) {
+            ctx.beginPath();
+            ctx.moveTo(i * CELL_SIZE, 0);
+            ctx.lineTo(i * CELL_SIZE, canvas.height);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(0, i * CELL_SIZE);
+            ctx.lineTo(canvas.width, i * CELL_SIZE);
+            ctx.stroke();
+        }
+
+        // Подсветка выбранной ячейки
+        if (selectedRow >= 0 && selectedCol >= 0) {
+            ctx.fillStyle = 'rgba(233, 69, 96, 0.3)';
+            ctx.fillRect(selectedCol * CELL_SIZE, selectedRow * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+        }
+
+        // Цифры
+        ctx.font = `bold ${CELL_SIZE*0.6}px "Segoe UI"`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (let r = 0; r < GRID; r++) {
+            for (let c = 0; c < GRID; c++) {
+                const val = solution[r][c];
+                if (val === 0) continue;
+                const isInitial = puzzle[r][c] !== 0;
+                ctx.fillStyle = isInitial ? '#ffffff' : '#4fc3f7';
+                ctx.fillText(val, c * CELL_SIZE + CELL_SIZE/2, r * CELL_SIZE + CELL_SIZE/2);
+            }
+        }
+    }
+
+    // ---------- Статистика ----------
+    async function startSession() {
+        try {
+            const res = await fetch('/api/game/start', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ game_id: 'sudoku' })
+            });
+            const data = await res.json();
+            gameSessionId = data.session_id;
+        } catch(e) {}
+    }
+    async function endSession() {
+        if (!gameSessionId) return;
+        try {
+            await fetch('/api/game/end', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ session_id: gameSessionId })
+            });
+            gameSessionId = null;
+        } catch(e) {}
+    }
+
+    // ---------- Звук ----------
+    soundBtn.addEventListener('click', () => {
+        audioEnabled = !audioEnabled;
+        soundBtn.textContent = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
+    });
+
+    // ---------- Управление ----------
+    function setNumber(num) {
+        if (!gameActive || selectedRow < 0 || selectedCol < 0) return;
+        if (puzzle[selectedRow][selectedCol] !== 0) return; // нельзя менять исходные
+        solution[selectedRow][selectedCol] = num;
+        draw();
+        updateStats();
+        checkWin();
+    }
+
+    function clearCell() {
+        if (!gameActive || selectedRow < 0 || selectedCol < 0) return;
+        if (puzzle[selectedRow][selectedCol] !== 0) return;
+        solution[selectedRow][selectedCol] = 0;
+        draw();
+        updateStats();
+    }
+
+    function updateStats() {
+        let filled = 0;
+        for (let r=0; r<GRID; r++) for (let c=0; c<GRID; c++) if (solution[r][c] !== 0) filled++;
+        cellsSpan.textContent = `${filled}/81`;
+    }
+
+    function checkWin() {
+        for (let r=0; r<GRID; r++) for (let c=0; c<GRID; c++) if (solution[r][c] !== board[r][c]) return;
+        // Победа
+        gameActive = false;
+        clearInterval(timerInterval);
+        endSession();
+        setTimeout(() => alert('Поздравляем! Судоку решено!'), 100);
+    }
+
+    canvas.addEventListener('click', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const scale = canvas.width / rect.width;
+        const x = (e.clientX - rect.left) * scale;
+        const y = (e.clientY - rect.top) * scale;
+        const col = Math.floor(x / CELL_SIZE);
+        const row = Math.floor(y / CELL_SIZE);
+        if (row >= 0 && row < GRID && col >= 0 && col < GRID) {
+            selectedRow = row;
+            selectedCol = col;
+            draw();
+        }
+    });
+
+    // Сенсорное управление (аналогично)
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        const touch = e.touches[0];
+        const rect = canvas.getBoundingClientRect();
+        const scale = canvas.width / rect.width;
+        const x = (touch.clientX - rect.left) * scale;
+        const y = (touch.clientY - rect.top) * scale;
+        const col = Math.floor(x / CELL_SIZE);
+        const row = Math.floor(y / CELL_SIZE);
+        if (row >= 0 && row < GRID && col >= 0 && col < GRID) {
+            selectedRow = row;
+            selectedCol = col;
+            draw();
+        }
+    });
+
+    function resetGame() {
+        endSession();
+        const data = generateSudoku();
+        board = data.board;
+        puzzle = data.puzzle;
+        solution = puzzle.map(row => [...row]);
+        selectedRow = -1; selectedCol = -1;
+        seconds = 0;
+        timerSpan.textContent = '0:00';
+        gameActive = true;
+        draw();
+        updateStats();
+        clearInterval(timerInterval);
+        timerInterval = setInterval(() => {
+            if (gameActive) {
+                seconds++;
+                const m = Math.floor(seconds/60);
+                const s = seconds % 60;
+                timerSpan.textContent = `${m}:${s.toString().padStart(2,'0')}`;
+            }
+        }, 1000);
+        startSession();
+    }
+
+    document.getElementById('restartBtn').addEventListener('click', resetGame);
+    window.addEventListener('beforeunload', () => endSession());
+    resetGame();
+</script>
+</body>
+</html>

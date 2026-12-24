@@ -1621,3 +1621,7 @@ footer {
     padding: 12px 24px;
     font-size: 16px;
 }
+.order-overdue {
+    border: 2px solid #ff4444;
+    box-shadow: 0 0 15px rgba(255,0,0,0.3);
+}
