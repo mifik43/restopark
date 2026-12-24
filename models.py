@@ -77,6 +77,9 @@ class Order(db.Model):
     payment_method = db.Column(db.String(30))
     paid_at = db.Column(db.DateTime)
     paid_by_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'))
+    visit_id = db.Column(db.Integer, db.ForeignKey('dining_visits.id'), index=True)
+    source = db.Column(db.String(20))
+    visit = db.relationship('DiningVisit')
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     total_price = db.Column(db.Integer, nullable=False)
@@ -96,10 +99,22 @@ class Order(db.Model):
             return 'recorded'
         return 'legacy_unverified' if self.paid else 'unpaid'
 
+    @property
+    def table_label(self):
+        return self.visit.table_label if self.visit else None
+
+    @property
+    def room_name(self):
+        return self.visit.room_name if self.visit else None
+
     def to_dict(self):
         return {
             'id': self.id,
             'order_number': self.order_number,
+            'visit_id': self.visit_id,
+            'table_label': self.table_label,
+            'room_name': self.room_name,
+            'source': self.source or 'legacy',
             'status': self.fulfillment_status,
             'paid': bool(self.paid),
             'payment_status': self.payment_status,
@@ -149,6 +164,8 @@ class HelpRequest(db.Model):
     __tablename__ = 'help_requests'
     id = db.Column(db.Integer, primary_key=True)
     table_number = db.Column(db.String(20), nullable=True)
+    visit_id = db.Column(db.Integer, db.ForeignKey('dining_visits.id'), index=True)
+    visit = db.relationship('DiningVisit')
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     resolved = db.Column(db.Boolean, default=False)
 
@@ -179,3 +196,58 @@ class LoginRateLimit(db.Model):
     bucket = db.Column(db.Integer, primary_key=True)
     attempts = db.Column(db.Integer, nullable=False)
     __table_args__ = (db.Index('ix_login_rate_limits_bucket', 'bucket'),)
+
+
+class DiningRoom(db.Model):
+    __tablename__ = 'dining_rooms'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), nullable=False)
+    name_key = db.Column(db.String(160), unique=True, nullable=False)
+
+
+class DiningTable(db.Model):
+    __tablename__ = 'dining_tables'
+    id = db.Column(db.Integer, primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('dining_rooms.id'), nullable=False, index=True)
+    label = db.Column(db.String(20), nullable=False)
+    label_key = db.Column(db.String(40), nullable=False)
+    seats = db.Column(db.Integer, nullable=False, default=4)
+    x = db.Column(db.Integer, nullable=False)
+    y = db.Column(db.Integer, nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    revision = db.Column(db.Integer, nullable=False, default=0)
+    room = db.relationship('DiningRoom')
+    __table_args__ = (
+        db.UniqueConstraint('room_id', 'label_key', name='uq_dining_table_label'),
+        db.UniqueConstraint('room_id', 'x','y', name='uq_dining_table_cell'),
+        db.CheckConstraint('seats BETWEEN 1 AND 30', name='ck_dining_table_seats'),
+        db.CheckConstraint('x BETWEEN 1 AND 12 AND y BETWEEN 1 AND 12', name='ck_dining_table_grid'),
+    )
+
+
+class DiningVisit(db.Model):
+    __tablename__ = 'dining_visits'
+    id = db.Column(db.Integer, primary_key=True)
+    table_id = db.Column(db.Integer, db.ForeignKey('dining_tables.id'), nullable=False, index=True)
+    table_label = db.Column(db.String(20), nullable=False)
+    room_name = db.Column(db.String(80), nullable=False)
+    opened_by_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'), nullable=False)
+    closed_by_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'))
+    opened_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    closed_at = db.Column(db.DateTime)
+    guest_token_hash = db.Column(db.String(64), unique=True)
+    guest_token_expires_at = db.Column(db.DateTime)
+    revision = db.Column(db.Integer, nullable=False, default=0)
+    table = db.relationship('DiningTable')
+    __table_args__ = (
+        db.Index('uq_dining_visits_open_table','table_id',unique=True,postgresql_where=db.text('closed_at IS NULL'),sqlite_where=db.text('closed_at IS NULL')),
+    )
+
+
+class VisitEvent(db.Model):
+    __tablename__ = 'visit_events'
+    id = db.Column(db.Integer, primary_key=True)
+    visit_id = db.Column(db.Integer, db.ForeignKey('dining_visits.id'), nullable=False,index=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'), nullable=False)
+    event_type = db.Column(db.String(30), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))

@@ -19,7 +19,7 @@
     <thead>
         <tr>
             <th>Номер</th>
-            <th>Время</th>
+            <th>Время</th><th>Стол / счёт</th>
             <th>Сумма</th>
             <th>Статус</th><th>Оплата</th>
             <th>Детали</th>
@@ -31,6 +31,7 @@
         <tr>
             <td>{{ order.order_number }}</td>
             <td>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
+            <td>{{ order.room_name or 'Без зала' }} · {{ order.table_label or 'Без стола' }}{% if order.visit_id %}<br>Счёт №{{ order.visit_id }}{% endif %}<br>{{ 'Официант' if order.source in ('staff','pos') else ('Гость' if order.source in ('qr','guest') else 'Без источника') }}</td>
             <td>{{ order.total_price }} ₽</td>
             <td>
                 {% set status_labels = {

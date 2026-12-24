@@ -34,7 +34,8 @@ TEST_HASH=generate_password_hash(TEST_PASSWORD)
 
 @pytest.fixture(autouse=True)
 def database(tmp_path):
-    app.config.update(TESTING=True,UPLOAD_FOLDER=str(tmp_path),ADMIN_USERNAME=None,ADMIN_PASSWORD=None)
+    app.config.update(TESTING=True,UPLOAD_FOLDER=str(tmp_path),ADMIN_USERNAME=None,ADMIN_PASSWORD=None,
+                      ALLOW_UNASSIGNED_GUEST_ORDERS=True,PUBLIC_BASE_URL='')
     with app.app_context():
         db.drop_all()
         db.session.execute(text('DROP TABLE IF EXISTS alembic_version')); db.session.commit()

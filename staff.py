@@ -114,7 +114,7 @@ def authenticate(username, password):
 
 
 def home_endpoint(role):
-    return {'kitchen':'kitchen_page','waiter':'waiter_page','cashier':'admin_orders','manager':'admin_sales','admin':'admin_dashboard'}[role]
+    return {'kitchen':'kitchen_page','waiter':'pos.pos_page','cashier':'admin_orders','manager':'admin_sales','admin':'admin_dashboard'}[role]
 
 
 def init_staff(app):

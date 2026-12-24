@@ -16,7 +16,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 with tempfile.TemporaryDirectory(prefix='rp-browser-fixture-') as tmp:
     os.environ.update(DATABASE_URL='sqlite:///'+tmp+'/test.db',SECRET_KEY='browser-tests-only',SESSION_COOKIE_SECURE='false',
-                      UPLOAD_FOLDER=tmp, ADMIN_USERNAME='', ADMIN_PASSWORD='', DISABLE_CAMERAS='1',
+                      UPLOAD_FOLDER=tmp, ADMIN_USERNAME='', ADMIN_PASSWORD='', DISABLE_CAMERAS='1',ALLOW_UNASSIGNED_GUEST_ORDERS='true',PUBLIC_BASE_URL='',
                       PRINTER_TYPE='file',PRINTER_FILE_PATH=tmp+'/test-receipt.bin',PRINTER_USB_VENDOR='0',PRINTER_USB_PRODUCT='0',PRINTER_NETWORK_PORT='9100')
     from app import app
     from models import db,Category,MenuItem,Order,OrderEvent,StaffUser
@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix='rp-browser-fixture-') as tmp:
             with app.app_context():assert Order.query.count()==2 and Order.query.filter_by(paid=True).count()==0
             kitchen=staff('kitchen');expect(kitchen.locator('h1')).to_contain_text('Кухня');card=kitchen.locator('.order-card').filter(has_text=first)
             card.get_by_role('button',name='Начать готовить').click();card.get_by_role('button',name='Готово').click();expect(card.locator('.status-ready')).to_be_visible()
-            waiter=staff('waiter');ready=waiter.locator('#readyOrders .order-card').filter(has_text=first);expect(ready).to_be_visible()
+            waiter=staff('waiter');waiter.goto(base+'/waiter');ready=waiter.locator('#readyOrders .order-card').filter(has_text=first);expect(ready).to_be_visible()
             cashier=staff('cashier');row=cashier.locator('tbody tr').filter(has_text=first);cashier.on('dialog',lambda dialog:dialog.accept());row.get_by_role('button',name='Учесть наличные').click();expect(cashier.locator('tbody tr').filter(has_text=first)).to_contain_text('Наличные учтены');expect(ready).to_be_visible()
             ready.get_by_role('button',name='Выдано').click();expect(ready).to_have_count(0)
             with app.app_context():

@@ -26,7 +26,7 @@
     <div class="container-fluid">
         <p id="orderError" class="text-warning" role="status"></p>
         <p id="actionError" class="text-danger" role="alert"></p>
-        <h1 class="mb-4">🍽️ Панель официанта</h1>
+        <a class="btn btn-outline-light mb-3" href="/pos">← Залы и счета</a><h1 class="mb-4">🍽️ Панель официанта</h1>
 
         <div class="row">
             <!-- Колонка "Готовятся" -->
@@ -88,7 +88,7 @@
             const details = el('div', 'd-flex justify-content-between align-items-center mt-2');
             const badge = el('span', 'status-badge status-' + status, statusLabels[status] + (overdue ? ' ⚠ Просрочен!' : ''));
             details.append(el('span', '', 'Подача: ' + (order.serve_time === 'now' ? 'сразу' : 'позже')), badge);
-            node.append(heading, list, details);
+            node.append(heading, el('p', 'text-light mt-2', (order.room_name || 'Без зала') + ' · ' + (order.table_label || 'Без стола') + (order.visit_id ? ' · Счёт №' + order.visit_id : '') + ' · ' + (['staff','pos'].includes(order.source) ? 'Официант' : order.source === 'qr' || order.source === 'guest' ? 'Гость' : 'Без источника')), list, details);
             if (action) {
                 const button = el('button', 'btn btn-action mt-3 ' + action.css, action.label);
                 button.disabled = busy.has(String(order.id));
