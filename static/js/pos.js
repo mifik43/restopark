@@ -1,0 +1,71 @@
+'use strict';
+const $=id=>document.getElementById(id);
+const role=document.body.dataset.role, canConfigure=['admin','manager'].includes(role), canPay=['admin','cashier'].includes(role);
+const csrf=document.querySelector('meta[name="csrf-token"]').content;
+let rooms=[], selected=null, visit=null, orders=[], helpRequests=[], catalog=[], cart=new Map(), key=null, busy=false, polling=false, qrExpiry=null, stateEpoch=0;
+const draftKey='restopark-pos-draft-v1-'+document.body.dataset.staffId;
+function readDraft(){try{const d=JSON.parse(sessionStorage.getItem(draftKey)||'null');if(!d||!Number.isSafeInteger(d.tableId)||!Number.isSafeInteger(d.visitId)||!Array.isArray(d.items))return null;
+ const items=d.items.filter(i=>i&&Number.isSafeInteger(i.id)&&i.id>0&&Number.isSafeInteger(i.quantity)&&i.quantity>0&&i.quantity<=100&&typeof i.name==='string'&&Number.isFinite(i.price));
+ if(items.length!==d.items.length||items.length>100)return null;return {...d,items,key:typeof d.key==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(d.key)?d.key:null};}catch(_){return null;}}
+const savedDraft=readDraft();
+function persistDraft(){try{if(visit&&cart.size)sessionStorage.setItem(draftKey,JSON.stringify({tableId:selected,visitId:visit.id,items:[...cart.values()].map(({id,name,price,quantity})=>({id:Number(id),name,price,quantity})),key}));else sessionStorage.removeItem(draftKey);}catch(_){}}
+function clearQr(){qrExpiry=null;$('qr').replaceChildren();}
+function abandonChangedVisit(){if(cart.size)$('detailError').textContent=key?'Счёт изменился после неподтверждённой отправки. Проверьте старый счёт в истории.':'Счёт закрыт или заменён. Несохранённые позиции сброшены.';cart.clear();key=null;clearQr();}
+function mayEditPending(){return !key||confirm('Ответ на предыдущую отправку не подтверждён. Проверьте счёт перед изменением заказа, чтобы не создать дубль. Изменить корзину?');}
+
+const fmt=n=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'}).format(Number(n)||0);
+const names={confirmed:'Принят',cooking:'Готовится',ready:'Готов',completed:'Выдан',paid:'Принят'};
+const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;};
+const button=(text,action,cls)=>{const b=node('button',text,cls);b.type='button';b.addEventListener('click',action);return b;};
+function uuid(){const b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;const h=Array.from(b,v=>v.toString(16).padStart(2,'0')).join('');return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');}
+async function api(url,body,keyValue){const options={cache:'no-store'};if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json','X-CSRFToken':csrf};if(keyValue)options.headers['Idempotency-Key']=keyValue;options.body=JSON.stringify(body);}const res=await fetch(url,options);const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(typeof data.error==='string'?data.error:'Ошибка сервера ('+res.status+')');return data;}
+function lock(value){busy=value;document.querySelectorAll('button,input,select').forEach(n=>{if(value){n.dataset.wasDisabled=n.disabled?'1':'0';n.disabled=true;}else if('wasDisabled' in n.dataset){n.disabled=n.dataset.wasDisabled==='1';delete n.dataset.wasDisabled;}});}
+async function run(action,errorId='detailError'){if(busy)return;stateEpoch++;$(errorId).textContent='';lock(true);try{await action();}catch(e){$(errorId).textContent=e instanceof TypeError?'Нет связи. Проверьте подключение и повторите.':e.message;}finally{stateEpoch++;lock(false);renderBasket();}}
+const tables=()=>rooms.flatMap(r=>r.tables.map(t=>({...t,room_id:r.id,room_name:r.name})));
+function options(select,values,first){const previous=select.value;select.replaceChildren();if(first)select.append(new Option(first,''));values.forEach(([id,label])=>select.append(new Option(label,id)));if(Array.from(select.options).some(o=>o.value===previous))select.value=previous;}
+function renderHall(){
+ const hall=$('hall');hall.replaceChildren();
+ if(!rooms.length)hall.append(node('p','Залы пока не настроены.'));
+ rooms.forEach(room=>{const box=node('section');box.append(node('h3',room.name));const grid=node('div',null,'room-grid');
+ const visible=room.tables.filter(t=>t.active||canConfigure);const cols=Math.max(1,...visible.map(t=>t.x));grid.style.gridTemplateColumns='repeat('+cols+', minmax(100px, 1fr))';
+ const sorted=[...visible].sort((a,b)=>a.y-b.y||a.x-b.x||a.id-b.id);
+ sorted.forEach(t=>{if(!t.active&&!canConfigure)return;const b=button(t.label,()=>choose(t.id),'table '+(!t.active?'inactive':t.visit?'occupied':''));
+ b.style.gridColumn=String(t.x);b.style.gridRow=String(t.y);b.setAttribute('aria-pressed',String(selected===t.id));b.append(node('span',t.active?(t.visit?'Открытый счёт':'Свободен'):'Неактивен','small'),node('span',t.seats+' мест','small'));
+ if(t.visit){b.append(node('strong',fmt(t.visit.balance)+' остаток'));if(t.visit.help_count)b.append(node('span','🔔 Вызов официанта','help-flag'));}
+ grid.append(b);});box.append(grid);hall.append(box);});
+ if(canConfigure){options($('roomSelect'),rooms.map(r=>[r.id,r.name]),'Новый зал');options($('tableRoom'),rooms.map(r=>[r.id,r.name]));options($('tableSelect'),tables().map(t=>[t.id,t.room_name+' / '+t.label]),'Новый стол');}
+}
+async function getHall(){rooms=(await api('/api/pos/hall')).rooms;renderHall();}
+function applyDetail(data){if(visit&&(!data||visit.id!==data.visit.id))abandonChangedVisit();if(data){if(qrExpiry&&qrExpiry!==data.visit.qr_expires_at){clearQr();$('detailError').textContent='QR этого счёта заменён.';}visit=data.visit;orders=data.orders;helpRequests=data.help_requests||[];}else{visit=null;orders=[];helpRequests=[];abandonChangedVisit();}renderDetail();}
+async function refreshDetail(){const t=tables().find(t=>t.id===selected);if(!t){selected=null;applyDetail(null);return;}applyDetail(t.visit?await api('/api/pos/visits/'+t.visit.id):null);}
+
+function choose(id){run(async()=>{if(cart.size&&id!==selected&&!confirm(key?'Отправка не подтверждена. Проверьте историю перед сменой стола. Сбросить черновик?':'Несохранённый заказ будет сброшен. Перейти к другому столу?'))return;if(id!==selected){cart.clear();key=null;visit=null;clearQr();}selected=id;renderHall();await refreshDetail();});}
+function metric(label,value){const n=node('div',label,'metric');n.append(node('strong',fmt(value)));return n;}
+function renderDetail(){const pane=$('detail');pane.replaceChildren();$('orderPane').hidden=!visit||Boolean(visit.closed_at);const t=tables().find(t=>t.id===selected);$('visitTitle').textContent=t?t.room_name+' · '+t.label:'Выберите стол';if(!t){renderBasket();return;}
+ if(!visit){pane.append(node('p',t.active?'Стол свободен':'Стол неактивен'));if(t.active)pane.append(button('Открыть счёт',()=>run(async()=>{await api('/api/pos/tables/'+t.id+'/open',{});await getHall();await refreshDetail();}),'primary'));renderBasket();return;}
+ pane.append(node('p','Счёт №'+visit.id+' · '+visit.order_count+' заказов','small'));
+ if(helpRequests.length){const help=node('div','🔔 Гость вызвал официанта','help-flag');if(['admin','manager','waiter'].includes(role)){for(const req of helpRequests)help.append(button('Принять вызов',()=>run(async()=>{await api('/api/help-request/'+req.id+'/resolve',{});await getHall();await refreshDetail();})));}pane.append(help);}
+ const metrics=node('div',null,'metrics');metrics.append(metric('Итого',visit.total),metric('Учтено',visit.recorded_paid),metric('Остаток',visit.balance));pane.append(metrics);
+ const controls=node('div',null,'stack');controls.append(button(visit.qr_expires_at&&new Date(visit.qr_expires_at)>Date.now()?'Новый QR для гостя':'QR для гостя',()=>run(async()=>{if(visit.qr_expires_at&&new Date(visit.qr_expires_at)>Date.now()&&!confirm('Новый QR отключит ранее подключённых гостей этого стола. Выпустить новый?'))return;clearQr();const qr=$('qr');const result=await api('/api/pos/visits/'+visit.id+'/qr',{});qrExpiry=result.expires_at;visit.qr_expires_at=result.expires_at;qr.replaceChildren(node('h3','QR этого счёта'),node('p','Действует до '+new Date(result.expires_at).toLocaleString('ru-RU'),'small'));
+ if(/^data:image\/(png);base64,[A-Za-z0-9+/=]+$/.test(result.qr_image)){const img=node('img');img.src=result.qr_image;img.alt='QR-код подключения гостя';qr.append(img);}
+ const input=node('input');input.readOnly=true;input.value=result.url;input.setAttribute('aria-label','Ссылка для гостя');input.addEventListener('click',()=>input.select());qr.append(input);
+ })));
+ const close=button('Закрыть счёт',()=>run(async()=>{if(cart.size)throw new Error('Сначала отправьте или удалите блюда из нового заказа.');if(!confirm('Закрыть счёт этого стола?'))return;await api('/api/pos/visits/'+visit.id+'/close',{});await getHall();await refreshDetail();}),'danger');close.disabled=!visit.can_close;controls.append(close);pane.append(controls);if(!visit.can_close)pane.append(node('p','Закрытие доступно после выдачи и учёта оплаты всех заказов.','small'));
+ orders.forEach(o=>{const row=node('section',null,'order');row.append(node('h3','#'+o.order_number+' · '+(names[o.status]||o.status)),node('p',(['staff','pos'].includes(o.source)?'Официант':'Гость')+' · '+fmt(o.total_price),'small'));
+ (o.items||[]).forEach(i=>{const line=node('div',null,'line');line.append(node('span',i.name+' × '+i.quantity),node('span',fmt(i.price*i.quantity)));row.append(line);});row.append(node('p',o.payment_status==='recorded'?'Наличные учтены':o.payment_status==='legacy_unverified'?'Старая отметка — нужна сверка':'Не оплачено','small'));
+ if(canPay&&o.payment_status==='unpaid'&&Number(o.total_price)>0)row.append(button('Учесть полученные наличные',()=>run(async()=>{if(!confirm('Наличные уже получены? Эта отметка не заменяет фискальный чек.'))return;await api('/api/order/'+o.id+'/pay',{method:'manual_cash'});await getHall();await refreshDetail();})));pane.append(row);});renderBasket();}
+function renderCatalog(){const q=$('search').value.toLocaleLowerCase('ru');const c=$('catalog');c.replaceChildren();catalog.filter(i=>i.name.toLocaleLowerCase('ru').includes(q)).forEach(i=>c.append(button(i.name+' · '+fmt(i.price),()=>{if(busy||!visit||!mayEditPending())return;const old=cart.get(i.id);cart.set(i.id,{...i,quantity:(old?.quantity||0)+1});key=null;renderBasket();})));}
+function renderBasket(){const b=$('basket');b.replaceChildren();let total=0;cart.forEach(i=>{total+=i.price*i.quantity;const row=node('div',null,'line'),actions=node('div',null,'stack');actions.append(button('−',()=>change(i.id,-1)),node('span',i.quantity),button('+',()=>change(i.id,1)));row.append(node('span',i.name),actions,node('strong',fmt(i.price*i.quantity)));b.append(row);});b.append(node('strong','Итого: '+fmt(total)));$('send').disabled=!cart.size||busy||!visit;$('send').textContent=key?'Повторить отправку':'Отправить на кухню';$('basketNotice').textContent=key?'Ответ не подтверждён. Повторите без изменений для защиты от дубля.':'';persistDraft();}
+function change(id,delta){if(busy||!mayEditPending())return;const item=cart.get(id);item.quantity+=delta;if(item.quantity<=0)cart.delete(id);key=null;renderBasket();}
+$('send').onclick=()=>run(async()=>{if(!visit||!cart.size)return;if(!key)key=uuid();persistDraft();await api('/api/pos/visits/'+visit.id+'/orders',{cart:Array.from(cart.values(),i=>({id:Number(i.id),quantity:i.quantity})),serve_time:'now',customer_name:'Гость',is_main_order:true},key);cart.clear();key=null;persistDraft();await getHall();await refreshDetail();});
+$('search').oninput=renderCatalog;$('refresh').onclick=()=>run(async()=>{await getHall();await refreshDetail();},'hallError');
+if(canConfigure){
+ $('roomSelect').onchange=()=>{$('roomName').value=rooms.find(r=>String(r.id)===$('roomSelect').value)?.name||'';};
+ $('tableSelect').onchange=()=>{const t=tables().find(t=>String(t.id)===$('tableSelect').value);$('tableLabel').value=t?.label||'';$('tableSeats').value=t?.seats||4;$('tableX').value=t?.x??1;$('tableY').value=t?.y??1;$('tableActive').checked=t?.active??true;if(t)$('tableRoom').value=t.room_id;};
+ $('roomForm').onsubmit=e=>{e.preventDefault();run(async()=>{await api('/api/pos/rooms'+($('roomSelect').value?'/'+$('roomSelect').value:''),{name:$('roomName').value.trim()});await getHall();$('roomName').value='';$('roomSelect').value='';},'hallError');};
+ $('tableForm').onsubmit=e=>{e.preventDefault();run(async()=>{await api('/api/pos/tables'+($('tableSelect').value?'/'+$('tableSelect').value:''),{room_id:Number($('tableRoom').value),label:$('tableLabel').value.trim(),seats:Number($('tableSeats').value),x:Number($('tableX').value),y:Number($('tableY').value),active:$('tableActive').checked});await getHall();await refreshDetail();$('tableSelect').value='';$('tableSelect').onchange();},'hallError');};
+}
+$('logoutForm').onsubmit=e=>{if(cart.size&&!confirm(key?'Отправка не подтверждена. Проверьте счёт перед выходом. Выйти?':'Несохранённый заказ будет сброшен. Выйти?')){e.preventDefault();return;}try{sessionStorage.removeItem(draftKey);}catch(_){}};
+run(async()=>{await getHall();const cats=await api('/api/categories');catalog=cats.flatMap(c=>c.items||[]);renderCatalog();if(savedDraft){const t=tables().find(x=>x.id===savedDraft.tableId&&x.visit&&x.visit.id===savedDraft.visitId);if(t){selected=t.id;renderHall();await refreshDetail();cart=new Map(savedDraft.items.map(i=>[i.id,i]));key=savedDraft.key;renderBasket();}else{$('hallError').textContent=savedDraft.key?'Предыдущая отправка не подтверждена, а счёт уже изменился. Проверьте историю.':'Старый счёт закрыт. Черновик сброшен.';}}},'hallError');
+async function poll(){if(busy||polling||document.hidden||document.activeElement?.closest('input,select,textarea'))return;polling=true;const wanted=selected,epoch=stateEpoch;try{const data=await api('/api/pos/hall');const t=data.rooms.flatMap(r=>r.tables).find(x=>x.id===wanted);const detail=t?.visit?await api('/api/pos/visits/'+t.visit.id):null;if(busy||selected!==wanted||stateEpoch!==epoch)return;rooms=data.rooms;renderHall();if(wanted)applyDetail(detail);}catch(_){if(!busy)$('hallError').textContent='Не удалось обновить зал. Проверьте соединение.';}finally{polling=false;}}
+setInterval(poll,5000);

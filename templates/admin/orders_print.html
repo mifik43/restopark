@@ -17,7 +17,7 @@
     <table>
         <tr>
             <th>Номер</th>
-            <th>Дата</th>
+            <th>Дата</th><th>Зал / стол</th>
             <th>Сумма</th>
             <th>Статус</th><th>Учёт оплаты</th>
             <th>Блюда</th>
@@ -25,7 +25,7 @@
         {% for order in orders %}
         <tr>
             <td>{{ order.order_number }}</td>
-            <td>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
+            <td>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ order.room_name or '—' }} / {{ order.table_label or '—' }}</td>
             <td>{{ order.total_price }} ₽</td>
             <td>{{ order.fulfillment_status }}</td><td>{{ order.payment_status }}</td>
             <td>

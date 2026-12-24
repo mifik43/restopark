@@ -39,6 +39,7 @@ jobs:
             /models.py
             /printer.py
             /staff.py
+            /pos.py
             /requirements.txt
             /tests/
             /templates/

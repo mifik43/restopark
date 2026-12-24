@@ -98,6 +98,7 @@
         .close-image-modal { position: absolute; top: -30px; right: 0; background: none; border: none; color: white; font-size: 36px; cursor: pointer; }
 
         /* Кнопка "Вызвать официанта" */
+        #toast { pointer-events: none; }
         .call-waiter-btn {
             display: block;
             width: 100%;
@@ -179,6 +180,12 @@
         </div>
     </div>
 
+    <aside class="container" aria-live="polite" style="padding:12px">
+        {% if table_context %}<strong>Ваш стол: {{ table_context.table_label }} · {{ table_context.room_name }}</strong>
+        {% elif not allow_unassigned_orders %}<strong>Меню доступно для просмотра.</strong> Для заказа и вызова официанта отсканируйте QR-код вашего стола или обратитесь к сотруднику.
+        {% endif %}
+        <p id="cartContextNotice" role="status" hidden></p>
+    </aside>
     <!-- Основной контент -->
     <main class="container">
         {% for cat in menu_tree recursive %}
@@ -286,8 +293,8 @@
                 <button class="close-cart" onclick="closeHelpModal()">&times;</button>
             </div>
             <div class="cart-items">
-                <p>Номер стола (если знаете):</p>
-                <input type="text" id="tableNumber" class="form-control" placeholder="Номер стола" style="width:100%; padding:8px; margin-bottom:15px;">
+                {% if table_context %}<p>Стол: {{ table_context.table_label }} · {{ table_context.room_name }}</p>{% else %}<p>Номер стола (если знаете):</p>
+                <input type="text" id="tableNumber" class="form-control" placeholder="Номер стола" style="width:100%; padding:8px; margin-bottom:15px;">{% endif %}
             </div>
             <div class="cart-actions">
                 <button class="cart-checkout" id="sendHelpBtn" onclick="sendHelpRequest()">Отправить</button>
@@ -388,7 +395,16 @@
         });
 
         // --- Помощь ---
+        const tableContext = {{ table_context|default(none)|tojson }};
+        const allowOrders = Boolean(tableContext) || {{ allow_unassigned_orders|default(false)|tojson }};
+        const visitScope = tableContext ? String(tableContext.visit_id) : 'unassigned';
+        function requireTable() {
+            if (allowOrders) return true;
+            showToast('Отсканируйте QR-код вашего стола или обратитесь к официанту.');
+            return false;
+        }
         function openHelpModal() {
+            if (!requireTable()) return;
             document.getElementById('helpModal').classList.add('active');
             document.body.style.overflow = 'hidden';
         }
@@ -397,23 +413,24 @@
             document.body.style.overflow = '';
         }
         const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
-        const csrfHeaders = {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken};
+        const csrfHeaders = {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken, ...(tableContext ? {'X-Visit-ID': visitScope} : {})};
         async function sendHelpRequest() {
             const button = document.getElementById('sendHelpBtn');
-            if (button.disabled) return;
+            if (button.disabled || !requireTable()) return;
             button.disabled = true;
-            const table = document.getElementById('tableNumber').value;
+            const table = document.getElementById('tableNumber')?.value || '';
             try {
                 const response = await fetch('/api/help-request', {
                     method: 'POST',
                     headers: csrfHeaders,
-                    body: JSON.stringify({ table: table })
+                    body: JSON.stringify(tableContext ? {} : { table: table })
                 });
                 if (response.ok) {
                     showToast('Запрос отправлен. Официант скоро подойдёт!');
                     closeHelpModal();
                 } else {
-                    showToast('Ошибка. Попробуйте позже.');
+                    const failure = await response.json().catch(() => ({}));
+                    showToast(typeof failure.error === 'string' ? failure.error : 'Ошибка. Попробуйте позже.');
                 }
             } catch (e) {
                 showToast('Ошибка сети');
@@ -422,8 +439,28 @@
 
         // --- Корзина ---
         let cart = [];
+        const cartKey = 'restoparkCart:' + visitScope;
+        const pendingStorageKey = 'restoparkPending:' + visitScope;
         try {
-            const storedCart = JSON.parse(localStorage.getItem('cart') || '[]');
+            const previousScope = localStorage.getItem('restoparkCartScope');
+            const oldKey = previousScope ? 'restoparkCart:' + previousScope : 'cart';
+            if (previousScope !== visitScope) {
+                const remaining = JSON.parse(localStorage.getItem(oldKey) || '[]');
+                if (Array.isArray(remaining) && remaining.length) {
+                    const warning = document.getElementById('cartContextNotice');
+                    warning.hidden = false;
+                    warning.textContent = 'Стол изменился. Корзина предыдущего стола сброшена. Если заказ уже отправлялся, уточните его у официанта.';
+                }
+                localStorage.removeItem(oldKey);
+                localStorage.removeItem(previousScope ? 'restoparkPending:' + previousScope : 'restoparkPendingOrder');
+                // A context change must never revive a draft from an earlier visit.
+                localStorage.removeItem(cartKey);
+                localStorage.removeItem(pendingStorageKey);
+                localStorage.setItem('restoparkCartScope', visitScope);
+            }
+        } catch (_) {}
+        try {
+            const storedCart = JSON.parse(localStorage.getItem(cartKey) || '[]');
             if (Array.isArray(storedCart)) cart = storedCart.filter(i =>
                 i && Number.isSafeInteger(Number(i.id)) && Number(i.id) > 0 &&
                 Number.isSafeInteger(i.quantity) && i.quantity > 0 &&
@@ -442,18 +479,21 @@
         }
         // Persist an in-flight key only with its exact cart so reload can safely retry.
         try {
-            const pending = JSON.parse(localStorage.getItem('restoparkPendingOrder') || 'null');
+            const pending = JSON.parse(localStorage.getItem(pendingStorageKey) || 'null');
             if (pending && pending.cart === JSON.stringify(cart) &&
                 /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pending.key)) pendingKey = pending.key;
         } catch (_) {}
         function persistKey() {
             try {
-                if (pendingKey) localStorage.setItem('restoparkPendingOrder', JSON.stringify({key: pendingKey, cart: JSON.stringify(cart)}));
-                else localStorage.removeItem('restoparkPendingOrder');
+                if (pendingKey) localStorage.setItem(pendingStorageKey, JSON.stringify({key: pendingKey, cart: JSON.stringify(cart)}));
+                else localStorage.removeItem(pendingStorageKey);
             } catch (_) {}
         }
         function saveCart() {
-            try { localStorage.setItem('cart', JSON.stringify(cart)); } catch (_) {}
+            try { localStorage.setItem(cartKey, JSON.stringify(cart)); } catch (_) {}
+        }
+        function mayEditPending() {
+            return !pendingKey || confirm('Предыдущая отправка не подтверждена. Проверьте заказ у официанта перед изменением корзины, чтобы не создать дубль. Изменить корзину?');
         }
         function cartEdited() {
             pendingKey = null; lastOrder = null;
@@ -465,7 +505,7 @@
             document.getElementById('cartIcon').style.color = total > 0 ? '#d32f2f' : '';
         }
         function addToCart(id, name, price) {
-            if (sendingOrder) return;
+            if (sendingOrder || !requireTable() || !mayEditPending()) return;
             const existing = cart.find(i => String(i.id) === String(id));
             if (existing) existing.quantity++;
             else cart.push({ id: Number(id), name, price, quantity: 1 });
@@ -473,17 +513,17 @@
             showToast(`"${name}" добавлен`);
         }
         function removeFromCart(id) {
-            if (sendingOrder) return;
+            if (sendingOrder || !mayEditPending()) return;
             cart = cart.filter(i => String(i.id) !== String(id));
             cartEdited();
         }
         function changeQuantity(id, delta) {
-            if (sendingOrder) return;
+            if (sendingOrder || !mayEditPending()) return;
             const item = cart.find(i => String(i.id) === String(id));
             if (!item) return;
             item.quantity += delta;
-            if (item.quantity <= 0) removeFromCart(id);
-            else cartEdited();
+            if (item.quantity <= 0) cart = cart.filter(i => String(i.id) !== String(id));
+            cartEdited();
         }
         function element(tag, className, value) {
             const node = document.createElement(tag);
@@ -561,6 +601,7 @@
             if (pendingKey && !sendingOrder) notice.textContent = 'Предыдущая отправка не подтверждена. Повторите её без изменений, чтобы избежать дубля.';
         }
         function openCart() {
+            if (!requireTable()) return;
             renderCart();
             document.getElementById('cartModal').classList.add('active');
             document.body.style.overflow = 'hidden';
@@ -574,7 +615,7 @@
             }
         }
         async function submitOrder() {
-            if (!cart.length || sendingOrder) return;
+            if (!cart.length || sendingOrder || !requireTable()) return;
             sendingOrder = true;
             try {
                 if (!pendingKey) pendingKey = orderKey();

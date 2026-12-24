@@ -22,6 +22,8 @@ def print_receipt(order):
     # Номер заказа
     p.set(align='left')
     p.text(f"Заказ №{order.order_number}\n")
+    if order.visit_id:
+        p.text(f"Стол: {order.room_name} / {order.table_label}\n")
     p.text(f"Дата: {order.created_at.strftime('%d.%m.%Y %H:%M')}\n")
     p.text("-" * 32 + "\n")
     # Товары
@@ -54,6 +56,8 @@ def print_kitchen_order(order):
     p.set(bold=False, double_height=False)
     p.text("-" * 32 + "\n")
     p.text(f"Заказ №{order.order_number}\n")
+    if order.visit_id:
+        p.text(f"Стол: {order.room_name} / {order.table_label}\n")
     p.text(f"Время: {order.created_at.strftime('%H:%M')}\n")
     p.text("-" * 32 + "\n")
     for item in order.items:

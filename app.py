@@ -17,6 +17,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from config import Config
 from models import db, Category, MenuItem, Order, OrderItem, GameSession, HelpRequest, StaffUser, OrderEvent
 from staff import authenticate, current_staff, guest_scope, home_endpoint, init_staff, staff_required, register_login_attempt, OPERATIONS
+from pos import init_pos, guest_order_context, guest_table_context, lock_open_visit
 CAMERAS = []
 if os.getenv('DISABLE_CAMERAS','').lower() not in ('1','true','yes'):
     try:
@@ -42,8 +43,10 @@ if not os.environ.get('SECRET_KEY'):
 
 @app.after_request
 def response_security(response):
-    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera')) or request.path == '/menu':
+    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/table/join')) or request.path == '/menu':
         response.headers['Cache-Control'] = 'no-store'
+    if request.path.startswith(('/table/join','/api/table/join','/pos','/api/pos')):
+        response.headers['X-Robots-Tag']='noindex, nofollow'
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
     return response
@@ -84,7 +87,8 @@ def menu_page():
                 result.append(cat_data)
         return result
     menu_tree = build_tree(categories)
-    return render_template('menu.html', menu_tree=menu_tree)
+    return render_template('menu.html', menu_tree=menu_tree, table_context=guest_table_context(),
+                           allow_unassigned_orders=bool(app.config.get('ALLOW_UNASSIGNED_GUEST_ORDERS')))
 
 @app.route('/games')
 def games_page():
@@ -216,6 +220,11 @@ def existing_order(key, scope, digest):
 
 @app.route('/api/order/create', methods=['POST'])
 def api_create_order():
+    return place_order(scope=guest_scope(),source='guest')
+
+
+def place_order(*,scope,source,visit_id=None,actor_id=None):
+    """One common checkout for staff POS and scoped guest QR sessions."""
     data = json_object()
     try:
         key = str(uuid.UUID(request.headers.get('Idempotency-Key', '')))
@@ -227,41 +236,55 @@ def api_create_order():
         values = parse_order(data)
     except ValueError as exc:
         return order_error(str(exc))
-    scope = guest_scope()
-    digest = hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    existing = existing_order(key, scope, digest)
-    if existing is not None: return existing
-    counts = dict(values.pop('cart'))
-    # Lock current menu rows on PostgreSQL; pricing and availability are taken
-    # from the server at the moment the order is committed.
-    items = MenuItem.query.filter(MenuItem.id.in_(counts)).order_by(MenuItem.id).with_for_update().all()
-    if len(items) != len(counts) or any(not item.is_available or item.price < 0 for item in items):
-        return order_error('Одно из блюд недоступно. Обновите меню.', 409)
-    total = sum(item.price * counts[item.id] for item in items)
-    if total > 2147483647: return order_error('Слишком большая сумма заказа')
-    # The unique DB key handles concurrent submissions across different workers.
+    counts = dict(values['cart'])
+    fields = {k:v for k,v in values.items() if k!='cart'}
+    # The unique key is retained across retries and the visit lock is acquired
+    # again after any rollback. It serializes checkout with QR rotation/closing.
     for _ in range(3):
+        if source=='guest':
+            v,problem=guest_order_context()
+            if problem:
+                db.session.rollback(); return order_error(*problem)
+        else:
+            v=lock_open_visit(visit_id)
+            if not v:
+                db.session.rollback(); return order_error('Счёт закрыт или не найден',409)
+        bound_id=v.id if v else None
+        # Keep the original digest for explicit unassigned development orders;
+        # for table orders the visit and actor source form part of the intent.
+        intent={**values,'visit_id':bound_id,'source':source} if bound_id else values
+        digest=hashlib.sha256(json.dumps(intent,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+        existing=existing_order(key,scope,digest)
+        if existing is not None:
+            db.session.rollback();return existing
+        # A scanned QR is a limited visit grant, not proof of physical presence.
+        # Rate-limit new guest orders under the same visit lock; safe replays and
+        # staff checkout are unaffected by the cap.
+        if source=='guest' and bound_id:
+            recent=Order.query.filter(Order.visit_id==bound_id,Order.source=='guest',
+                Order.created_at>=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(seconds=60))
+            if recent.count()>=30 or recent.filter_by(guest_scope=scope).count()>=8:
+                db.session.rollback();return order_error('Слишком много заказов за минуту. Обратитесь к официанту.',429)
+        items=MenuItem.query.filter(MenuItem.id.in_(counts)).order_by(MenuItem.id).with_for_update().all()
+        if len(items)!=len(counts) or any(not item.is_available or item.price<0 for item in items):
+            db.session.rollback();return order_error('Одно из блюд недоступно. Обновите меню.',409)
+        total=sum(item.price*counts[item.id] for item in items)
+        if total>2147483647:
+            db.session.rollback();return order_error('Слишком большая сумма заказа')
         try:
-            order = Order(order_number=generate_order_number(), status='confirmed', total_price=total,
-                          request_key=key, guest_scope=scope, request_digest=digest, **values)
-            db.session.add(order); db.session.flush()
+            order=Order(order_number=generate_order_number(),status='confirmed',total_price=total,
+                request_key=key,guest_scope=scope,request_digest=digest,visit_id=bound_id,source=source,**fields)
+            db.session.add(order);db.session.flush()
             for item in items:
-                db.session.add(OrderItem(order_id=order.id, menu_item_id=item.id, item_name=item.name,
-                    quantity=counts[item.id], price=item.price, estimated_time=item.estimated_time or 15))
-            db.session.add(OrderEvent(order_id=order.id, event_type='created', detail='confirmed'))
-            db.session.commit()
-            return order_response(order)
+                db.session.add(OrderItem(order_id=order.id,menu_item_id=item.id,item_name=item.name,
+                    quantity=counts[item.id],price=item.price,estimated_time=item.estimated_time or 15))
+            db.session.add(OrderEvent(order_id=order.id,actor_id=actor_id,event_type='created',detail='confirmed'))
+            db.session.commit();return order_response(order)
         except IntegrityError:
+            # Idempotency-key or rare random order-number collision. Recheck
+            # access/visit and all authoritative prices on the next attempt.
             db.session.rollback()
-            existing = existing_order(key, scope, digest)
-            if existing is not None: return existing
-            # A very unlikely order-number collision; re-query prices under lock.
-            items = MenuItem.query.filter(MenuItem.id.in_(counts)).order_by(MenuItem.id).with_for_update().all()
-            if len(items) != len(counts) or any(not x.is_available or x.price < 0 for x in items):
-                return order_error('Блюдо больше недоступно', 409)
-            total = sum(item.price * counts[item.id] for item in items)
-            if total > 2147483647: return order_error('Слишком большая сумма заказа')
-    return order_error('Заказ не создан. Повторите отправку с тем же ключом.', 503)
+    return order_error('Заказ не создан. Повторите отправку с тем же ключом.',503)
 
 
 @app.route('/api/orders/active')
@@ -671,12 +694,21 @@ def init_db():
 
 @app.route('/api/help-request', methods=['POST'])
 def api_help_request():
-    data=json_object(); table=data.get('table','')
-    if not isinstance(table,str) or not re.fullmatch(r'[\w -]{1,20}',table.strip()):
-        return order_error('Укажите номер столика')
-    table=table.strip()
-    if HelpRequest.query.filter_by(table_number=table,resolved=False).first(): return jsonify(status='ok')
-    db.session.add(HelpRequest(table_number=table)); db.session.commit()
+    data=json_object()
+    visit,problem=guest_order_context()
+    if problem:
+        db.session.rollback();return order_error(*problem)
+    if visit:
+        table=visit.table_label;visit_id=visit.id
+        prior=HelpRequest.query.filter_by(visit_id=visit_id,resolved=False).first()
+    else:
+        table=data.get('table','');visit_id=None
+        if not isinstance(table,str) or not re.fullmatch(r'[\w -]{1,20}',table.strip()):
+            return order_error('Укажите номер столика')
+        table=table.strip();prior=HelpRequest.query.filter_by(visit_id=None,table_number=table,resolved=False).first()
+    if prior:
+        db.session.rollback();return jsonify(status='ok')
+    db.session.add(HelpRequest(table_number=table,visit_id=visit_id));db.session.commit()
     return jsonify(status='ok')
 
 
@@ -684,7 +716,7 @@ def api_help_request():
 @staff_required('admin','manager','kitchen','waiter')
 def api_help_requests_active():
     entries = HelpRequest.query.filter_by(resolved=False).order_by(HelpRequest.created_at.desc()).all()
-    return jsonify([{'id':r.id,'table_number':r.table_number,
+    return jsonify([{'id':r.id,'table_number':r.table_number,'room_name':r.visit.room_name if r.visit else None,'visit_id':r.visit_id,
         'created_at':r.created_at.replace(tzinfo=timezone.utc).isoformat() if r.created_at.tzinfo is None else r.created_at.isoformat()} for r in entries])
 
 
@@ -720,7 +752,7 @@ def admin_orders_export_excel():
     wb = Workbook()
     ws = wb.active
     ws.title = f"Заказы за {days} дн."
-    ws.append(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда"])
+    ws.append(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник"])
 
     for order in orders:
         items = ', '.join(f"{item.display_name} x{item.quantity}" for item in order.items)
@@ -730,7 +762,11 @@ def admin_orders_export_excel():
             order.total_price,
             order.fulfillment_status,
             order.payment_status,
-            export_text(items)
+            export_text(items),
+            export_text(order.room_name or ""),
+            export_text(order.table_label or ""),
+            order.visit_id or "",
+            order.source or "legacy"
         ])
 
     output = io.BytesIO()
@@ -752,7 +788,7 @@ def admin_orders_export_csv():
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда"])
+    writer.writerow(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник"])
     for order in orders:
         items = ', '.join(f"{item.display_name} x{item.quantity}" for item in order.items)
         writer.writerow([
@@ -761,7 +797,11 @@ def admin_orders_export_csv():
             order.total_price,
             order.fulfillment_status,
             order.payment_status,
-            export_text(items)
+            export_text(items),
+            export_text(order.room_name or ""),
+            export_text(order.table_label or ""),
+            order.visit_id or "",
+            order.source or "legacy"
         ])
 
     output.seek(0)
@@ -803,6 +843,8 @@ def admin_print_receipt(id):
 @staff_required('admin','manager','waiter')
 def waiter_page():
     return render_template('waiter.html')
+
+init_pos(app,place_order)
 
 if __name__ == '__main__':
     app.run(debug=False, host=os.getenv('BIND_HOST', '127.0.0.1'), port=int(os.getenv('PORT','5000')))

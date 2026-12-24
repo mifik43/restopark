@@ -20,6 +20,9 @@ class Config:
     SESSION_COOKIE_SAMESITE = 'Lax'
     SESSION_COOKIE_SECURE = env_flag('SESSION_COOKIE_SECURE', True)
     WTF_CSRF_TIME_LIMIT = 12 * 60 * 60
+    # Production guest ordering is scoped to an active table visit.
+    ALLOW_UNASSIGNED_GUEST_ORDERS = env_flag('ALLOW_UNASSIGNED_GUEST_ORDERS', False)
+    PUBLIC_BASE_URL = os.getenv('PUBLIC_BASE_URL', '')
     # Optional one-time bootstrap, never a compiled-in username/password.
     ADMIN_USERNAME = os.getenv('ADMIN_USERNAME')
     ADMIN_PASSWORD = os.getenv('ADMIN_PASSWORD')
