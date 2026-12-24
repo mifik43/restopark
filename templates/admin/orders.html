@@ -1,18 +1,18 @@
 {% extends "admin/base.html" %}
 {% block title %}Заказы{% endblock %}
 {% block content %}
-<h2>История заказов</h2>
+<h2>Последние 500 заказов</h2><p class="text-muted">Учёт наличных не проводит платёж и не заменяет фискализацию. Исторические отметки требуют сверки.</p>
 
 <div class="d-flex justify-content-between align-items-center mb-3">
     <div></div>
-    <div class="btn-group">
+    {% if current_staff().role in ('admin','manager') %}<div class="btn-group">
         <button type="button" class="btn btn-success dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
             <i class="bi bi-download"></i> Экспорт
         </button>
         <ul class="dropdown-menu">
             <li><a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#exportModal">Настроить экспорт</a></li>
         </ul>
-    </div>
+    </div>{% endif %}
 </div>
 
 <table class="table table-striped">
@@ -21,7 +21,7 @@
             <th>Номер</th>
             <th>Время</th>
             <th>Сумма</th>
-            <th>Статус</th>
+            <th>Статус</th><th>Оплата</th>
             <th>Детали</th>
             <th>Действия</th>
         </tr>
@@ -40,19 +40,32 @@
                     'completed': 'Выдан',
                     'paid': 'Оплачен'
                 } %}
-                {{ status_labels.get(order.status, order.status) }}
+                {{ status_labels.get(order.fulfillment_status, order.fulfillment_status) }}
+            </td>
+            <td>
+                {% if order.payment_status == 'recorded' %}<span class="badge bg-success">Наличные учтены</span>
+                {% elif order.payment_status == 'legacy_unverified' %}<span class="badge bg-warning text-dark">Старая отметка — нужна сверка</span>
+                {% else %}<span class="badge bg-secondary">Не оплачен</span>{% endif %}
             </td>
             <td>
                 <ul>
                     {% for item in order.items %}
-                    <li>{{ item.menu_item.name }} x{{ item.quantity }} — {{ item.price * item.quantity }} ₽</li>
+                    <li>{{ item.display_name }} x{{ item.quantity }} — {{ item.price * item.quantity }} ₽</li>
                     {% endfor %}
                 </ul>
             </td>
             <td class="table-actions">
-                <a href="{{ url_for('admin_print_receipt', id=order.id) }}" class="btn btn-sm btn-outline-secondary" title="Печать чека">
-                    <i class="bi bi-printer"></i>
-                </a>
+                {% if current_staff().role in ('admin','cashier') %}
+                <form method="post" class="d-inline" action="{{ url_for('admin_print_receipt', id=order.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="btn btn-sm btn-outline-secondary" title="Печать нефискального заказа"><i class="bi bi-printer"></i></button>
+                </form>
+                {% if order.payment_status == 'unpaid' and order.total_price > 0 %}
+                <form method="post" action="{{ url_for('admin_record_cash', id=order.id) }}" class="d-inline" onsubmit="return confirm('Наличные уже получены? Эта отметка не заменяет фискальный чек.')">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="confirmed" value="yes">
+                    <button class="btn btn-sm btn-outline-success">Учесть наличные</button>
+                </form>
+                {% endif %}{% endif %}
             </td>
         </tr>
         {% endfor %}

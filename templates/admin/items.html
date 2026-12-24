@@ -48,15 +48,14 @@
                     <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editItemModal{{ item.id }}" title="Редактировать">
                         <i class="bi bi-pencil"></i>
                     </button>
-                    <a href="{{ url_for('admin_item_delete', id=item.id) }}" class="btn btn-sm btn-outline-danger" onclick="return confirm('Удалить блюдо?')" title="Удалить">
-                        <i class="bi bi-trash"></i>
-                    </a>
+                    <form method="post" action="{{ url_for('admin_item_delete', id=item.id) }}" class="d-inline" onsubmit="return confirm('Скрыть блюдо из меню? История сохранится.')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger" title="Скрыть из меню"><i class="bi bi-eye-slash"></i></button></form>
                 </td>
             </tr>
             <!-- Модальное окно редактирования -->
             <div class="modal fade" id="editItemModal{{ item.id }}" tabindex="-1">
                 <div class="modal-dialog modal-lg">
                     <form method="POST" action="{{ url_for('admin_item_edit', id=item.id) }}" enctype="multipart/form-data">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <div class="modal-content">
                             <div class="modal-header">
                                 <h5 class="modal-title">Редактировать: {{ item.name }}</h5>
@@ -82,6 +81,7 @@
 <div class="modal fade" id="addItemModal" tabindex="-1">
     <div class="modal-dialog modal-lg">
         <form method="POST" action="{{ url_for('admin_item_add') }}" enctype="multipart/form-data">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title">Новое блюдо</h5>
