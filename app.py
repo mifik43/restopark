@@ -1,11 +1,28 @@
 import os
-from datetime import datetime, timedelta
+import hashlib
+import json
+import secrets
+import string
+import uuid
+import re
+import warnings
+from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for, flash, send_file, abort
 from flask_migrate import Migrate
-from werkzeug.utils import secure_filename
+from flask_wtf.csrf import CSRFProtect, CSRFError
+from werkzeug.exceptions import BadRequest
+from sqlalchemy.exc import IntegrityError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from config import Config
-from models import db, Category, MenuItem, Order, OrderItem, GameSession, HelpRequest
-from cameras_config import CAMERAS
+from models import db, Category, MenuItem, Order, OrderItem, GameSession, HelpRequest, StaffUser, OrderEvent
+from staff import authenticate, current_staff, guest_scope, home_endpoint, init_staff, staff_required, register_login_attempt, OPERATIONS
+CAMERAS = []
+if os.getenv('DISABLE_CAMERAS','').lower() not in ('1','true','yes'):
+    try:
+        from cameras_config import CAMERAS
+    except ModuleNotFoundError as exc:
+        if exc.name != 'cameras_config': raise
 from sqlalchemy import func, extract
 import csv
 import io
@@ -17,6 +34,32 @@ app = Flask(__name__)
 app.config.from_object(Config)
 db.init_app(app)
 migrate = Migrate(app, db)
+csrf = CSRFProtect(app)
+init_staff(app)
+app.permanent_session_lifetime = timedelta(hours=12)
+if not os.environ.get('SECRET_KEY'):
+    app.logger.warning('Set a stable SECRET_KEY before running production workers.')
+
+@app.after_request
+def response_security(response):
+    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera')) or request.path == '/menu':
+        response.headers['Cache-Control'] = 'no-store'
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    return response
+
+@app.errorhandler(CSRFError)
+def csrf_error(e):
+    if request.path.startswith('/api/'):
+        return jsonify(error='Сессия устарела. Обновите страницу.'), 400
+    return 'Сессия устарела. Обновите страницу и повторите действие.', 400
+
+@app.errorhandler(BadRequest)
+def bad_request(e):
+    if request.path.startswith('/api/'):
+        return jsonify(error=e.description), 400
+    return e
+
 
 
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
@@ -28,6 +71,7 @@ def index():
 
 @app.route('/menu')
 def menu_page():
+    guest_scope()
     categories = Category.query.order_by(Category.order).all()
     def build_tree(cats, parent=None):
         result = []
@@ -51,6 +95,7 @@ def cartoons_page():
     return render_template('cartoons.html')
 
 @app.route('/kitchen')
+@staff_required('admin', 'manager', 'kitchen')
 def kitchen_page():
     return render_template('kitchen.html')
 
@@ -120,103 +165,203 @@ def api_categories():
         result.append(cat_dict)
     return jsonify(result)
 
-# ---------- API для заказов ----------
+# ---------- Orders and fulfillment ----------
+
+def json_object():
+    data = request.get_json(silent=True) if request.is_json else None
+    if not isinstance(data, dict):
+        abort(400, description='Ожидается JSON-объект')
+    return data
+
+
+def order_error(message, status=400):
+    return jsonify(error=message), status
+
+
+def parse_order(data):
+    cart = data.get('cart')
+    if not isinstance(cart, list) or not 1 <= len(cart) <= 100:
+        raise ValueError('Корзина должна содержать от 1 до 100 позиций')
+    counts = {}
+    for line in cart:
+        if not isinstance(line, dict): raise ValueError('Некорректная позиция')
+        ident, qty = line.get('id'), line.get('quantity')
+        if type(ident) is not int or not 1 <= ident <= 2147483647 or type(qty) is not int or not 1 <= qty <= 100:
+            raise ValueError('Некорректное количество или блюдо')
+        counts[ident] = counts.get(ident, 0) + qty
+        if counts[ident] > 100: raise ValueError('Не более 100 порций одного блюда')
+    if sum(counts.values()) > 300:
+        raise ValueError('Слишком много порций в одном заказе')
+    name = data.get('customer_name', 'Гость')
+    serve_time = data.get('serve_time', 'now')
+    main_order = data.get('is_main_order', True)
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or serve_time not in ('now', 'later') or type(main_order) is not bool:
+        raise ValueError('Некорректные данные заказа')
+    return {'cart': sorted(counts.items()), 'customer_name': name.strip(), 'serve_time': serve_time, 'is_main_order': main_order}
+
+
+def order_response(order, replayed=False):
+    return jsonify(order_number=order.order_number, order_id=order.id,
+                   total_price=order.total_price, replayed=replayed)
+
+
+def existing_order(key, scope, digest):
+    order = Order.query.filter_by(request_key=key).one_or_none()
+    if order is None:
+        return None
+    if order.guest_scope != scope or order.request_digest != digest:
+        return order_error('Этот ключ уже использован для другого заказа', 409)
+    return order_response(order, True)
+
+
 @app.route('/api/order/create', methods=['POST'])
 def api_create_order():
-    data = request.get_json()
-    cart_items = data.get('cart', [])
-    serve_time = data.get('serve_time', 'now')
-    customer_name = data.get('customer_name', 'Гость')
-    is_main_order = data.get('is_main_order', True)
+    data = json_object()
+    try:
+        key = str(uuid.UUID(request.headers.get('Idempotency-Key', '')))
+        if uuid.UUID(key).version != 4:
+            raise ValueError('Требуется UUID v4 для заказа')
+    except (ValueError, AttributeError):
+        return order_error('Требуется уникальный ключ заказа')
+    try:
+        values = parse_order(data)
+    except ValueError as exc:
+        return order_error(str(exc))
+    scope = guest_scope()
+    digest = hashlib.sha256(json.dumps(values, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    existing = existing_order(key, scope, digest)
+    if existing is not None: return existing
+    counts = dict(values.pop('cart'))
+    # Lock current menu rows on PostgreSQL; pricing and availability are taken
+    # from the server at the moment the order is committed.
+    items = MenuItem.query.filter(MenuItem.id.in_(counts)).order_by(MenuItem.id).with_for_update().all()
+    if len(items) != len(counts) or any(not item.is_available or item.price < 0 for item in items):
+        return order_error('Одно из блюд недоступно. Обновите меню.', 409)
+    total = sum(item.price * counts[item.id] for item in items)
+    if total > 2147483647: return order_error('Слишком большая сумма заказа')
+    # The unique DB key handles concurrent submissions across different workers.
+    for _ in range(3):
+        try:
+            order = Order(order_number=generate_order_number(), status='confirmed', total_price=total,
+                          request_key=key, guest_scope=scope, request_digest=digest, **values)
+            db.session.add(order); db.session.flush()
+            for item in items:
+                db.session.add(OrderItem(order_id=order.id, menu_item_id=item.id, item_name=item.name,
+                    quantity=counts[item.id], price=item.price, estimated_time=item.estimated_time or 15))
+            db.session.add(OrderEvent(order_id=order.id, event_type='created', detail='confirmed'))
+            db.session.commit()
+            return order_response(order)
+        except IntegrityError:
+            db.session.rollback()
+            existing = existing_order(key, scope, digest)
+            if existing is not None: return existing
+            # A very unlikely order-number collision; re-query prices under lock.
+            items = MenuItem.query.filter(MenuItem.id.in_(counts)).order_by(MenuItem.id).with_for_update().all()
+            if len(items) != len(counts) or any(not x.is_available or x.price < 0 for x in items):
+                return order_error('Блюдо больше недоступно', 409)
+            total = sum(item.price * counts[item.id] for item in items)
+            if total > 2147483647: return order_error('Слишком большая сумма заказа')
+    return order_error('Заказ не создан. Повторите отправку с тем же ключом.', 503)
 
-    if not cart_items:
-        return jsonify({'error': 'Корзина пуста'}), 400
-
-    total_price = 0
-    order = Order(
-        order_number=generate_order_number(),
-        status='confirmed',
-        total_price=0,
-        customer_name=customer_name,
-        serve_time=serve_time,
-        is_main_order=is_main_order
-    )
-    db.session.add(order)
-    db.session.flush()
-
-    for item_data in cart_items:
-        menu_item = db.session.get(MenuItem, item_data['id'])
-        if not menu_item:
-            continue
-        order_item = OrderItem(
-            order_id=order.id,
-            menu_item_id=menu_item.id,
-            quantity=item_data['quantity'],
-            price=menu_item.price,
-            estimated_time=menu_item.estimated_time  # <-- добавить
-        )
-        db.session.add(order_item)
-        total_price += menu_item.price * item_data['quantity']
-
-    order.total_price = total_price
-    db.session.commit()
-
-    return jsonify({'order_number': order.order_number, 'order_id': order.id, 'total_price': total_price})
 
 @app.route('/api/orders/active')
+@staff_required(*OPERATIONS)
 def api_active_orders():
-    orders = Order.query.filter(Order.status.in_(['confirmed', 'cooking', 'paid'])).order_by(Order.created_at.desc()).all()
+    orders = Order.query.filter(Order.status.in_(['confirmed', 'cooking', 'ready', 'paid'])).order_by(Order.created_at.desc()).all()
     return jsonify([order.to_dict() for order in orders])
 
+
 @app.route('/api/order/<int:order_id>/status', methods=['POST'])
+@staff_required('admin', 'manager', 'kitchen', 'waiter')
 def api_update_order_status(order_id):
-    order = Order.query.get_or_404(order_id)
-    new_status = request.get_json().get('status')
-    if new_status in ['cooking', 'ready', 'completed']:
-        order.status = new_status
-        db.session.commit()
-    return jsonify(order.to_dict())
+    if order_id>2147483647: return order_error('Заказ не найден',404)
+    order = db.session.get(Order, order_id)
+    if not order: return order_error('Заказ не найден', 404)
+    target = json_object().get('status')
+    old = order.fulfillment_status
+    if not isinstance(target, str) or target not in ('cooking','ready','completed'):
+        return order_error('Неизвестный статус')
+    required_role = 'waiter' if target == 'completed' else 'kitchen'
+    who = current_staff()
+    if who.role not in ('admin','manager',required_role):
+        return order_error('Недостаточно прав', 403)
+    if target == old: return jsonify(order.to_dict())
+    if {'confirmed':'cooking','cooking':'ready','ready':'completed'}.get(old) != target:
+        return order_error('Недопустимый переход статуса', 409)
+    changed = db.session.query(Order).filter_by(id=order.id, status=order.status).update(
+        {Order.status: target, Order.updated_at: datetime.now(timezone.utc).replace(tzinfo=None)}, synchronize_session=False)
+    if changed != 1:
+        db.session.rollback(); return order_error('Заказ уже изменён. Обновите экран.', 409)
+    db.session.add(OrderEvent(order_id=order.id, actor_id=who.id, event_type='fulfillment', detail=target))
+    db.session.commit()
+    return jsonify(db.session.get(Order, order_id).to_dict())
+
 
 def generate_order_number():
-    import random, string
-    return ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
+    return ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(8))
+
+
+def record_cash_payment(order_id):
+    if order_id>2147483647: return None,'Заказ не найден',404
+    order = db.session.get(Order, order_id)
+    if not order: return None, 'Заказ не найден', 404
+    if order.paid:
+        if order.payment_status == 'recorded' and order.payment_method == 'manual_cash':
+            return order, None, 200
+        return None, 'Старая отметка оплаты требует ручной сверки', 409
+    if order.total_price <= 0:
+        return None, 'Нулевая сумма: денежная оплата не требуется', 409
+    who = current_staff()
+    changed = db.session.query(Order).filter(Order.id == order_id, Order.paid.is_not(True)).update(
+        {Order.paid: True, Order.payment_method:'manual_cash', Order.paid_at:datetime.now(timezone.utc).replace(tzinfo=None), Order.paid_by_id:who.id}, synchronize_session=False)
+    if changed != 1:
+        db.session.rollback(); return None, 'Оплата уже учтена. Обновите экран.', 409
+    db.session.add(OrderEvent(order_id=order_id, actor_id=who.id, event_type='payment_recorded', detail='manual_cash'))
+    db.session.commit()
+    return db.session.get(Order,order_id), None, 200
 
 
 @app.route('/api/order/<int:order_id>/pay', methods=['POST'])
+@staff_required('admin', 'cashier')
 def api_pay_order(order_id):
-    order = Order.query.get_or_404(order_id)
-    if order.paid:
-        return jsonify({'error': 'Заказ уже оплачен'}), 400
-    # Имитация оплаты
-    order.paid = True
-    order.status = 'paid'
-    db.session.commit()
-    return jsonify({'status': 'ok', 'order_number': order.order_number})
+    # No payment provider, no real charge and no guest-controlled paid flag.
+    # Staff may explicitly record cash already received outside this application.
+    if json_object().get('method') != 'manual_cash':
+        return order_error('Подтвердите фактически полученные наличные')
+    order, error, status = record_cash_payment(order_id)
+    if error: return order_error(error, status)
+    return jsonify(status='ok', order_number=order.order_number, payment_status=order.payment_status)
 
-# ---------- Админ-панель ----------
-def admin_required(f):
-    def decorated(*args, **kwargs):
-        if not session.get('admin_logged_in'):
-            return redirect(url_for('admin_login'))
-        return f(*args, **kwargs)
-    decorated.__name__ = f.__name__
-    return decorated
+
+# ---------- Staff login ----------
+admin_required = staff_required('admin')
+reports_required = staff_required('admin', 'manager')
+orders_required = staff_required('admin', 'manager', 'cashier')
 
 @app.route('/admin/login', methods=['GET', 'POST'])
 def admin_login():
     if request.method == 'POST':
-        username = request.form.get('username')
-        password = request.form.get('password')
-        if username == app.config['ADMIN_USERNAME'] and password == app.config['ADMIN_PASSWORD']:
-            session['admin_logged_in'] = True
-            return redirect(url_for('admin_dashboard'))
-        flash('Неверные данные', 'danger')
+        allowed, retry = register_login_attempt(request.form.get('username'))
+        if not allowed:
+            return render_template('admin/login.html',error='Слишком много попыток. Попробуйте позже.'), 429, {'Retry-After':str(retry)}
+        who = authenticate(request.form.get('username'), request.form.get('password'))
+        if who:
+            session.clear()
+            session['staff_id'] = who.id
+            session['staff_version'] = who.session_version
+            session.permanent = True
+            return redirect(url_for(home_endpoint(who.role)))
+        return render_template('admin/login.html', error='Неверные данные'), 401
+    who = current_staff()
+    if who: return redirect(url_for(home_endpoint(who.role)))
     return render_template('admin/login.html')
 
-@app.route('/admin/logout')
+
+@app.route('/admin/logout', methods=['POST'])
 def admin_logout():
-    session.pop('admin_logged_in', None)
+    session.clear()
     return redirect(url_for('admin_login'))
+
 
 @app.route('/admin')
 @admin_required
@@ -229,51 +374,95 @@ def admin_dashboard():
                            items_count=items_count,
                            orders_count=orders_count)
 
-# ---------- Категории ----------
+# ---------- Catalog management ----------
 @app.route('/admin/categories')
 @admin_required
 def admin_categories():
-    categories = Category.query.order_by(Category.order).all()
+    categories = Category.query.order_by(Category.order, Category.id).all()
     return render_template('admin/categories.html', categories=categories)
+
+
+def form_text(name, maximum, required=False, default=''):
+    value = request.form.get(name, default).strip()
+    if len(value) > maximum or (required and not value):
+        raise ValueError(f'Некорректное поле: {name}')
+    return value
+
+
+def form_int(name, minimum, maximum, default=None):
+    try:
+        value = int(request.form.get(name, default))
+    except (ValueError, TypeError):
+        raise ValueError(f'Некорректное число: {name}')
+    if not minimum <= value <= maximum:
+        raise ValueError(f'Некорректное число: {name}')
+    return value
+
+
+def category_values(edit_id=None):
+    name = form_text('name', 100, True)
+    slug = form_text('slug', 100, True)
+    if not re.fullmatch(r'[\w-]+', slug): raise ValueError('Код категории: буквы, цифры и дефис')
+    parent = request.form.get('parent_id')
+    parent_id = form_int('parent_id',1,2147483647) if parent else None
+    seen = {edit_id}
+    cursor = parent_id
+    while cursor is not None:
+        if cursor in seen: raise ValueError('Нельзя создать цикл в категориях')
+        seen.add(cursor)
+        entry = db.session.get(Category, cursor)
+        if not entry: raise ValueError('Родительская категория не найдена')
+        cursor = entry.parent_id
+    duplicate = Category.query.filter_by(slug=slug).one_or_none()
+    if duplicate and duplicate.id != edit_id: raise ValueError('Код уже используется')
+    return dict(name=name,slug=slug,parent_id=parent_id,order=form_int('order',0,1000000,0))
+
+
+def catalog_error(message, destination, status=400):
+    db.session.rollback()
+    flash(message, 'danger')
+    # Use a non-success status, but render the corresponding page so staff can retry.
+    page = admin_categories() if destination == 'admin_categories' else admin_items()
+    return page, status
+
 
 @app.route('/admin/categories/add', methods=['POST'])
 @admin_required
 def admin_category_add():
-    name = request.form.get('name')
-    slug = request.form.get('slug')
-    parent_id = request.form.get('parent_id')
-    if parent_id == '':
-        parent_id = None
-    order = int(request.form.get('order', 0))
-    cat = Category(name=name, slug=slug, parent_id=parent_id, order=order)
-    db.session.add(cat)
-    db.session.commit()
+    try:
+        db.session.add(Category(**category_values())); db.session.commit()
+    except ValueError as exc: return catalog_error(str(exc),'admin_categories')
+    except IntegrityError: return catalog_error('Категория уже существует или конфликтует с данными','admin_categories',409)
     flash('Категория добавлена', 'success')
     return redirect(url_for('admin_categories'))
+
 
 @app.route('/admin/categories/edit/<int:id>', methods=['POST'])
 @admin_required
 def admin_category_edit(id):
-    cat = Category.query.get_or_404(id)
-    cat.name = request.form.get('name')
-    cat.slug = request.form.get('slug')
-    parent_id = request.form.get('parent_id')
-    cat.parent_id = None if parent_id == '' else int(parent_id)
-    cat.order = int(request.form.get('order', 0))
-    db.session.commit()
+    cat = db.get_or_404(Category,id)
+    try:
+        for key,value in category_values(id).items(): setattr(cat,key,value)
+        db.session.commit()
+    except ValueError as exc: return catalog_error(str(exc),'admin_categories')
+    except IntegrityError: return catalog_error('Не удалось сохранить категорию','admin_categories',409)
     flash('Категория обновлена', 'success')
     return redirect(url_for('admin_categories'))
 
-@app.route('/admin/categories/delete/<int:id>')
+
+@app.route('/admin/categories/delete/<int:id>', methods=['POST'])
 @admin_required
 def admin_category_delete(id):
-    cat = Category.query.get_or_404(id)
-    db.session.delete(cat)
-    db.session.commit()
-    flash('Категория удалена', 'success')
+    cat = db.get_or_404(Category,id)
+    if cat.items.count() or Category.query.filter_by(parent_id=id).first():
+        return catalog_error('Сначала переместите блюда и дочерние категории. История не удаляется.','admin_categories',409)
+    try:
+        db.session.delete(cat); db.session.commit()
+    except IntegrityError: return catalog_error('Категория используется','admin_categories',409)
+    flash('Пустая категория удалена','success')
     return redirect(url_for('admin_categories'))
 
-# ---------- Блюда ----------
+
 @app.route('/admin/items')
 @admin_required
 def admin_items():
@@ -281,274 +470,267 @@ def admin_items():
     categories = Category.query.order_by(Category.name).all()
     return render_template('admin/items.html', items=items, categories=categories)
 
+
+def menu_item_values():
+    cid = form_int('category_id',1,2147483647)
+    if db.session.get(Category,cid) is None: raise ValueError('Категория не найдена')
+    values = dict(name=form_text('name',200,True), price=form_int('price',0,1000000), category_id=cid,
+        description=form_text('description',4000), order=form_int('order',0,1000000,0),
+        estimated_time=form_int('estimated_time',1,1440,15), is_available=request.form.get('is_available') in ('on','true','1','yes'))
+    for key,limit in [('weight',50),('volume',50),('calories',50),('proteins',20),('fats',20),('carbs',20),('alcohol_content',20)]:
+        values[key]=form_text(key,limit)
+    icon = form_text('icon_class',100,default='fa-utensils')
+    if not re.fullmatch(r'[\w -]+',icon): raise ValueError('Некорректная иконка')
+    values['icon_class']=icon
+    return values
+
+
+def save_menu_image():
+    uploaded = request.files.get('image')
+    if not uploaded or not uploaded.filename: return None
+    target = Path(app.config['UPLOAD_FOLDER']) / (uuid.uuid4().hex + '.jpg')
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(uploaded.stream) as image:
+                if image.format not in ('JPEG','PNG','WEBP') or image.width * image.height > 20000000:
+                    raise ValueError('Допустимы JPEG, PNG и WebP, до 20 мегапикселей')
+                safe = ImageOps.exif_transpose(image).convert('RGB')
+                safe.thumbnail((1800,1800))
+                safe.save(target,format='JPEG',quality=88)
+    except (OSError,ValueError,UnidentifiedImageError,Image.DecompressionBombError,Image.DecompressionBombWarning):
+        target.unlink(missing_ok=True)
+        raise ValueError('Не удалось прочитать изображение. Выберите JPEG, PNG или WebP.')
+    return '/static/uploads/' + target.name
+
+
+def cleanup_new_upload(path):
+    if path and re.fullmatch(r'/static/uploads/[0-9a-f]{32}\.jpg',path):
+        (Path(app.config['UPLOAD_FOLDER']) / Path(path).name).unlink(missing_ok=True)
+
+
+def persist_item(item):
+    new_image = None
+    try:
+        data = menu_item_values()
+        new_image = save_menu_image()
+        for key,value in data.items(): setattr(item,key,value)
+        if new_image: item.image_path = new_image
+        db.session.add(item); db.session.commit()
+    except ValueError as exc:
+        cleanup_new_upload(new_image); return catalog_error(str(exc),'admin_items')
+    except IntegrityError:
+        db.session.rollback(); cleanup_new_upload(new_image)
+        return catalog_error('Не удалось сохранить блюдо','admin_items',409)
+    # Preserve old files: an image may also be used by another menu item or
+    # historical document. Storage cleanup is a separate reviewed maintenance job.
+    flash('Блюдо сохранено','success')
+    return redirect(url_for('admin_items'))
+
+
 @app.route('/admin/items/add', methods=['POST'])
 @admin_required
 def admin_item_add():
-    name = request.form.get('name')
-    price = int(request.form.get('price', 0))
-    category_id = int(request.form.get('category_id'))
-    description = request.form.get('description', '')
-    weight = request.form.get('weight', '')
-    volume = request.form.get('volume', '')
-    order = int(request.form.get('order', 0))
-    icon_class = request.form.get('icon_class', 'fa-utensils')
-    alcohol = request.form.get('alcohol_content', '')
-    calories = request.form.get('calories', '')
-    proteins = request.form.get('proteins', '')
-    fats = request.form.get('fats', '')
-    carbs = request.form.get('carbs', '')
-    is_available = bool(request.form.get('is_available'))
-    estimated_time = int(request.form.get('estimated_time', 15))
+    return persist_item(MenuItem())
 
-    image_file = request.files.get('image')
-    image_path = None
-    if image_file and image_file.filename:
-        filename = secure_filename(image_file.filename)
-        base, ext = os.path.splitext(filename)
-        timestamp = datetime.utcnow().strftime('%Y%m%d%H%M%S')
-        filename = f"{base}_{timestamp}{ext}"
-        filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
-        image_file.save(filepath)
-        image_path = f"/static/uploads/{filename}"
-
-    item = MenuItem(
-        name=name, price=price, category_id=category_id,
-        description=description, weight=weight, volume=volume,
-        image_path=image_path, icon_class=icon_class,
-        alcohol_content=alcohol, calories=calories,
-        proteins=proteins, fats=fats, carbs=carbs,
-        order=order, is_available=is_available
-    )
-    db.session.add(item)
-    db.session.commit()
-    flash('Блюдо добавлено', 'success')
-    return redirect(url_for('admin_items'))
 
 @app.route('/admin/items/edit/<int:id>', methods=['POST'])
 @admin_required
 def admin_item_edit(id):
-    item = MenuItem.query.get_or_404(id)
-    item.name = request.form.get('name')
-    item.price = int(request.form.get('price', 0))
-    item.category_id = int(request.form.get('category_id'))
-    item.description = request.form.get('description', '')
-    item.weight = request.form.get('weight', '')
-    item.volume = request.form.get('volume', '')
-    item.order = int(request.form.get('order', 0))
-    item.icon_class = request.form.get('icon_class', 'fa-utensils')
-    item.alcohol_content = request.form.get('alcohol_content', '')
-    item.calories = request.form.get('calories', '')
-    item.proteins = request.form.get('proteins', '')
-    item.fats = request.form.get('fats', '')
-    item.carbs = request.form.get('carbs', '')
-    item.is_available = bool(request.form.get('is_available'))
-    estimated_time = int(request.form.get('estimated_time', 15))
+    return persist_item(db.get_or_404(MenuItem,id))
 
-    image_file = request.files.get('image')
-    if image_file and image_file.filename:
-        filename = secure_filename(image_file.filename)
-        base, ext = os.path.splitext(filename)
-        timestamp = datetime.utcnow().strftime('%Y%m%d%H%M%S')
-        filename = f"{base}_{timestamp}{ext}"
-        filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
-        image_file.save(filepath)
-        if item.image_path:
-            old_path = os.path.join(app.root_path, item.image_path.lstrip('/'))
-            if os.path.exists(old_path):
-                os.remove(old_path)
-        item.image_path = f"/static/uploads/{filename}"
 
-    db.session.commit()
-    flash('Блюдо обновлено', 'success')
-    return redirect(url_for('admin_items'))
-
-@app.route('/admin/items/delete/<int:id>')
+@app.route('/admin/items/delete/<int:id>', methods=['POST'])
 @admin_required
 def admin_item_delete(id):
-    item = MenuItem.query.get_or_404(id)
-    if item.image_path:
-        old_path = os.path.join(app.root_path, item.image_path.lstrip('/'))
-        if os.path.exists(old_path):
-            os.remove(old_path)
-    db.session.delete(item)
+    # Archive all dishes instead of deleting a catalog record referenced by sales.
+    item = db.get_or_404(MenuItem,id)
+    item.is_available = False
     db.session.commit()
-    flash('Блюдо удалено', 'success')
+    flash('Блюдо скрыто из меню. История продаж сохранена.','success')
     return redirect(url_for('admin_items'))
 
-# ---------- Заказы (админ) ----------
+
+# ---------- Orders and reports ----------
 @app.route('/admin/orders')
-@admin_required
+@orders_required
 def admin_orders():
-    orders = Order.query.order_by(Order.created_at.desc()).all()
+    orders = Order.query.order_by(Order.created_at.desc()).limit(500).all()
     return render_template('admin/orders.html', orders=orders)
 
-# ---------- Статистика игр (админ) ----------
+
+@app.route('/admin/order/<int:id>/record-cash',methods=['POST'])
+@staff_required('admin','cashier')
+def admin_record_cash(id):
+    if request.form.get('confirmed') != 'yes':
+        abort(400, description='Подтвердите получение наличных')
+    _, error, status = record_cash_payment(id)
+    flash(error or 'Полученные наличные отмечены. Это не фискальный чек.', 'danger' if error else 'success')
+    return redirect(url_for('admin_orders'))
+
+
 @app.route('/admin/stats')
-@admin_required
+@reports_required
 def admin_stats():
     sessions = GameSession.query.order_by(GameSession.start_time.desc()).limit(100).all()
     return render_template('admin/stats.html', sessions=sessions)
 
-# ---------- API для статистики игр (из клиента) ----------
+
+# Anonymous games remain playable without login. Only JSON requests are accepted;
+# no cross-site CORS, and a session can close only its own telemetry record.
 @app.route('/api/game/start', methods=['POST'])
+@csrf.exempt
 def api_game_start():
-    data = request.get_json()
-    game_id = data.get('game_id')
-    if not game_id:
-        return jsonify({'error': 'game_id required'}), 400
-    session = GameSession(game_id=game_id, start_time=datetime.utcnow())
-    db.session.add(session)
-    db.session.commit()
-    return jsonify({'session_id': session.id})
+    data = json_object()
+    game_id = data.get('game_id',data.get('game'))
+    if not isinstance(game_id,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,50}',game_id):
+        return order_error('Некорректная игра')
+    s = GameSession(game_id=game_id, start_time=datetime.now(timezone.utc).replace(tzinfo=None), guest_scope=guest_scope())
+    db.session.add(s); db.session.commit()
+    return jsonify(session_id=s.id)
+
+
+@app.route('/api/game/end', methods=['POST'])
+@csrf.exempt
+def api_game_end():
+    sid = json_object().get('session_id')
+    if type(sid) is not int or not 1<=sid<=2147483647: return order_error('Некорректная сессия')
+    s = db.session.get(GameSession,sid)
+    if not s or s.guest_scope != guest_scope(): return order_error('Сессия не найдена',404)
+    if not s.end_time:
+        s.end_time = datetime.now(timezone.utc).replace(tzinfo=None); db.session.commit()
+    return jsonify(status='ok')
 
 
 @app.route('/admin/sales')
-@admin_required
+@reports_required
 def admin_sales():
     return render_template('admin/dashboard_sales.html')
 
+
+def report_days():
+    try: days=int(request.args.get('days','30'))
+    except (ValueError,TypeError): abort(400,description='Некорректный период')
+    if not 1<=days<=365: abort(400,description='Период от 1 до 365 дней')
+    return days
+
+
 @app.route('/api/sales/data')
+@reports_required
 def api_sales_data():
-    days = request.args.get('days', 30, type=int)
-    since = datetime.utcnow() - timedelta(days=days)
-
-    # Заказы за период (все статусы, кроме, возможно, отменённых)
-    orders = Order.query.filter(Order.created_at >= since).order_by(Order.created_at.asc()).all()
-
-    # Группировка по дням
-    daily_revenue = {}
-    for order in orders:
-        day = order.created_at.strftime('%Y-%m-%d')
-        daily_revenue[day] = daily_revenue.get(day, 0) + order.total_price
-
-    # Топ‑10 блюд
-    item_sales = {}
-    for order in orders:
+    days = report_days(); since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    orders = Order.query.filter(Order.created_at>=since).all()
+    # Revenue is recognized on payment date, not the creation date. Historic
+    # fake-paid records are deliberately separate and require reconciliation.
+    paid_orders = Order.query.filter(Order.paid.is_(True), Order.payment_method=='manual_cash', Order.paid_at>=since).all()
+    daily_revenue = {}; item_sales = {}
+    for order in paid_orders:
+        day=order.paid_at.strftime('%Y-%m-%d')
+        daily_revenue[day]=daily_revenue.get(day,0)+order.total_price
         for item in order.items:
-            name = item.menu_item.name if item.menu_item else 'Удалённое блюдо'
-            item_sales[name] = item_sales.get(name, 0) + item.quantity
+            item_sales[item.display_name]=item_sales.get(item.display_name,0)+item.quantity
+    total_revenue=sum(o.total_price for o in paid_orders)
+    events=OrderEvent.query.filter(OrderEvent.event_type=='fulfillment', OrderEvent.created_at>=since).order_by(OrderEvent.id).all()
+    started={}; elapsed=[]
+    for event_record in events:
+        if event_record.detail=='cooking': started[event_record.order_id]=event_record.created_at
+        if event_record.detail=='ready' and event_record.order_id in started:
+            elapsed.append(max(0,(event_record.created_at-started[event_record.order_id]).total_seconds()))
+    legacy = [o for o in orders if o.payment_status=='legacy_unverified']
+    return jsonify(daily_revenue=dict(sorted(daily_revenue.items())),
+        top_items=sorted(item_sales.items(),key=lambda x:x[1],reverse=True)[:10],
+        total_orders=len(orders), paid_orders=len(paid_orders),
+        total_revenue=total_revenue, avg_check=round(total_revenue/len(paid_orders),2) if paid_orders else 0,
+        legacy_unverified_count=len(legacy), legacy_unverified_total=sum(o.total_price for o in legacy),
+        avg_cooking_time=sum(elapsed)/len(elapsed) if elapsed else 0)
 
-    top_items = sorted(item_sales.items(), key=lambda x: x[1], reverse=True)[:10]
-
-    # Общая статистика
-    total_orders = len(orders)
-    total_revenue = sum(o.total_price for o in orders)
-    avg_check = total_revenue / total_orders if total_orders > 0 else 0
-
-    # Среднее время приготовления (для заказов, которые были завершены)
-    completed_orders = [o for o in orders if o.status in ('completed', 'ready')]
-    total_cooking_time = 0
-    count_cooking = 0
-    for o in completed_orders:
-        if o.updated_at and o.created_at:
-            total_cooking_time += (o.updated_at - o.created_at).total_seconds()
-            count_cooking += 1
-    avg_cooking_time = total_cooking_time / count_cooking if count_cooking > 0 else 0
-
-    return jsonify({
-        'daily_revenue': daily_revenue,
-        'top_items': top_items,
-        'total_orders': total_orders,
-        'total_revenue': total_revenue,
-        'avg_check': avg_check,
-        'avg_cooking_time': avg_cooking_time
-    })
-
-@app.route('/api/game/end', methods=['POST'])
-def api_game_end():
-    data = request.get_json()
-    session_id = data.get('session_id')
-    if not session_id:
-        return jsonify({'error': 'session_id required'}), 400
-    session = GameSession.query.get(session_id)
-    if session and not session.end_time:
-        session.end_time = datetime.utcnow()
-        db.session.commit()
-    return jsonify({'status': 'ok'})
 
 @app.route('/api/stats/games')
+@reports_required
 def api_stats_games():
-    from sqlalchemy import func
-    sessions = db.session.query(
-        GameSession.game_id,
-        func.count(GameSession.id).label('count'),
-        func.sum(
-            (func.julianday(GameSession.end_time) - func.julianday(GameSession.start_time)) * 86400
-        ).label('total_seconds')
-    ).filter(GameSession.end_time != None).group_by(GameSession.game_id).all()
+    if db.engine.dialect.name=='postgresql':
+        duration=extract('epoch',GameSession.end_time-GameSession.start_time)
+    else:
+        duration=(func.julianday(GameSession.end_time)-func.julianday(GameSession.start_time))*86400
+    rows=db.session.query(GameSession.game_id,func.count(GameSession.id),func.sum(duration)).filter(GameSession.end_time.is_not(None)).group_by(GameSession.game_id).all()
+    return jsonify({name:{'count':count,'total_seconds':round(float(total or 0),2),'avg_seconds':round(float(total or 0)/count,2)} for name,count,total in rows})
 
-    data = {}
-    for game_id, count, total_seconds in sessions:
-        total_seconds = total_seconds or 0
-        avg_seconds = total_seconds / count if count > 0 else 0
-        data[game_id] = {
-            'count': count,
-            'total_seconds': round(total_seconds, 2),
-            'avg_seconds': round(avg_seconds, 2)
-        }
-    return jsonify(data)
 
 @app.route('/kitchen-admin')
+@staff_required('admin','manager','kitchen')
 def kitchen_admin():
     return render_template('kitchen.html')
 
+
 @app.cli.command('init-db')
 def init_db():
+    """Set up a disposable development DB; use db upgrade for existing installations."""
     db.create_all()
-    print("Database initialized.")
+    print('Database initialized.')
+
 
 @app.route('/api/help-request', methods=['POST'])
 def api_help_request():
-    data = request.get_json()
-    table = data.get('table', '')
-    req = HelpRequest(table_number=table)
-    db.session.add(req)
-    db.session.commit()
-    return jsonify({'status': 'ok'})
+    data=json_object(); table=data.get('table','')
+    if not isinstance(table,str) or not re.fullmatch(r'[\w -]{1,20}',table.strip()):
+        return order_error('Укажите номер столика')
+    table=table.strip()
+    if HelpRequest.query.filter_by(table_number=table,resolved=False).first(): return jsonify(status='ok')
+    db.session.add(HelpRequest(table_number=table)); db.session.commit()
+    return jsonify(status='ok')
+
 
 @app.route('/api/help-requests/active')
+@staff_required('admin','manager','kitchen','waiter')
 def api_help_requests_active():
-    requests = HelpRequest.query.filter_by(resolved=False).order_by(HelpRequest.created_at.desc()).all()
-    return jsonify([{
-        'id': r.id,
-        'table_number': r.table_number,
-        'created_at': r.created_at.isoformat()
-    } for r in requests])
+    entries = HelpRequest.query.filter_by(resolved=False).order_by(HelpRequest.created_at.desc()).all()
+    return jsonify([{'id':r.id,'table_number':r.table_number,
+        'created_at':r.created_at.replace(tzinfo=timezone.utc).isoformat() if r.created_at.tzinfo is None else r.created_at.isoformat()} for r in entries])
+
 
 @app.route('/api/help-request/<int:id>/resolve', methods=['POST'])
+@staff_required('admin','manager','kitchen','waiter')
 def api_help_request_resolve(id):
-    req = db.session.get(HelpRequest, id)
-    if not req:
-        abort(404)
-    req.resolved = True
-    db.session.commit()
-    return jsonify({'status': 'ok'})
+    if id>2147483647: return order_error('Запрос не найден',404)
+    req=db.session.get(HelpRequest,id)
+    if not req: return order_error('Запрос не найден',404)
+    req.resolved=True; db.session.commit()
+    return jsonify(status='ok')
+
 
 # --- Экспорт заказов ---
+def export_text(value):
+    # Neutralize spreadsheet formula-like text, including leading whitespace.
+    if isinstance(value,str) and value.lstrip().startswith(('=','+','-','@')):
+        return "'"+value
+    return value
+
+
 def get_orders_for_period(days):
     """Возвращает заказы за указанное количество дней (по дате создания)."""
-    since = datetime.utcnow() - timedelta(days=days)
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
     return Order.query.filter(Order.created_at >= since).order_by(Order.created_at.desc()).all()
 
 @app.route('/admin/orders/export/excel')
-@admin_required
+@reports_required
 def admin_orders_export_excel():
-    days = request.args.get('days', 30, type=int)
+    days = report_days()
     orders = get_orders_for_period(days)
 
     wb = Workbook()
     ws = wb.active
     ws.title = f"Заказы за {days} дн."
-    ws.append(["Номер заказа", "Дата", "Сумма", "Статус", "Блюда"])
+    ws.append(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда"])
 
     for order in orders:
-        items = ', '.join(f"{item.menu_item.name} x{item.quantity}" for item in order.items)
+        items = ', '.join(f"{item.display_name} x{item.quantity}" for item in order.items)
         ws.append([
             order.order_number,
             order.created_at.strftime('%d.%m.%Y %H:%M'),
             order.total_price,
-            order.status,
-            items
+            order.fulfillment_status,
+            order.payment_status,
+            export_text(items)
         ])
 
     output = io.BytesIO()
@@ -563,22 +745,23 @@ def admin_orders_export_excel():
     )
 
 @app.route('/admin/orders/export/csv')
-@admin_required
+@reports_required
 def admin_orders_export_csv():
-    days = request.args.get('days', 30, type=int)
+    days = report_days()
     orders = get_orders_for_period(days)
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Номер заказа", "Дата", "Сумма", "Статус", "Блюда"])
+    writer.writerow(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда"])
     for order in orders:
-        items = ', '.join(f"{item.menu_item.name} x{item.quantity}" for item in order.items)
+        items = ', '.join(f"{item.display_name} x{item.quantity}" for item in order.items)
         writer.writerow([
             order.order_number,
             order.created_at.strftime('%d.%m.%Y %H:%M'),
             order.total_price,
-            order.status,
-            items
+            order.fulfillment_status,
+            order.payment_status,
+            export_text(items)
         ])
 
     output.seek(0)
@@ -590,14 +773,14 @@ def admin_orders_export_csv():
     )
 
 @app.route('/admin/orders/export/print')
-@admin_required
+@reports_required
 def admin_orders_export_print():
-    days = request.args.get('days', 30, type=int)
+    days = report_days()
     orders = get_orders_for_period(days)
     return render_template('admin/orders_print.html', orders=orders, days=days)
 
-@app.route('/admin/order/<int:id>/print')
-@admin_required
+@app.route('/admin/order/<int:id>/print', methods=['POST'])
+@staff_required('admin','cashier')
 def admin_print_receipt(id):
     order = db.session.get(Order, id)
     if not order:
@@ -605,9 +788,10 @@ def admin_print_receipt(id):
     try:
         from printer import print_receipt
         print_receipt(order)
-        flash('Чек отправлен на печать', 'success')
+        flash('Нефискальный заказ отправлен на печать', 'success')
     except Exception as e:
-        flash(f'Ошибка печати: {e}', 'danger')
+        app.logger.warning('Receipt printing failed: %s',type(e).__name__)
+        flash('Ошибка печати. Проверьте конфигурацию принтера.', 'danger')
     return redirect(url_for('admin_orders'))
 
 
@@ -616,8 +800,9 @@ def admin_print_receipt(id):
 ######-----для официантов------##################
 #################################################
 @app.route('/waiter')
+@staff_required('admin','manager','waiter')
 def waiter_page():
     return render_template('waiter.html')
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=False, host=os.getenv('BIND_HOST', '127.0.0.1'), port=int(os.getenv('PORT','5000')))

@@ -71,6 +71,12 @@ class Order(db.Model):
     order_number = db.Column(db.String(20), unique=True, nullable=False)
     status = db.Column(db.String(20), default='confirmed')
     paid = db.Column(db.Boolean, default=False)
+    request_key = db.Column(db.String(36), unique=True)
+    request_digest = db.Column(db.String(64))
+    guest_scope = db.Column(db.String(64))
+    payment_method = db.Column(db.String(30))
+    paid_at = db.Column(db.DateTime)
+    paid_by_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'))
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     total_price = db.Column(db.Integer, nullable=False)
@@ -80,13 +86,24 @@ class Order(db.Model):
 
     items = db.relationship('OrderItem', backref='order', lazy='dynamic', cascade='all, delete-orphan')
 
+    @property
+    def fulfillment_status(self):
+        return 'confirmed' if self.status == 'paid' else self.status
+
+    @property
+    def payment_status(self):
+        if self.paid and self.payment_method and self.paid_at:
+            return 'recorded'
+        return 'legacy_unverified' if self.paid else 'unpaid'
+
     def to_dict(self):
         return {
             'id': self.id,
             'order_number': self.order_number,
-            'status': self.status,
-            'paid': self.paid,
-            'created_at': self.created_at.isoformat(),
+            'status': self.fulfillment_status,
+            'paid': bool(self.paid),
+            'payment_status': self.payment_status,
+            'created_at': self.created_at.replace(tzinfo=timezone.utc).isoformat() if self.created_at.tzinfo is None else self.created_at.isoformat(),
             'total_price': self.total_price,
             'customer_name': self.customer_name,
             'serve_time': self.serve_time,
@@ -99,17 +116,22 @@ class OrderItem(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     order_id = db.Column(db.Integer, db.ForeignKey('orders.id'), nullable=False)
     menu_item_id = db.Column(db.Integer, db.ForeignKey('menu_items.id'), nullable=False)
+    item_name = db.Column(db.String(200))
     quantity = db.Column(db.Integer, default=1)
     price = db.Column(db.Integer, nullable=False)
     estimated_time = db.Column(db.Integer, default=15)
 
     menu_item = db.relationship('MenuItem')
 
+    @property
+    def display_name(self):
+        return self.item_name or (self.menu_item.name if self.menu_item else 'Удалённое блюдо')
+
     def to_dict(self):
         return {
             'id': self.id,
             'menu_item_id': self.menu_item_id,
-            'name': self.menu_item.name if self.menu_item else 'Удалённое блюдо',
+            'name': self.display_name,
             'quantity': self.quantity,
             'price': self.price,
             'estimated_time': self.estimated_time
@@ -121,6 +143,7 @@ class GameSession(db.Model):
     game_id = db.Column(db.String(50), nullable=False)
     start_time = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     end_time = db.Column(db.DateTime, nullable=True)
+    guest_scope = db.Column(db.String(64))
 
 class HelpRequest(db.Model):
     __tablename__ = 'help_requests'
@@ -128,3 +151,31 @@ class HelpRequest(db.Model):
     table_number = db.Column(db.String(20), nullable=True)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     resolved = db.Column(db.Boolean, default=False)
+
+class StaffUser(db.Model):
+    __tablename__ = 'staff_users'
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(80), unique=True, nullable=False)
+    password_hash = db.Column(db.String(255), nullable=False)
+    role = db.Column(db.String(20), nullable=False)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    session_version = db.Column(db.Integer, nullable=False, default=1)
+    __table_args__ = (db.CheckConstraint("role IN ('admin','manager','cashier','kitchen','waiter')", name='ck_staff_role'),)
+
+
+class OrderEvent(db.Model):
+    __tablename__ = 'order_events'
+    id = db.Column(db.Integer, primary_key=True)
+    order_id = db.Column(db.Integer, db.ForeignKey('orders.id'), nullable=False, index=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'))
+    event_type = db.Column(db.String(30), nullable=False)
+    detail = db.Column(db.String(100), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class LoginRateLimit(db.Model):
+    __tablename__ = 'login_rate_limits'
+    key = db.Column(db.String(64), primary_key=True)
+    bucket = db.Column(db.Integer, primary_key=True)
+    attempts = db.Column(db.Integer, nullable=False)
+    __table_args__ = (db.Index('ix_login_rate_limits_bucket', 'bucket'),)

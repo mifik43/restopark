@@ -7,11 +7,12 @@
 </head>
 <body class="bg-light">
     <div class="container mt-5" style="max-width: 400px;">
-        <h2 class="mb-4">Вход в панель управления</h2>
+        <h2 class="mb-4">Вход сотрудника</h2>
         {% if error %}
             <div class="alert alert-danger">{{ error }}</div>
         {% endif %}
         <form method="post">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="mb-3">
                 <label>Логин</label>
                 <input type="text" name="username" class="form-control" required>

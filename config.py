@@ -1,17 +1,31 @@
 import os
+import secrets
+
+
+def env_flag(name, default=False):
+    return os.environ.get(name, str(default)).lower() in {'1', 'true', 'yes'}
+
 
 class Config:
-    SECRET_KEY = os.environ.get('SECRET_KEY') or 'dev-secret-key-change-in-production'
-    SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL') or 'sqlite:///restopark.db'
+    # A missing secret is safe for an isolated development process only. Set a
+    # stable, randomly generated secret in every production worker.
+    SECRET_KEY = os.getenv('SECRET_KEY') or secrets.token_hex(32)
+    SQLALCHEMY_DATABASE_URI = os.getenv('DATABASE_URL') or 'sqlite:///restopark.db'
+    if SQLALCHEMY_DATABASE_URI.startswith('postgres://'):
+        SQLALCHEMY_DATABASE_URI = SQLALCHEMY_DATABASE_URI.replace('postgres://', 'postgresql://', 1)
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    UPLOAD_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'uploads')
-    MAX_CONTENT_LENGTH = 16 * 1024 * 1024
-    ADMIN_USERNAME = os.environ.get('ADMIN_USERNAME') or 'admin'
-    ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD') or 'admin123'
-
-    PRINTER_TYPE = os.environ.get('PRINTER_TYPE', 'usb')  # usb, network, file
-    PRINTER_USB_VENDOR = 0x04b8  # Пример для Epson
-    PRINTER_USB_PRODUCT = 0x0202
-    PRINTER_NETWORK_HOST = '192.168.1.100'
-    PRINTER_NETWORK_PORT = 9100
-    PRINTER_FILE_PATH = 'receipt.txt'  # для отладки в файл
+    UPLOAD_FOLDER = os.getenv('UPLOAD_FOLDER') or os.path.join(os.path.dirname(__file__), 'static', 'uploads')
+    MAX_CONTENT_LENGTH = 10 * 1024 * 1024
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    SESSION_COOKIE_SECURE = env_flag('SESSION_COOKIE_SECURE', True)
+    WTF_CSRF_TIME_LIMIT = 12 * 60 * 60
+    # Optional one-time bootstrap, never a compiled-in username/password.
+    ADMIN_USERNAME = os.getenv('ADMIN_USERNAME')
+    ADMIN_PASSWORD = os.getenv('ADMIN_PASSWORD')
+    PRINTER_TYPE = os.getenv('PRINTER_TYPE', 'file')
+    PRINTER_USB_VENDOR = int(os.getenv('PRINTER_USB_VENDOR', '0'), 0)
+    PRINTER_USB_PRODUCT = int(os.getenv('PRINTER_USB_PRODUCT', '0'), 0)
+    PRINTER_NETWORK_HOST = os.getenv('PRINTER_NETWORK_HOST', '')
+    PRINTER_NETWORK_PORT = int(os.getenv('PRINTER_NETWORK_PORT', '9100'))
+    PRINTER_FILE_PATH = os.getenv('PRINTER_FILE_PATH', os.path.join(os.path.dirname(__file__), 'instance', 'receipt-test.bin'))

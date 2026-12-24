@@ -14,6 +14,7 @@ def print_receipt(order):
     # Заголовок
     p.set(align='center', bold=True, double_height=True)
     p.text("RESTOPARK\n")
+    p.text("НЕФИСКАЛЬНЫЙ ЗАКАЗ\n")
     p.set(bold=False, double_height=False)
     p.text("г. Самара, Южное шоссе 5\n")
     p.text("Тел: +7 (XXX) XXX-XX-XX\n")
@@ -29,7 +30,7 @@ def print_receipt(order):
     p.set(bold=False)
     total = 0
     for item in order.items:
-        name = item.menu_item.name[:20] if item.menu_item else "Блюдо удалено"
+        name = item.display_name[:20]
         qty = item.quantity
         price = item.price * qty
         total += price
@@ -56,7 +57,7 @@ def print_kitchen_order(order):
     p.text(f"Время: {order.created_at.strftime('%H:%M')}\n")
     p.text("-" * 32 + "\n")
     for item in order.items:
-        name = item.menu_item.name if item.menu_item else "???"
+        name = item.display_name
         p.text(f"  {item.quantity} x {name}\n")
     p.cut()
     p.close()

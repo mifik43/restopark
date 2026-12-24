@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="theme-color" content="#1a1a1a">
     <title>RESTOPARK — Меню</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -152,7 +153,7 @@
         <div class="nav-container">
             <div class="category-nav" id="categoryNav">
                 {% for cat in menu_tree %}
-                    <a href="#" onclick="showCategory('{{ cat.slug }}')" class="{% if loop.first %}active{% endif %}">{{ cat.name }}</a>
+                    <a href="#" data-category="{{ cat.slug }}" class="{% if loop.first %}active{% endif %}">{{ cat.name }}</a>
                 {% endfor %}
             </div>
             <div class="nav-right">
@@ -172,7 +173,7 @@
             <button class="close-mobile-nav" id="closeMobileNav"><i class="fas fa-times"></i></button>
             <div class="mobile-categories" id="mobileCategories">
                 {% for cat in menu_tree %}
-                    <a href="#" onclick="showCategory('{{ cat.slug }}'); closeMobileNav()" class="{% if loop.first %}active{% endif %}">{{ cat.name }}</a>
+                    <a href="#" data-category="{{ cat.slug }}" class="{% if loop.first %}active{% endif %}">{{ cat.name }}</a>
                 {% endfor %}
             </div>
         </div>
@@ -190,7 +191,7 @@
                     <div class="drinks-tabs-container">
                         <div class="drinks-tabs">
                             {% for sub in cat.subcategories %}
-                                <div class="drinks-tab" data-subgroup="{{ sub.slug }}" onclick="loadSubgroup('{{ cat.slug }}', '{{ sub.slug }}')">
+                                <div class="drinks-tab" data-subgroup="{{ sub.slug }}" data-category="{{ cat.slug }}">
                                     {{ sub.name }}
                                 </div>
                             {% endfor %}
@@ -289,7 +290,7 @@
                 <input type="text" id="tableNumber" class="form-control" placeholder="Номер стола" style="width:100%; padding:8px; margin-bottom:15px;">
             </div>
             <div class="cart-actions">
-                <button class="cart-checkout" onclick="sendHelpRequest()">Отправить</button>
+                <button class="cart-checkout" id="sendHelpBtn" onclick="sendHelpRequest()">Отправить</button>
             </div>
         </div>
     </div>
@@ -325,7 +326,7 @@
             const section = document.getElementById('category-' + slug);
             if (section) section.classList.add('active');
             document.querySelectorAll('.category-nav a, .mobile-categories a').forEach(a => {
-                a.classList.toggle('active', a.getAttribute('onclick')?.includes(slug));
+                a.classList.toggle('active', a.dataset.category === slug);
             });
         }
 
@@ -339,6 +340,17 @@
                 tab.classList.toggle('active', tab.dataset.subgroup === subSlug);
             });
         }
+
+        document.querySelectorAll('.category-nav a, .mobile-categories a').forEach(link => {
+            link.addEventListener('click', event => {
+                event.preventDefault();
+                showCategory(link.dataset.category);
+                closeMobileNav();
+            });
+        });
+        document.querySelectorAll('.drinks-tab').forEach(tab => {
+            tab.addEventListener('click', () => loadSubgroup(tab.dataset.category, tab.dataset.subgroup));
+        });
 
         function closeMobileNav() {
             document.getElementById('mobileNav').classList.remove('active');
@@ -384,12 +396,17 @@
             document.getElementById('helpModal').classList.remove('active');
             document.body.style.overflow = '';
         }
+        const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+        const csrfHeaders = {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken};
         async function sendHelpRequest() {
+            const button = document.getElementById('sendHelpBtn');
+            if (button.disabled) return;
+            button.disabled = true;
             const table = document.getElementById('tableNumber').value;
             try {
                 const response = await fetch('/api/help-request', {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
+                    headers: csrfHeaders,
                     body: JSON.stringify({ table: table })
                 });
                 if (response.ok) {
@@ -400,168 +417,187 @@
                 }
             } catch (e) {
                 showToast('Ошибка сети');
-            }
+            } finally { button.disabled = false; }
         }
 
         // --- Корзина ---
-        let cart = JSON.parse(localStorage.getItem('cart')) || [];
-        function saveCart() { localStorage.setItem('cart', JSON.stringify(cart)); }
+        let cart = [];
+        try {
+            const storedCart = JSON.parse(localStorage.getItem('cart') || '[]');
+            if (Array.isArray(storedCart)) cart = storedCart.filter(i =>
+                i && Number.isSafeInteger(Number(i.id)) && Number(i.id) > 0 &&
+                Number.isSafeInteger(i.quantity) && i.quantity > 0 &&
+                typeof i.name === 'string' && Number.isFinite(i.price));
+        } catch (_) { /* A damaged cart must not stop the menu. */ }
+        let pendingKey = null;
+        let sendingOrder = false;
+        let lastOrder = null;
+        function orderKey() {
+            // crypto.getRandomValues also works on local HTTP deployments.
+            const bytes = crypto.getRandomValues(new Uint8Array(16));
+            bytes[6] = (bytes[6] & 15) | 64;
+            bytes[8] = (bytes[8] & 63) | 128;
+            const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+            return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-');
+        }
+        // Persist an in-flight key only with its exact cart so reload can safely retry.
+        try {
+            const pending = JSON.parse(localStorage.getItem('restoparkPendingOrder') || 'null');
+            if (pending && pending.cart === JSON.stringify(cart) &&
+                /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pending.key)) pendingKey = pending.key;
+        } catch (_) {}
+        function persistKey() {
+            try {
+                if (pendingKey) localStorage.setItem('restoparkPendingOrder', JSON.stringify({key: pendingKey, cart: JSON.stringify(cart)}));
+                else localStorage.removeItem('restoparkPendingOrder');
+            } catch (_) {}
+        }
+        function saveCart() {
+            try { localStorage.setItem('cart', JSON.stringify(cart)); } catch (_) {}
+        }
+        function cartEdited() {
+            pendingKey = null; lastOrder = null;
+            persistKey(); saveCart(); updateCartCount(); renderCart();
+        }
         function updateCartCount() {
             const total = cart.reduce((sum, i) => sum + i.quantity, 0);
             document.getElementById('cartCount').textContent = total;
-            document.getElementById('cartIcon').style.color = total > 0 ? '#d32f2f' : '#333';
+            document.getElementById('cartIcon').style.color = total > 0 ? '#d32f2f' : '';
         }
         function addToCart(id, name, price) {
-            const existing = cart.find(i => i.id == id);
+            if (sendingOrder) return;
+            const existing = cart.find(i => String(i.id) === String(id));
             if (existing) existing.quantity++;
-            else cart.push({ id, name, price, quantity: 1 });
-            saveCart(); updateCartCount(); renderCart();
+            else cart.push({ id: Number(id), name, price, quantity: 1 });
+            cartEdited();
             showToast(`"${name}" добавлен`);
         }
         function removeFromCart(id) {
-            cart = cart.filter(i => i.id != id);
-            saveCart(); updateCartCount(); renderCart();
+            if (sendingOrder) return;
+            cart = cart.filter(i => String(i.id) !== String(id));
+            cartEdited();
         }
         function changeQuantity(id, delta) {
-            const item = cart.find(i => i.id == id);
+            if (sendingOrder) return;
+            const item = cart.find(i => String(i.id) === String(id));
             if (!item) return;
             item.quantity += delta;
             if (item.quantity <= 0) removeFromCart(id);
-            else { saveCart(); updateCartCount(); renderCart(); }
+            else cartEdited();
         }
-
+        function element(tag, className, value) {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (value !== undefined) node.textContent = String(value);
+            return node;
+        }
+        function control(label, onClick) {
+            const button = element('button', '', label);
+            button.type = 'button';
+            button.disabled = sendingOrder;
+            button.addEventListener('click', onClick);
+            return button;
+        }
         function renderCart() {
             let cartModal = document.getElementById('cartModal');
             if (!cartModal) {
-                cartModal = document.createElement('div');
-                cartModal.className = 'cart-modal';
+                cartModal = element('div', 'cart-modal');
                 cartModal.id = 'cartModal';
                 cartModal.innerHTML = `
                     <div class="cart-content">
                         <div class="cart-header">
-                            <h2>Ваш заказ</h2>
-                            <button class="close-cart" id="closeCartBtn">&times;</button>
+                            <h2 id="cartHeading">Ваш заказ</h2>
+                            <button class="close-cart" id="closeCartBtn" type="button" aria-label="Закрыть">&times;</button>
                         </div>
                         <div class="cart-items" id="cartItems"></div>
-                        <div class="cart-total">Итого: <span id="cartTotal">0</span> ₽</div>
+                        <div class="cart-total" id="cartTotalRow">Итого: <span id="cartTotal">0</span> ₽</div>
+                        <p id="cartNotice" role="status" aria-live="polite"></p>
                         <div class="cart-actions">
-                            <button class="cart-checkout" id="checkoutBtn" style="display:none;">Оплатить</button>
+                            <button class="cart-checkout" id="checkoutBtn" type="button">Отправить заказ</button>
                         </div>
-                    </div>
-                `;
+                    </div>`;
                 document.body.appendChild(cartModal);
                 document.getElementById('closeCartBtn').addEventListener('click', closeCart);
-                cartModal.addEventListener('click', (e) => { if (e.target === cartModal) closeCart(); });
-                document.getElementById('checkoutBtn').addEventListener('click', submitOrder);
+                cartModal.addEventListener('click', e => { if (e.target === cartModal) closeCart(); });
+                document.getElementById('checkoutBtn').addEventListener('click', () => {
+                    if (lastOrder) { lastOrder = null; renderCart(); closeCart(); }
+                    else submitOrder();
+                });
             }
-
             const container = document.getElementById('cartItems');
             const totalSpan = document.getElementById('cartTotal');
             const checkoutBtn = document.getElementById('checkoutBtn');
-
-            if (cart.length === 0) {
-                container.innerHTML = '<p>Корзина пуста</p>';
-                totalSpan.textContent = '0';
-                checkoutBtn.style.display = 'none';
+            const notice = document.getElementById('cartNotice');
+            container.replaceChildren();
+            notice.textContent = '';
+            document.getElementById('cartHeading').textContent = lastOrder ? 'Заказ принят!' : 'Ваш заказ';
+            document.getElementById('cartTotalRow').hidden = Boolean(lastOrder);
+            document.getElementById('closeCartBtn').disabled = sendingOrder;
+            checkoutBtn.disabled = sendingOrder;
+            checkoutBtn.style.display = cart.length || lastOrder ? 'block' : 'none';
+            checkoutBtn.textContent = lastOrder ? 'Продолжить выбор блюд' : sendingOrder ? 'Отправляем…' : pendingKey ? 'Повторить отправку' : 'Отправить заказ';
+            if (lastOrder) {
+                container.append(element('p', '', `Заказ №${lastOrder.order_number}`),
+                    element('p', '', `Сумма к оплате: ${lastOrder.total_price} ₽`),
+                    element('p', '', 'Заказ принят. Оплата производится у сотрудника или на кассе.'));
                 return;
             }
-
-            let html = ''; let total = 0;
+            if (!cart.length) container.append(element('p', '', 'Корзина пуста'));
+            let total = 0;
             cart.forEach(item => {
                 const itemTotal = item.price * item.quantity;
                 total += itemTotal;
-                html += `
-                <div class="cart-item">
-                    <div class="cart-item-info">
-                        <div class="cart-item-name">${item.name}</div>
-                        <div class="cart-item-price">${item.price} ₽</div>
-                    </div>
-                    <div class="cart-item-controls">
-                        <button onclick="changeQuantity(${item.id}, -1)">-</button>
-                        <span>${item.quantity}</span>
-                        <button onclick="changeQuantity(${item.id}, 1)">+</button>
-                    </div>
-                    <div class="cart-item-total">${itemTotal} ₽</div>
-                    <button onclick="removeFromCart(${item.id})">✕</button>
-                </div>`;
+                const row = element('div', 'cart-item');
+                const info = element('div', 'cart-item-info');
+                info.append(element('div', 'cart-item-name', item.name), element('div', 'cart-item-price', `${item.price} ₽`));
+                const controls = element('div', 'cart-item-controls');
+                controls.append(control('−', () => changeQuantity(item.id, -1)),
+                    element('span', '', item.quantity), control('+', () => changeQuantity(item.id, 1)));
+                row.append(info, controls, element('div', 'cart-item-total', `${itemTotal} ₽`),
+                    control('✕', () => removeFromCart(item.id)));
+                container.append(row);
             });
-            container.innerHTML = html;
             totalSpan.textContent = total;
-            checkoutBtn.style.display = 'block';
+            if (pendingKey && !sendingOrder) notice.textContent = 'Предыдущая отправка не подтверждена. Повторите её без изменений, чтобы избежать дубля.';
         }
-
         function openCart() {
             renderCart();
-            const cartModal = document.getElementById('cartModal');
-            if (cartModal) {
-                cartModal.classList.add('active');
-                document.body.style.overflow = 'hidden';
-            }
+            document.getElementById('cartModal').classList.add('active');
+            document.body.style.overflow = 'hidden';
         }
         function closeCart() {
+            if (sendingOrder) return;
             const cartModal = document.getElementById('cartModal');
             if (cartModal) {
                 cartModal.classList.remove('active');
                 document.body.style.overflow = '';
             }
         }
-
         async function submitOrder() {
-            if (cart.length === 0) return;
+            if (!cart.length || sendingOrder) return;
+            sendingOrder = true;
             try {
+                if (!pendingKey) pendingKey = orderKey();
+                persistKey(); renderCart();
                 const response = await fetch('/api/order/create', {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ cart, serve_time: 'now', customer_name: 'Гость', is_main_order: true })
+                    headers: {...csrfHeaders, 'Idempotency-Key': pendingKey},
+                    body: JSON.stringify({cart: cart.map(item => ({id: Number(item.id), quantity: item.quantity})), serve_time: 'now', customer_name: 'Гость', is_main_order: true})
                 });
-                if (!response.ok) throw new Error('Ошибка создания заказа');
+                if (!response.ok) {
+                    const failure = await response.json().catch(() => ({}));
+                    showToast(typeof failure.error === 'string' ? failure.error : 'Не удалось подтвердить заказ. Повторите отправку без изменений.');
+                    return;
+                }
                 const data = await response.json();
-                cart = [];
-                saveCart();
-                updateCartCount();
-                showPaymentModal(data.order_id, data.order_number, data.total_price);
-            } catch (e) {
-                showToast('Не удалось создать заказ');
-            }
-        }
-
-        function showPaymentModal(orderId, orderNumber, totalPrice) {
-            const cartModal = document.getElementById('cartModal');
-            cartModal.innerHTML = `
-                <div class="cart-content" style="text-align:center;">
-                    <h2>Оплата заказа №${orderNumber}</h2>
-                    <p>Сумма к оплате: <strong>${totalPrice} ₽</strong></p>
-                    <p style="color:#666; margin:20px 0;">Это имитация оплаты. В реальной версии здесь будет форма ЮMoney.</p>
-                    <button class="cart-checkout" id="payBtn">Оплатить</button>
-                    <button class="btn btn-secondary" style="margin-top:10px;" id="cancelPayBtn">Отмена</button>
-                </div>
-            `;
-            document.getElementById('payBtn').addEventListener('click', () => processPayment(orderId));
-            document.getElementById('cancelPayBtn').addEventListener('click', () => {
-                closeCart();
-                showToast('Оплата отменена');
-            });
-        }
-
-        async function processPayment(orderId) {
-            try {
-                const response = await fetch(`/api/order/${orderId}/pay`, { method: 'POST' });
-                if (!response.ok) throw new Error('Ошибка оплаты');
-                const data = await response.json();
-                const cartModal = document.getElementById('cartModal');
-                cartModal.innerHTML = `
-                    <div class="cart-content" style="text-align:center;">
-                        <h2>Оплата прошла успешно!</h2>
-                        <p>Заказ №${data.order_number} оплачен.</p>
-                        <p>Кухня получила уведомление и начинает готовить.</p>
-                        <button class="cart-checkout" id="closeAfterPayBtn">Закрыть</button>
-                    </div>
-                `;
-                document.getElementById('closeAfterPayBtn').addEventListener('click', () => {
-                    closeCart();
-                });
-            } catch (e) {
-                showToast('Ошибка оплаты');
+                if (data.order_id == null || data.order_number == null || data.total_price == null) throw new Error('Некорректный ответ');
+                lastOrder = data;
+                cart = []; pendingKey = null;
+                saveCart(); persistKey(); updateCartCount();
+            } catch (_) {
+                showToast('Не удалось подтвердить заказ. Повторите отправку без изменений.');
+            } finally {
+                sendingOrder = false; renderCart();
             }
         }
 

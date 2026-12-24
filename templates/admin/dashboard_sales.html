@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
 {% block title %}Дашборд продаж{% endblock %}
 {% block content %}
-<h2>Дашборд продаж</h2>
+<h2>Дашборд продаж</h2><p class="text-muted">Выручка только по учтённым наличным; неоплаченные заказы и старые тестовые оплаты исключены.</p><p id="salesError" class="text-danger" role="alert"></p><div id="legacyPaymentSummary" class="alert alert-warning" hidden></div>
 
 <div class="row mb-4">
     <div class="col-md-3">
@@ -67,8 +67,12 @@
 
     function loadData(days) {
         fetch(`/api/sales/data?days=${days}`)
-            .then(res => res.json())
+            .then(res => { if (!res.ok) throw new Error('Ошибка загрузки'); return res.json(); })
             .then(data => {
+                document.getElementById('salesError').textContent = '';
+                const legacy = document.getElementById('legacyPaymentSummary');
+                legacy.hidden = !data.legacy_unverified_count;
+                legacy.textContent = `Старые отметки оплаты, требующие сверки: ${data.legacy_unverified_count} (${data.legacy_unverified_total} ₽).`;
                 // Обновляем метрики
                 document.getElementById('totalOrders').textContent = data.total_orders;
                 document.getElementById('totalRevenue').textContent = data.total_revenue.toLocaleString() + ' ₽';
@@ -130,7 +134,7 @@
                     }
                 });
             })
-            .catch(err => console.error(err));
+            .catch(() => { document.getElementById('salesError').textContent = 'Не удалось загрузить отчёт. Проверьте сессию и соединение.'; });
     }
 
     document.getElementById('periodSelect').addEventListener('change', function() {

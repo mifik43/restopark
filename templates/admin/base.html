@@ -26,11 +26,11 @@
     <nav class="navbar navbar-dark bg-dark fixed-top">
         <div class="container-fluid">
             <button class="navbar-toggler d-md-none" type="button" id="sidebarToggle"><i class="bi bi-list"></i></button>
-            <a class="navbar-brand" href="{{ url_for('admin_dashboard') }}">🍽️ RESTOPARK — Самара</a>
+            <a class="navbar-brand" href="{{ url_for('admin_orders') if current_staff().role == 'cashier' else (url_for('admin_sales') if current_staff().role == 'manager' else url_for('admin_dashboard')) }}">🍽️ RESTOPARK — Самара</a>
             <div class="d-flex">
                 <a href="{{ url_for('index') }}" class="btn btn-outline-light me-2" target="_blank">Сайт</a>
-                <a href="{{ url_for('kitchen_admin') }}" class="btn btn-outline-light me-2" target="_blank">Кухня</a>
-                <a href="{{ url_for('admin_logout') }}" class="btn btn-outline-danger">Выйти</a>
+                {% if current_staff().role in ('admin','manager') %}<a href="{{ url_for('kitchen_admin') }}" class="btn btn-outline-light me-2" target="_blank">Кухня</a><a href="{{ url_for('waiter_page') }}" class="btn btn-outline-light me-2" target="_blank">Зал</a>{% endif %}
+                <form method="post" action="{{ url_for('admin_logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-danger">Выйти</button></form>
             </div>
         </div>
     </nav>
@@ -40,6 +40,7 @@
             <nav class="col-md-2 d-md-block bg-light sidebar" id="sidebar">
                 <div class="position-sticky">
                     <ul class="nav flex-column">
+                        {% if current_staff().role == 'admin' %}
                         <li class="nav-item">
                             <a class="nav-link {{ 'active' if request.endpoint == 'admin_dashboard' }}" href="{{ url_for('admin_dashboard') }}"><i class="bi bi-speedometer2"></i> Главная</a>
                         </li>
@@ -49,9 +50,11 @@
                         <li class="nav-item">
                             <a class="nav-link {{ 'active' if request.endpoint == 'admin_items' }}" href="{{ url_for('admin_items') }}"><i class="bi bi-card-list"></i> Блюда</a>
                         </li>
+                        {% endif %}
                         <li class="nav-item">
                             <a class="nav-link {{ 'active' if request.endpoint == 'admin_orders' }}" href="{{ url_for('admin_orders') }}"><i class="bi bi-receipt"></i> Заказы</a>
                         </li>
+                        {% if current_staff().role in ('admin','manager') %}
                         <li class="nav-item">
                             <a class="nav-link {{ 'active' if request.endpoint == 'admin_stats' }}" href="{{ url_for('admin_stats') }}"><i class="bi bi-bar-chart"></i> Статистика игр</a>
                         </li>
@@ -60,6 +63,7 @@
                                 <i class="bi bi-graph-up"></i> Дашборд продаж
                             </a>
                         </li>
+                        {% endif %}
                     </ul>
                 </div>
             </nav>

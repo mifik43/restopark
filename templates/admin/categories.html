@@ -32,15 +32,14 @@
                     <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editCategoryModal{{ cat.id }}" title="Редактировать">
                         <i class="bi bi-pencil"></i>
                     </button>
-                    <a href="{{ url_for('admin_category_delete', id=cat.id) }}" class="btn btn-sm btn-outline-danger" onclick="return confirm('Удалить категорию и все вложенные элементы?')" title="Удалить">
-                        <i class="bi bi-trash"></i>
-                    </a>
+                    <form method="post" action="{{ url_for('admin_category_delete', id=cat.id) }}" class="d-inline" onsubmit="return confirm('Удалить пустую категорию?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger" title="Удалить пустую категорию"><i class="bi bi-trash"></i></button></form>
                 </td>
             </tr>
             <!-- Модальное окно редактирования -->
             <div class="modal fade" id="editCategoryModal{{ cat.id }}" tabindex="-1">
                 <div class="modal-dialog">
                     <form method="POST" action="{{ url_for('admin_category_edit', id=cat.id) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <div class="modal-content">
                             <div class="modal-header">
                                 <h5 class="modal-title">Редактировать категорию</h5>
@@ -91,6 +90,7 @@
 <div class="modal fade" id="addCategoryModal" tabindex="-1">
     <div class="modal-dialog">
         <form method="POST" action="{{ url_for('admin_category_add') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title">Новая категория</h5>

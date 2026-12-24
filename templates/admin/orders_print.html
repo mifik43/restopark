@@ -19,7 +19,7 @@
             <th>Номер</th>
             <th>Дата</th>
             <th>Сумма</th>
-            <th>Статус</th>
+            <th>Статус</th><th>Учёт оплаты</th>
             <th>Блюда</th>
         </tr>
         {% for order in orders %}
@@ -27,10 +27,10 @@
             <td>{{ order.order_number }}</td>
             <td>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
             <td>{{ order.total_price }} ₽</td>
-            <td>{{ order.status }}</td>
+            <td>{{ order.fulfillment_status }}</td><td>{{ order.payment_status }}</td>
             <td>
                 {% for item in order.items %}
-                    {{ item.menu_item.name }} x{{ item.quantity }}{% if not loop.last %}, {% endif %}
+                    {{ item.display_name }} x{{ item.quantity }}{% if not loop.last %}, {% endif %}
                 {% endfor %}
             </td>
         </tr>

@@ -72,7 +72,7 @@
             </div>
             <div class="col">
                 <label class="form-label">Время приготовления (мин.)</label>
-                <input type="number" name="estimated_time" value="{{ item.estimated_time if item else 15 }}" class="form-control">
+                <input type="number" name="estimated_time" value="{{ (item.estimated_time or 15) if item else 15 }}" class="form-control">
             </div>
         </div>
         <hr>
