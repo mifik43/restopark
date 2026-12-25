@@ -1,14 +1,14 @@
 """Kitchen and catalog operations. Checkout and menu mutations lock the dish row;
 fulfillment mutations lock the order before inspecting any individual line.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import unicodedata
 
 from flask import Blueprint, jsonify, render_template, request
 from sqlalchemy.exc import IntegrityError
 
 from models import (db, KitchenStation, MenuItem, ModifierGroup, ModifierOption,
-                    Order, OrderItem, OrderEvent, OrderItemEvent, CatalogEvent)
+                    Order, OrderItem, OrderEvent, OrderItemEvent, CatalogEvent, BillOperation)
 from staff import current_staff, staff_required
 
 bp = Blueprint('kds', __name__)
@@ -245,7 +245,8 @@ def resolve_modifiers(item, requested_ids):
 
 
 def aggregate(items):
-    states = {item.status for item in items}
+    states = {item.status for item in items if item.status!='cancelled'}
+    if not states:return 'cancelled'
     if states == {'completed'}: return 'completed'
     if states <= {'ready', 'completed'}: return 'ready'
     if states == {'confirmed'}: return 'confirmed'
@@ -269,8 +270,10 @@ def change_status(order_id, item_id=None):
     order = db.session.get(Order, order_id, populate_existing=True)
     items = order.items.order_by(OrderItem.id).all()
     old = order.fulfillment_status
-    selected = items if item_id is None else [item for item in items if item.id == item_id]
+    selected = [item for item in items if item.status!='cancelled'] if item_id is None else [item for item in items if item.id == item_id]
     if item_id is not None and not selected: return error('Позиция не найдена в этом заказе', 404)
+    if items and (not selected or any(item.status=='cancelled' for item in selected)):
+        return error('Отменённая позиция не может быть приготовлена или выдана',409)
     if not items:  # Existing legacy header-only orders retain their old workflow.
         if old != target and NEXT.get(old) != target: return error('Недопустимый переход статуса', 409)
         changed = old != target
@@ -301,6 +304,17 @@ def change_status(order_id, item_id=None):
 @staff_required('admin', 'manager', 'kitchen', 'waiter')
 def item_status(order_id, item_id):
     return change_status(order_id, item_id)
+
+
+@bp.get('/api/kds/cancellations')
+@staff_required(*KITCHEN)
+def recent_cancellations():
+    # Notices remain visible even after all items were canceled and the bill
+    # closed. Kitchen only receives fulfillment information, never the totals.
+    since=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(minutes=30)
+    operations=BillOperation.query.filter(BillOperation.operation_type=='cancel',BillOperation.created_at>=since).order_by(BillOperation.id.desc()).limit(100).all()
+    return jsonify(cancellations=[dict(id=op.id,created_at=op.created_at.replace(tzinfo=timezone.utc).isoformat(),
+        reason=op.reason,**{key:op.detail.get(key) for key in ('name','quantity','station_id','station_name','order_number','table','room','previous_status')}) for op in operations])
 
 
 def init_kds(app):

@@ -26,11 +26,11 @@
         <tr>
             <td>{{ order.order_number }}</td>
             <td>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ order.room_name or '—' }} / {{ order.table_label or '—' }}</td>
-            <td>{{ order.total_price }} ₽</td>
-            <td>{{ order.fulfillment_status }}</td><td>{{ order.payment_status }}</td>
+            <td>{{ order.total_price }} ₽{% if order.discount_amount %} (скидка {{ order.discount_amount }} ₽){% endif %}</td>
+            <td>{{ order.fulfillment_status }}</td><td>{{ "Без оплаты" if order.total_price == 0 else order.payment_status }}</td>
             <td>
                 {% for item in order.items %}
-                    {{ item.configured_name }} x{{ item.quantity }}{% if not loop.last %}, {% endif %}
+                    {% if item.status == "cancelled" %}Отменено: {{ item.configured_name }} x{{ item.quantity }} ({{ item.cancel_reason }}){% else %}{{ item.configured_name }} x{{ item.quantity }}{% endif %}{% if not loop.last %}, {% endif %}
                 {% endfor %}
             </td>
         </tr>

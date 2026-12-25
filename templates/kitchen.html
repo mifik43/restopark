@@ -52,6 +52,7 @@
             <div class="card-header">
                 <h4 class="mb-0">📦 Заказы</h4><label for="stationFilter">Станция</label><select id="stationFilter" class="form-select mt-2"><option value="">Все станции</option><option value="none">Не назначена</option></select><a class="btn btn-outline-warning mt-2" href="/kds/settings">Стоп-лист / настройки</a><p class="mt-2 mb-0 text-light" id="stationStats" aria-live="polite"></p>
             </div>
+            <div class="card-body" id="cancelNoticeBox" hidden><h5 class="text-warning">Отмены за последние 30 минут</h5><p id="cancelError" class="text-danger" role="alert"></p><div id="cancelNotices" aria-live="polite"></div></div>
             <div class="card-body" id="ordersContainer">
                 <p class="text-muted">Загрузка...</p>
             </div>
@@ -159,7 +160,7 @@
             const visible=orders.filter(order => ['confirmed', 'cooking', 'ready'].includes(statusOf(order)))
                 .flatMap(order=>{
                     if(!order.items.length) return !filter||filter==='none'?[order]:[];
-                    const items=order.items.filter(i=>(i.status||statusOf(order))!=='completed'&&(!filter||(filter==='none'?i.station_id==null:String(i.station_id)===filter)));
+                    const items=order.items.filter(i=>!['completed','cancelled'].includes(i.status||statusOf(order))&&(!filter||(filter==='none'?i.station_id==null:String(i.station_id)===filter)));
                     if(!items.length)return [];
                     const states=items.map(i=>i.status||statusOf(order));
                     const status=states.every(x=>x==='confirmed')?'confirmed':states.every(x=>x==='ready')?'ready':'cooking';
@@ -169,6 +170,7 @@
             for(const order of visible)for(const item of order.items)counters[item.status||order.status]+=1;
             const summary='Новых позиций: '+counters.confirmed+' · Готовятся: '+counters.cooking+' · Готовы: '+counters.ready;
             document.getElementById('stationStats').textContent=summary;
+            renderCancellations();
             renderList('ordersContainer', visible, 'Нет активных заказов', status => actions[status]);
         }
         async function loadOrders() {
@@ -229,6 +231,25 @@
                 renderFilteredOrders(lastOrders);
             } catch(error) { showError('orderError',error); }
         }
+        let cancellations=[], lastCancelRender='', cancelLoading=false;
+        function renderCancellations(){
+            const filter=document.getElementById('stationFilter').value;
+            const visible=cancellations.filter(i=>!filter||(filter==='none'?i.station_id==null:String(i.station_id)===filter));
+            const box=document.getElementById('cancelNoticeBox'), list=document.getElementById('cancelNotices');
+            box.hidden=visible.length===0&&!document.getElementById('cancelError').textContent;
+            const signature=JSON.stringify(visible);if(signature===lastCancelRender)return;lastCancelRender=signature;
+            list.replaceChildren();for(const i of visible){const notice=el('div','border border-warning rounded p-2 mb-2');
+                notice.append(el('strong','text-warning','Отменено: '+i.name+' × '+i.quantity),
+                    el('div','text-light', [i.room,i.table,i.station_name,i.order_number?'Заказ #'+i.order_number:null].filter(Boolean).join(' · ')),
+                    el('div','text-light','Было: '+(statusLabels[i.previous_status]||i.previous_status)+' · '+new Date(i.created_at).toLocaleTimeString('ru-RU')),
+                    el('small','text-light','Причина: '+i.reason));list.append(notice);}
+        }
+        async function loadCancellations(){
+            if(cancelLoading)return;cancelLoading=true;
+            try{const data=await json('/api/kds/cancellations');cancellations=Array.isArray(data.cancellations)?data.cancellations:[];showError('cancelError',null);}
+            catch(error){showError('cancelError',error);}
+            finally{cancelLoading=false;renderCancellations();}
+        }
         let preferredStation='';
         try{preferredStation=sessionStorage.getItem('restopark-kds-station')||'';}catch(_){}
         document.getElementById('stationFilter').addEventListener('change',()=>{
@@ -238,8 +259,8 @@
         });
         setInterval(loadStations,30000);
         loadStations();
-        loadOrders(); loadHelpRequests();
-        setInterval(() => { loadOrders(); loadHelpRequests(); }, 5000);
+        loadOrders(); loadHelpRequests(); loadCancellations();
+        setInterval(() => { loadOrders(); loadHelpRequests(); loadCancellations(); }, 5000);
     </script>
 </body>
 </html>

@@ -147,6 +147,19 @@ class Order(db.Model):
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     total_price = db.Column(db.Integer, nullable=False)
+    original_total_price = db.Column(db.Integer)
+    discount_amount = db.Column(db.Integer, nullable=False, default=0, server_default='0')
+    financial_revision = db.Column(db.Integer, nullable=False, default=0, server_default='0')
+    split_from_order_id = db.Column(db.Integer, db.ForeignKey('orders.id'), index=True)
+    __table_args__ = (db.CheckConstraint('discount_amount >= 0 AND financial_revision >= 0',name='ck_order_financial'),)
+
+    @property
+    def subtotal_price(self):
+        return self.total_price + self.discount_amount
+
+    @property
+    def original_total(self):
+        return self.original_total_price if self.original_total_price is not None else self.total_price
     customer_name = db.Column(db.String(100), default='Гость')
     serve_time = db.Column(db.String(20), default='now')
     is_main_order = db.Column(db.Boolean, default=True)
@@ -184,6 +197,11 @@ class Order(db.Model):
             'payment_status': self.payment_status,
             'created_at': self.created_at.replace(tzinfo=timezone.utc).isoformat() if self.created_at.tzinfo is None else self.created_at.isoformat(),
             'total_price': self.total_price,
+            'subtotal_price': self.subtotal_price,
+            'discount_amount': self.discount_amount,
+            'original_total_price': self.original_total,
+            'financial_revision': self.financial_revision,
+            'split_from_order_id': self.split_from_order_id,
             'customer_name': self.customer_name,
             'serve_time': self.serve_time,
             'is_main_order': self.is_main_order,
@@ -208,8 +226,15 @@ class OrderItem(db.Model):
     started_at = db.Column(db.DateTime)
     ready_at = db.Column(db.DateTime)
     served_at = db.Column(db.DateTime)
+    cancelled_at = db.Column(db.DateTime)
+    cancelled_by_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'))
+    cancel_reason = db.Column(db.String(200))
+    split_from_item_id = db.Column(db.Integer, db.ForeignKey('order_items.id'), index=True)
     modifiers = db.relationship('OrderItemModifier', order_by='OrderItemModifier.id', cascade='all, delete-orphan', lazy='selectin')
-    __table_args__ = (db.CheckConstraint("status IN ('confirmed','cooking','ready','completed')", name='ck_order_item_status'),)
+    __table_args__ = (
+        db.CheckConstraint("status IN ('confirmed','cooking','ready','completed','cancelled')", name='ck_order_item_status'),
+        db.CheckConstraint("status <> 'cancelled' OR (cancelled_at IS NOT NULL AND cancelled_by_id IS NOT NULL AND cancel_reason IS NOT NULL)",name='ck_order_item_cancel_audit'),
+    )
 
     @property
     def configured_name(self):
@@ -236,6 +261,9 @@ class OrderItem(db.Model):
             'started_at': utc_iso(self.started_at),
             'ready_at': utc_iso(self.ready_at),
             'served_at': utc_iso(self.served_at),
+            'cancelled_at': utc_iso(self.cancelled_at),
+            'cancel_reason': self.cancel_reason,
+            'split_from_item_id': self.split_from_item_id,
             'modifiers': [modifier.to_dict() for modifier in self.modifiers],
         }
 
@@ -373,3 +401,27 @@ class VisitEvent(db.Model):
     actor_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'), nullable=False)
     event_type = db.Column(db.String(30), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+
+class BillOperation(db.Model):
+    """Append-only audit + idempotency receipt for staff bill mutations."""
+    __tablename__ = 'bill_operations'
+    id = db.Column(db.Integer, primary_key=True)
+    request_key = db.Column(db.String(36), nullable=False, unique=True)
+    request_digest = db.Column(db.String(64), nullable=False)
+    visit_id = db.Column(db.Integer, db.ForeignKey('dining_visits.id'), nullable=False, index=True)
+    order_id = db.Column(db.Integer, db.ForeignKey('orders.id'), index=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'), nullable=False)
+    actor_name = db.Column(db.String(80), nullable=False)
+    operation_type = db.Column(db.String(20), nullable=False)
+    reason = db.Column(db.String(200), nullable=False)
+    detail = db.Column(db.JSON, nullable=False)
+    result = db.Column(db.JSON, nullable=False)
+    __table_args__ = (db.CheckConstraint("operation_type IN ('transfer','split','cancel','discount')",name='ck_bill_operation_type'),
+                      db.Index('ix_bill_operations_type_created','operation_type','created_at'))
+    created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+    def to_dict(self):
+        return {'id': self.id, 'type': self.operation_type, 'visit_id': self.visit_id, 'order_id': self.order_id,
+                'actor': self.actor_name, 'reason': self.reason,
+                'detail': self.detail, 'created_at': utc_iso(self.created_at)}

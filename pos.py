@@ -17,7 +17,7 @@ import qrcode
 from flask import Blueprint, current_app, jsonify, render_template, request, session, url_for
 from sqlalchemy.exc import IntegrityError
 
-from models import db, DiningRoom, DiningTable, DiningVisit, HelpRequest, Order, VisitEvent
+from models import db, DiningRoom, DiningTable, DiningVisit, HelpRequest, Order, VisitEvent, BillOperation
 from staff import current_staff, guest_scope, staff_required
 
 bp = Blueprint('pos', __name__)
@@ -119,7 +119,7 @@ def visit_summary(visit, orders=None):
     if orders is None: orders=orders_for(visit.id)
     total=sum(o.total_price for o in orders)
     recorded=sum(o.total_price for o in orders if o.payment_status=='recorded')
-    all_served=all(o.fulfillment_status=='completed' for o in orders)
+    all_served=all(o.fulfillment_status in ('completed','cancelled') for o in orders)
     accounted=all(o.total_price==0 or o.total_price>0 and o.payment_status=='recorded' for o in orders)
     return dict(id=visit.id,table_id=visit.table_id,table_label=visit.table_label,room_name=visit.room_name,
                 opened_at=iso_utc(visit.opened_at),closed_at=iso_utc(visit.closed_at),
@@ -276,7 +276,8 @@ def visit_detail(visit_id):
     orders=orders_for(visit.id)
     pending=HelpRequest.query.filter_by(visit_id=visit.id,resolved=False).order_by(HelpRequest.created_at).all()
     return jsonify(visit={**visit_summary(visit,orders),'help_count':len(pending)},orders=[o.to_dict() for o in orders],
-                   help_requests=[{'id':r.id,'created_at':iso_utc(r.created_at)} for r in pending])
+                   help_requests=[{'id':r.id,'created_at':iso_utc(r.created_at)} for r in pending],
+                   operations=[op.to_dict() for op in BillOperation.query.filter_by(visit_id=visit_id).order_by(BillOperation.id.desc())])
 
 
 def public_origin():
