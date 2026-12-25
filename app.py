@@ -15,9 +15,10 @@ from werkzeug.exceptions import BadRequest
 from sqlalchemy.exc import IntegrityError
 from PIL import Image, ImageOps, UnidentifiedImageError
 from config import Config
-from models import db, Category, MenuItem, Order, OrderItem, GameSession, HelpRequest, StaffUser, OrderEvent
+from models import db, Category, MenuItem, Order, OrderItem, GameSession, HelpRequest, StaffUser, OrderEvent, OrderItemModifier
 from staff import authenticate, current_staff, guest_scope, home_endpoint, init_staff, staff_required, register_login_attempt, OPERATIONS
 from pos import init_pos, guest_order_context, guest_table_context, lock_open_visit
+from kds import init_kds, change_status, resolve_modifiers
 CAMERAS = []
 if os.getenv('DISABLE_CAMERAS','').lower() not in ('1','true','yes'):
     try:
@@ -43,7 +44,7 @@ if not os.environ.get('SECRET_KEY'):
 
 @app.after_request
 def response_security(response):
-    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/table/join')) or request.path == '/menu':
+    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/table/join')) or request.path == '/menu':
         response.headers['Cache-Control'] = 'no-store'
     if request.path.startswith(('/table/join','/api/table/join','/pos','/api/pos')):
         response.headers['X-Robots-Tag']='noindex, nofollow'
@@ -82,7 +83,7 @@ def menu_page():
             if cat.parent_id == (parent.id if parent else None):
                 cat_data = cat.to_dict()
                 # переименовываем в 'dishes', чтобы не конфликтовать с методом словаря
-                cat_data['dishes'] = [item.to_dict() for item in cat.items.filter_by(is_available=True).order_by(MenuItem.order)]
+                cat_data['dishes'] = [item.to_dict() for item in cat.items.filter_by(is_available=True, stop_listed=False).order_by(MenuItem.order)]
                 cat_data['subcategories'] = build_tree(cats, cat)
                 result.append(cat_data)
         return result
@@ -165,7 +166,7 @@ def api_categories():
     result = []
     for cat in categories:
         cat_dict = cat.to_dict()
-        cat_dict['items'] = [item.to_dict() for item in cat.items.filter_by(is_available=True).order_by(MenuItem.order)]
+        cat_dict['items'] = [item.to_dict() for item in cat.items.filter_by(is_available=True, stop_listed=False).order_by(MenuItem.order)]
         result.append(cat_dict)
     return jsonify(result)
 
@@ -187,13 +188,29 @@ def parse_order(data):
     if not isinstance(cart, list) or not 1 <= len(cart) <= 100:
         raise ValueError('Корзина должна содержать от 1 до 100 позиций')
     counts = {}
+    dish_counts = {}
+    quotes = {}
     for line in cart:
         if not isinstance(line, dict): raise ValueError('Некорректная позиция')
         ident, qty = line.get('id'), line.get('quantity')
         if type(ident) is not int or not 1 <= ident <= 2147483647 or type(qty) is not int or not 1 <= qty <= 100:
             raise ValueError('Некорректное количество или блюдо')
-        counts[ident] = counts.get(ident, 0) + qty
-        if counts[ident] > 100: raise ValueError('Не более 100 порций одного блюда')
+        raw_options = line.get('modifier_ids', [])
+        if (not isinstance(raw_options, list) or len(raw_options) > 60 or
+            any(type(opt) is not int or not 1 <= opt <= 2147483647 for opt in raw_options) or
+            len(set(raw_options)) != len(raw_options)):
+            raise ValueError('Некорректные модификаторы')
+        variant = (ident, tuple(sorted(raw_options)))
+        if 'expected_unit_price' in line:
+            quote = line['expected_unit_price']
+            if type(quote) is not int or not 0 <= quote <= 2147483647:
+                raise ValueError('Некорректная ожидаемая цена')
+            if variant in quotes and quotes[variant] != quote:
+                raise ValueError('Позиции с разными ценами. Обновите корзину.')
+            quotes[variant] = quote
+        counts[variant] = counts.get(variant, 0) + qty
+        dish_counts[ident] = dish_counts.get(ident, 0) + qty
+        if dish_counts[ident] > 100: raise ValueError('Не более 100 порций одного блюда')
     if sum(counts.values()) > 300:
         raise ValueError('Слишком много порций в одном заказе')
     name = data.get('customer_name', 'Гость')
@@ -201,7 +218,11 @@ def parse_order(data):
     main_order = data.get('is_main_order', True)
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or serve_time not in ('now', 'later') or type(main_order) is not bool:
         raise ValueError('Некорректные данные заказа')
-    return {'cart': sorted(counts.items()), 'customer_name': name.strip(), 'serve_time': serve_time, 'is_main_order': main_order}
+    # Keep the canonical representation of old unmodified orders so their
+    # pending idempotency keys still replay after deployment.
+    normalized = [(ident, qty, options) if options else (ident, qty)
+                  for (ident, options), qty in sorted(counts.items())]
+    return {'cart': normalized, 'customer_name': name.strip(), 'serve_time': serve_time, 'is_main_order': main_order}, quotes
 
 
 def order_response(order, replayed=False):
@@ -233,10 +254,11 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
     except (ValueError, AttributeError):
         return order_error('Требуется уникальный ключ заказа')
     try:
-        values = parse_order(data)
+        values, quotes = parse_order(data)
     except ValueError as exc:
         return order_error(str(exc))
-    counts = dict(values['cart'])
+    variants = [(line[0], line[1], line[2] if len(line) == 3 else ()) for line in values['cart']]
+    menu_ids = {line[0] for line in variants}
     fields = {k:v for k,v in values.items() if k!='cart'}
     # The unique key is retained across retries and the visit lock is acquired
     # again after any rollback. It serializes checkout with QR rotation/closing.
@@ -265,19 +287,37 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
                 Order.created_at>=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(seconds=60))
             if recent.count()>=30 or recent.filter_by(guest_scope=scope).count()>=8:
                 db.session.rollback();return order_error('Слишком много заказов за минуту. Обратитесь к официанту.',429)
-        items=MenuItem.query.filter(MenuItem.id.in_(counts)).order_by(MenuItem.id).with_for_update().all()
-        if len(items)!=len(counts) or any(not item.is_available or item.price<0 for item in items):
+        items=MenuItem.query.filter(MenuItem.id.in_(menu_ids)).order_by(MenuItem.id).with_for_update().all()
+        if len(items)!=len(menu_ids) or any(not item.available_for_order or item.price<0 for item in items):
             db.session.rollback();return order_error('Одно из блюд недоступно. Обновите меню.',409)
-        total=sum(item.price*counts[item.id] for item in items)
+        menu_by_id={item.id:item for item in items}
+        lines=[]; total=0
+        try:
+            for ident, quantity, options in variants:
+                item=menu_by_id[ident]
+                snapshots=resolve_modifiers(item, options)
+                price=item.price+sum(opt['price_delta'] for opt in snapshots)
+                # Quotes are assertions, never client-controlled prices. Do not
+                # create a new order at a different amount than the UI showed.
+                if (ident, options) in quotes and quotes[(ident, options)] != price:
+                    raise ValueError(f'Цена блюда «{item.name}» изменилась. Удалите позицию и добавьте её заново из обновлённого меню.')
+                total+=price*quantity
+                lines.append((item,quantity,price,snapshots))
+        except ValueError as exc:
+            db.session.rollback();return order_error(str(exc),409)
         if total>2147483647:
             db.session.rollback();return order_error('Слишком большая сумма заказа')
         try:
             order=Order(order_number=generate_order_number(),status='confirmed',total_price=total,
                 request_key=key,guest_scope=scope,request_digest=digest,visit_id=bound_id,source=source,**fields)
             db.session.add(order);db.session.flush()
-            for item in items:
-                db.session.add(OrderItem(order_id=order.id,menu_item_id=item.id,item_name=item.name,
-                    quantity=counts[item.id],price=item.price,estimated_time=item.estimated_time or 15))
+            for item, quantity, price, snapshots in lines:
+                line=OrderItem(order_id=order.id,menu_item_id=item.id,item_name=item.name,
+                    quantity=quantity,price=price,base_price=item.price,estimated_time=item.estimated_time or 15,
+                    station_id=item.station_id,station_name=item.station.name if item.station else None,
+                    status='confirmed')
+                line.modifiers=[OrderItemModifier(**snapshot) for snapshot in snapshots]
+                db.session.add(line)
             db.session.add(OrderEvent(order_id=order.id,actor_id=actor_id,event_type='created',detail='confirmed'))
             db.session.commit();return order_response(order)
         except IntegrityError:
@@ -297,27 +337,7 @@ def api_active_orders():
 @app.route('/api/order/<int:order_id>/status', methods=['POST'])
 @staff_required('admin', 'manager', 'kitchen', 'waiter')
 def api_update_order_status(order_id):
-    if order_id>2147483647: return order_error('Заказ не найден',404)
-    order = db.session.get(Order, order_id)
-    if not order: return order_error('Заказ не найден', 404)
-    target = json_object().get('status')
-    old = order.fulfillment_status
-    if not isinstance(target, str) or target not in ('cooking','ready','completed'):
-        return order_error('Неизвестный статус')
-    required_role = 'waiter' if target == 'completed' else 'kitchen'
-    who = current_staff()
-    if who.role not in ('admin','manager',required_role):
-        return order_error('Недостаточно прав', 403)
-    if target == old: return jsonify(order.to_dict())
-    if {'confirmed':'cooking','cooking':'ready','ready':'completed'}.get(old) != target:
-        return order_error('Недопустимый переход статуса', 409)
-    changed = db.session.query(Order).filter_by(id=order.id, status=order.status).update(
-        {Order.status: target, Order.updated_at: datetime.now(timezone.utc).replace(tzinfo=None)}, synchronize_session=False)
-    if changed != 1:
-        db.session.rollback(); return order_error('Заказ уже изменён. Обновите экран.', 409)
-    db.session.add(OrderEvent(order_id=order.id, actor_id=who.id, event_type='fulfillment', detail=target))
-    db.session.commit()
-    return jsonify(db.session.get(Order, order_id).to_dict())
+    return change_status(order_id)
 
 
 def generate_order_number():
@@ -755,7 +775,7 @@ def admin_orders_export_excel():
     ws.append(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник"])
 
     for order in orders:
-        items = ', '.join(f"{item.display_name} x{item.quantity}" for item in order.items)
+        items = ', '.join(f"{item.configured_name} x{item.quantity}" for item in order.items)
         ws.append([
             order.order_number,
             order.created_at.strftime('%d.%m.%Y %H:%M'),
@@ -790,7 +810,7 @@ def admin_orders_export_csv():
     writer = csv.writer(output)
     writer.writerow(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник"])
     for order in orders:
-        items = ', '.join(f"{item.display_name} x{item.quantity}" for item in order.items)
+        items = ', '.join(f"{item.configured_name} x{item.quantity}" for item in order.items)
         writer.writerow([
             order.order_number,
             order.created_at.strftime('%d.%m.%Y %H:%M'),
@@ -845,6 +865,7 @@ def waiter_page():
     return render_template('waiter.html')
 
 init_pos(app,place_order)
+init_kds(app)
 
 if __name__ == '__main__':
     app.run(debug=False, host=os.getenv('BIND_HOST', '127.0.0.1'), port=int(os.getenv('PORT','5000')))

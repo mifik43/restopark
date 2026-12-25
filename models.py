@@ -3,6 +3,24 @@ from datetime import datetime, timezone
 
 db = SQLAlchemy()
 
+
+def utc_iso(value):
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc).isoformat() if value.tzinfo is None else value.isoformat()
+
+
+class KitchenStation(db.Model):
+    __tablename__ = 'kitchen_stations'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), nullable=False)
+    name_key = db.Column(db.String(160), unique=True, nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+
+    def to_dict(self):
+        return {'id': self.id, 'name': self.name, 'active': self.active}
+
+
 class Category(db.Model):
     __tablename__ = 'categories'
     id = db.Column(db.Integer, primary_key=True)
@@ -38,6 +56,16 @@ class MenuItem(db.Model):
     icon_class = db.Column(db.String(100), default='fa-utensils')
     alcohol_content = db.Column(db.String(20))
     is_available = db.Column(db.Boolean, default=True)
+    stop_listed = db.Column(db.Boolean, nullable=False, default=False, server_default=db.text('false'))
+    station_id = db.Column(db.Integer, db.ForeignKey('kitchen_stations.id'), index=True)
+    station = db.relationship('KitchenStation')
+    modifier_groups = db.relationship('ModifierGroup', primaryjoin='and_(MenuItem.id == ModifierGroup.menu_item_id, ModifierGroup.active == True)', order_by='ModifierGroup.id', viewonly=True, lazy='selectin')
+    catalog_revision = db.Column(db.Integer, nullable=False, default=0, server_default='0')
+
+    @property
+    def available_for_order(self):
+        return bool(self.is_available) and not self.stop_listed
+
     order = db.Column(db.Integer, default=0)
     category_id = db.Column(db.Integer, db.ForeignKey('categories.id'), nullable=False)
     estimated_time = db.Column(db.Integer, default=15)
@@ -59,17 +87,53 @@ class MenuItem(db.Model):
             'image_path': self.image_path,
             'icon_class': self.icon_class,
             'alcohol_content': self.alcohol_content,
-            'is_available': self.is_available,
+            'is_available': self.available_for_order,
+            'published': bool(self.is_available),
+            'stop_listed': self.stop_listed,
+            'station_id': self.station_id,
+            'station_name': self.station.name if self.station else None,
+            'modifier_groups': [group.to_dict() for group in self.modifier_groups],
+            'catalog_revision': self.catalog_revision,
             'order': self.order,
             'category_id': self.category_id,
             'estimated_time': self.estimated_time
         }
+
+class ModifierGroup(db.Model):
+    __tablename__ = 'modifier_groups'
+    id = db.Column(db.Integer, primary_key=True)
+    menu_item_id = db.Column(db.Integer, db.ForeignKey('menu_items.id'), nullable=False, index=True)
+    name = db.Column(db.String(80), nullable=False)
+    min_select = db.Column(db.Integer, nullable=False)
+    max_select = db.Column(db.Integer, nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    options = db.relationship('ModifierOption', order_by='ModifierOption.id', lazy='selectin')
+    __table_args__ = (db.CheckConstraint('min_select >= 0 AND max_select >= min_select AND max_select <= 24', name='ck_modifier_group_limits'),)
+
+    def to_dict(self):
+        return {'id': self.id, 'name': self.name, 'min_select': self.min_select,
+                'max_select': self.max_select, 'options': [option.to_dict() for option in self.options]}
+
+
+class ModifierOption(db.Model):
+    __tablename__ = 'modifier_options'
+    id = db.Column(db.Integer, primary_key=True)
+    group_id = db.Column(db.Integer, db.ForeignKey('modifier_groups.id'), nullable=False, index=True)
+    name = db.Column(db.String(80), nullable=False)
+    price_delta = db.Column(db.Integer, nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    __table_args__ = (db.CheckConstraint('price_delta BETWEEN 0 AND 1000000', name='ck_modifier_price'),)
+
+    def to_dict(self):
+        return {'id': self.id, 'name': self.name, 'price_delta': self.price_delta, 'active': self.active}
+
 
 class Order(db.Model):
     __tablename__ = 'orders'
     id = db.Column(db.Integer, primary_key=True)
     order_number = db.Column(db.String(20), unique=True, nullable=False)
     status = db.Column(db.String(20), default='confirmed')
+    fulfillment_revision = db.Column(db.Integer, nullable=False, default=0, server_default='0')
     paid = db.Column(db.Boolean, default=False)
     request_key = db.Column(db.String(36), unique=True)
     request_digest = db.Column(db.String(64))
@@ -137,6 +201,21 @@ class OrderItem(db.Model):
     estimated_time = db.Column(db.Integer, default=15)
 
     menu_item = db.relationship('MenuItem')
+    base_price = db.Column(db.Integer)
+    station_id = db.Column(db.Integer, db.ForeignKey('kitchen_stations.id'), index=True)
+    station_name = db.Column(db.String(80))
+    status = db.Column(db.String(20), nullable=False, default='confirmed', server_default='confirmed')
+    started_at = db.Column(db.DateTime)
+    ready_at = db.Column(db.DateTime)
+    served_at = db.Column(db.DateTime)
+    modifiers = db.relationship('OrderItemModifier', order_by='OrderItemModifier.id', cascade='all, delete-orphan', lazy='selectin')
+    __table_args__ = (db.CheckConstraint("status IN ('confirmed','cooking','ready','completed')", name='ck_order_item_status'),)
+
+    @property
+    def configured_name(self):
+        suffix = ', '.join(f'{m.group_name}: {m.name}' for m in self.modifiers)
+        return f'{self.display_name} ({suffix})' if suffix else self.display_name
+
 
     @property
     def display_name(self):
@@ -149,8 +228,51 @@ class OrderItem(db.Model):
             'name': self.display_name,
             'quantity': self.quantity,
             'price': self.price,
-            'estimated_time': self.estimated_time
+            'estimated_time': self.estimated_time,
+            'base_price': self.base_price if self.base_price is not None else self.price,
+            'station_id': self.station_id,
+            'station_name': self.station_name,
+            'status': self.status,
+            'started_at': utc_iso(self.started_at),
+            'ready_at': utc_iso(self.ready_at),
+            'served_at': utc_iso(self.served_at),
+            'modifiers': [modifier.to_dict() for modifier in self.modifiers],
         }
+
+
+class OrderItemModifier(db.Model):
+    __tablename__ = 'order_item_modifiers'
+    id = db.Column(db.Integer, primary_key=True)
+    order_item_id = db.Column(db.Integer, db.ForeignKey('order_items.id'), nullable=False, index=True)
+    option_id = db.Column(db.Integer, db.ForeignKey('modifier_options.id'), nullable=False)
+    group_name = db.Column(db.String(80), nullable=False)
+    name = db.Column(db.String(80), nullable=False)
+    price_delta = db.Column(db.Integer, nullable=False)
+    __table_args__ = (db.UniqueConstraint('order_item_id', 'option_id', name='uq_order_item_modifier'),)
+
+    def to_dict(self):
+        return {'option_id': self.option_id, 'group_name': self.group_name, 'name': self.name, 'price_delta': self.price_delta}
+
+
+class OrderItemEvent(db.Model):
+    __tablename__ = 'order_item_events'
+    id = db.Column(db.Integer, primary_key=True)
+    order_item_id = db.Column(db.Integer, db.ForeignKey('order_items.id'), nullable=False, index=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'), nullable=False)
+    status = db.Column(db.String(20), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False)
+    __table_args__ = (db.UniqueConstraint('order_item_id', 'status', name='uq_item_event_status'),)
+
+
+class CatalogEvent(db.Model):
+    __tablename__ = 'catalog_events'
+    id = db.Column(db.Integer, primary_key=True)
+    menu_item_id = db.Column(db.Integer, db.ForeignKey('menu_items.id'), nullable=False, index=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'), nullable=False)
+    event_type = db.Column(db.String(30), nullable=False)
+    detail = db.Column(db.String(100), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
 
 class GameSession(db.Model):
     __tablename__ = 'game_sessions'

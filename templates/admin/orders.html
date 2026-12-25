@@ -51,7 +51,7 @@
             <td>
                 <ul>
                     {% for item in order.items %}
-                    <li>{{ item.display_name }} x{{ item.quantity }} — {{ item.price * item.quantity }} ₽</li>
+                    <li>{{ item.configured_name }} x{{ item.quantity }} — {{ item.price * item.quantity }} ₽</li>
                     {% endfor %}
                 </ul>
             </td>
