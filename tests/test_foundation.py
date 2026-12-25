@@ -43,7 +43,7 @@ def database(tmp_path):
         c=Category(name='Test',slug='test');db.session.add(c);db.session.flush()
         db.session.add_all([MenuItem(name='Soup',price=250,category_id=c.id,is_available=True,estimated_time=12),
                             MenuItem(name='Hidden',price=160,category_id=c.id,is_available=False)])
-        for role in ('admin','manager','cashier','kitchen','waiter'):
+        for role in ('admin','manager','cashier','kitchen','waiter','warehouse'):
             db.session.add(StaffUser(username=role,password_hash=TEST_HASH,role=role))
         db.session.flush()
         owner=StaffUser.query.filter_by(role='admin').one()

@@ -12,7 +12,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from models import db, StaffUser, LoginRateLimit
 
-ROLES = ('admin', 'manager', 'cashier', 'kitchen', 'waiter')
+ROLES = ('admin', 'manager', 'cashier', 'kitchen', 'waiter', 'warehouse')
 OPERATIONS = ('admin', 'manager', 'cashier', 'kitchen', 'waiter')
 # Dummy hash avoids an obvious login timing distinction for unknown accounts.
 DUMMY_HASH = generate_password_hash(secrets.token_hex(32))
@@ -114,7 +114,7 @@ def authenticate(username, password):
 
 
 def home_endpoint(role):
-    return {'kitchen':'kitchen_page','waiter':'pos.pos_page','cashier':'admin_orders','manager':'admin_sales','admin':'admin_dashboard'}[role]
+    return {'kitchen':'kitchen_page','waiter':'pos.pos_page','cashier':'admin_orders','manager':'admin_sales','admin':'admin_dashboard','warehouse':'stock.stock_page'}[role]
 
 
 def init_staff(app):
