@@ -47,6 +47,9 @@ jobs:
             /stock_models.py
             /recipes.py
             /recipe_models.py
+            /costs.py
+            /cost_engine.py
+            /cost_models.py
             /requirements.txt
             /tests/
             /templates/
@@ -80,3 +83,4 @@ jobs:
           python tests/browser_cash_smoke.py
           python tests/browser_stock_smoke.py
           python tests/browser_recipes_smoke.py
+          python tests/browser_costs_smoke.py

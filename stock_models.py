@@ -123,12 +123,16 @@ class StockMovement(db.Model):
     base_unit=db.Column(db.String(8),nullable=False)
     delta_base=db.Column(db.BigInteger,nullable=False)
     balance_after=db.Column(db.BigInteger,nullable=False)
+    cost_kopecks=db.Column(db.BigInteger)
+    known_cost_kopecks=db.Column(db.BigInteger)
+    unpriced_quantity_base=db.Column(db.BigInteger)
     created_at=db.Column(db.DateTime,nullable=False,default=now)
     actor_id=db.Column(db.Integer,db.ForeignKey('staff_users.id'),nullable=False)
     __table_args__=(db.UniqueConstraint('line_id','warehouse_id',name='uq_stock_movement_line_warehouse'),
         db.CheckConstraint('delta_base <> 0 AND delta_base BETWEEN -1000000000000 AND 1000000000000 AND balance_after BETWEEN 0 AND 1000000000000',name='ck_stock_movement_limits'),
         db.CheckConstraint("base_unit IN ('kg','l','pcs') AND document_type IN ('receipt','transfer','writeoff','inventory')",name='ck_stock_movement_type'),
-        db.CheckConstraint("origin='manual' OR (origin='recipe' AND document_type='writeoff')",name='ck_stock_movement_origin'))
+        db.CheckConstraint("origin='manual' OR (origin='recipe' AND document_type='writeoff')",name='ck_stock_movement_origin'),
+        db.CheckConstraint("(known_cost_kopecks IS NULL AND unpriced_quantity_base IS NULL AND cost_kopecks IS NULL) OR (known_cost_kopecks IS NOT NULL AND known_cost_kopecks BETWEEN 0 AND 9007199254740991 AND unpriced_quantity_base IS NOT NULL AND unpriced_quantity_base BETWEEN 0 AND abs(delta_base) AND ((unpriced_quantity_base=0 AND cost_kopecks IS NOT NULL AND cost_kopecks=known_cost_kopecks) OR (unpriced_quantity_base>0 AND cost_kopecks IS NULL)))",name='ck_stock_movement_cost'))
 
 
 class StockOperation(db.Model):

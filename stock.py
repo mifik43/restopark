@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from models import db, utc_iso
 from pos import valid_id, text_value, now_utc
 from staff import current_staff, staff_required
+from cost_engine import CostError, apply_valuation, movement_cost_fields
 from stock_models import (StockProduct, StockWarehouse, StockSupplier, StockBalance,
     StockDocument, StockDocumentLine, StockMovement, StockOperation)
 
@@ -292,7 +293,7 @@ def documents():
 def document_detail(ident):
     doc=db.session.get(StockDocument,ident) if valid_id(ident) else None
     if not doc:return error('Документ не найден',404)
-    return jsonify(document=document_dict(doc,True),operations=[op.to_dict() for op in StockOperation.query.filter_by(document_id=ident).order_by(StockOperation.id.desc())])
+    return jsonify(document=document_dict(doc,True),operations=[op.to_dict() for op in StockOperation.query.filter_by(document_id=ident).order_by(StockOperation.id.desc())],valuation_movements=[movement_dict(m) for m in StockMovement.query.filter_by(document_id=ident).order_by(StockMovement.id)])
 
 
 def parse_document(data):
@@ -402,17 +403,21 @@ def edit_draft(doc,payload):
     return {'before':before,'after':document_dict(doc,True)}
 
 
-def apply_delta(doc,line,warehouse_id,warehouse_name,delta,who,when):
+def apply_delta(doc,line,warehouse_id,warehouse_name,delta,who,when,incoming=None):
     row,before,revision=balance_state(warehouse_id,line.product_id);after=before+delta
     if not 0<=after<=MAX_BASE:raise StockError(f'Недостаточный остаток или превышен лимит: {line.name}, {warehouse_name}',409)
-    if not delta:return
+    if not delta:return None,[]
     if revision==MAX_INT:raise StockError('Достигнут предел версий остатка. Требуется сверка.',409)
     if row is None:
         row=StockBalance(warehouse_id=warehouse_id,product_id=line.product_id,quantity_base=after,revision=1);db.session.add(row)
     else:row.quantity_base=after;row.revision+=1
-    db.session.add(StockMovement(document_id=doc.id,line_id=line.id,document_number=doc.number,document_type=doc.doc_type,origin=doc.origin or 'manual',
+    movement=StockMovement(document_id=doc.id,line_id=line.id,document_number=doc.number,document_type=doc.doc_type,origin=doc.origin or 'manual',
         warehouse_id=warehouse_id,warehouse_name=warehouse_name,product_id=line.product_id,sku=line.sku,name=line.name,base_unit=line.base_unit,
-        delta_base=delta,balance_after=after,actor_id=who.id,created_at=when))
+        delta_base=delta,balance_after=after,actor_id=who.id,created_at=when)
+    db.session.add(movement);db.session.flush()
+    try:slices=apply_valuation(movement,before,line,incoming)
+    except CostError as exc:raise StockError(str(exc),409) from exc
+    return movement,slices
 
 
 def post_document(doc,who):
@@ -433,10 +438,11 @@ def post_document(doc,who):
             apply_delta(doc,line,doc.to_warehouse_id,doc.to_warehouse_name,delta,who,when);line.delta_base=delta;count+=int(delta!=0)
         else:
             if qty<=0:raise StockError('Количество должно быть положительным')
+            slices=None
             if kind in ('transfer','writeoff'):
-                apply_delta(doc,line,doc.from_warehouse_id,doc.from_warehouse_name,-qty,who,when);count+=1
+                _,slices=apply_delta(doc,line,doc.from_warehouse_id,doc.from_warehouse_name,-qty,who,when);count+=1
             if kind in ('transfer','receipt'):
-                apply_delta(doc,line,doc.to_warehouse_id,doc.to_warehouse_name,qty,who,when);count+=1
+                apply_delta(doc,line,doc.to_warehouse_id,doc.to_warehouse_name,qty,who,when,incoming=slices if kind=='transfer' else None);count+=1
             line.delta_base=-qty if kind=='writeoff' else qty
     doc.status='posted';doc.posted_at=when;doc.posted_by_id=who.id;doc.posted_by_name=who.username;doc.revision+=1
     return dict(movement_count=count,after=document_dict(doc,True))
@@ -499,6 +505,12 @@ def document_post(ident):return run('post',ident)
 def document_void(ident):return run('void',ident)
 
 
+def movement_dict(m):
+    return dict(id=m.id,document_id=m.document_id,number=m.document_number,type=m.document_type,origin=m.origin,
+        warehouse_id=m.warehouse_id,warehouse_name=m.warehouse_name,product_id=m.product_id,sku=m.sku,name=m.name,base_unit=m.base_unit,
+        delta_quantity=display(m.base_unit,m.delta_base),balance_after=display(m.base_unit,m.balance_after),created_at=utc_iso(m.created_at),**movement_cost_fields(m))
+
+
 @bp.get('/api/stock/movements')
 @staff_required(*STOCK_ROLES)
 def movements():
@@ -508,9 +520,7 @@ def movements():
         if wh is not None:query=query.filter_by(warehouse_id=wh)
         if product is not None:query=query.filter_by(product_id=product)
         rows=query.order_by(StockMovement.id.desc()).limit(101).all()
-        return jsonify(movements=[dict(id=m.id,document_id=m.document_id,number=m.document_number,type=m.document_type,origin=m.origin,
-            warehouse_id=m.warehouse_id,warehouse_name=m.warehouse_name,product_id=m.product_id,sku=m.sku,name=m.name,base_unit=m.base_unit,
-            delta_quantity=display(m.base_unit,m.delta_base),balance_after=display(m.base_unit,m.balance_after),created_at=utc_iso(m.created_at)) for m in rows[:100]],
+        return jsonify(movements=[movement_dict(m) for m in rows[:100]],
             next_before_id=rows[99].id if len(rows)>100 else None)
     except StockError as exc:return error(str(exc),exc.status)
 

@@ -18,6 +18,8 @@ from stock import (StockError, MAX_INT, MAX_BASE, UNIT_LABELS, integer, printabl
     quantity, display, product_dict, master_dict, lock, lock_refs, balance_state, apply_delta, document_dict)
 from stock_models import StockWarehouse, StockProduct, StockDocument, StockDocumentLine, StockOperation
 from recipe_models import RecipeVersion, RecipeCoveredOption, RecipeIngredient, OrderItemRecipeIngredient, RecipeConsumption, RecipeOperation
+from cost_engine import split_food_cost
+from cost_models import MAX_SAFE
 
 bp=Blueprint('recipes',__name__)
 MANAGEMENT=('admin','manager')
@@ -304,6 +306,7 @@ def copy_snapshot(source,target):
     target.recipe_version_id=source.recipe_version_id;target.recipe_state=source.recipe_state
     target.consumption_document_id=source.consumption_document_id
     target.recipe_ingredients=[OrderItemRecipeIngredient(product_id=l.product_id,sku=l.sku,name=l.name,base_unit=l.base_unit,gross_base=l.gross_base,net_base=l.net_base) for l in source.recipe_ingredients]
+    split_food_cost(source,target)
 
 
 def consume_before_start(order,items,who,when):
@@ -340,12 +343,19 @@ def consume_before_start(order,items,who,when):
             doc.lines.append(StockDocumentLine(product_id=ingredient.product_id,sku=ingredient.sku,name=ingredient.name,base_unit=ingredient.base_unit,
                 input_unit=ingredient.base_unit,input_quantity=display(ingredient.base_unit,ticks),quantity_base=ticks,delta_base=-ticks))
         db.session.add(doc);db.session.flush()
-        for line in doc.lines:apply_delta(doc,line,recipe.warehouse_id,recipe.warehouse_name,-line.quantity_base,who,when)
+        priced=[]
+        for line in doc.lines:
+            movement,_=apply_delta(doc,line,recipe.warehouse_id,recipe.warehouse_name,-line.quantity_base,who,when)
+            priced.append(movement)
+        known=sum(m.known_cost_kopecks for m in priced)
+        if known>MAX_SAFE:raise StockError('Себестоимость позиции превышает допустимый предел',409)
+        actual=known if all(m.cost_kopecks is not None for m in priced) else None
         item.recipe_state='consumed';item.consumption_document_id=doc.id
-        db.session.add(RecipeConsumption(origin_item_id=item.id,order_id=order.id,recipe_version_id=recipe.id,stock_document_id=doc.id,portion_count=item.quantity,actor_id=who.id,created_at=when))
+        item.actual_food_cost_kopecks=actual;item.known_food_cost_kopecks=known
+        db.session.add(RecipeConsumption(origin_item_id=item.id,order_id=order.id,recipe_version_id=recipe.id,stock_document_id=doc.id,portion_count=item.quantity,actor_id=who.id,created_at=when,actual_cost_kopecks=actual,known_cost_kopecks=known))
         digest=hashlib.sha256(f'recipe:{item.id}:{recipe.id}'.encode()).hexdigest()
         db.session.add(StockOperation(request_key=str(uuid.uuid4()),request_digest=digest,document_id=doc.id,actor_id=who.id,actor_name=who.username,
-            operation_type='post',reason='Автосписание при начале приготовления',detail=dict(movement_count=len(doc.lines),order_id=order.id,order_item_id=item.id,recipe_version_id=recipe.id,portion_count=item.quantity,after=document_dict(doc,True)),result={'document_id':doc.id},created_at=when))
+            operation_type='post',reason='Автосписание при начале приготовления',detail=dict(movement_count=len(doc.lines),order_id=order.id,order_item_id=item.id,recipe_version_id=recipe.id,portion_count=item.quantity,actual_cost_kopecks=actual,known_cost_kopecks=known,after=document_dict(doc,True)),result={'document_id':doc.id},created_at=when))
     # The caller commits stock, consumption records and kitchen states together.
 
 

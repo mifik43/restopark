@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
 {% block title %}Дашборд продаж{% endblock %}
 {% block content %}
-<h2>Дашборд продаж</h2><p class="text-muted">Выручка только по учтённым наличным; неоплаченные заказы и старые тестовые оплаты исключены.</p><p id="salesError" class="text-danger" role="alert"></p><div id="legacyPaymentSummary" class="alert alert-warning" hidden></div><div id="unallocatedCashSummary" class="alert alert-info" hidden></div>
+<h2>Дашборд продаж</h2><p><a href="/costs">Food Cost и маржа по блюдам →</a></p><p class="text-muted">Выручка только по учтённым наличным; неоплаченные заказы и старые тестовые оплаты исключены.</p><p id="salesError" class="text-danger" role="alert"></p><div id="legacyPaymentSummary" class="alert alert-warning" hidden></div><div id="unallocatedCashSummary" class="alert alert-info" hidden></div>
 
 <div class="row mb-4">
     <div class="col-md-3">

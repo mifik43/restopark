@@ -51,6 +51,7 @@
         const busy = new Set();
         let sending = false;
         let loading = false;
+        let actionEpoch = 0;
         function el(tag, classes, value) {
             const node = document.createElement(tag);
             if (classes) node.className = classes;
@@ -114,18 +115,27 @@
         }
         async function updateOrderStatus(id, status, button, itemId=null) {
             const key = itemId==null?String(id):id+':'+itemId;
-            if (busy.has(key)) return;
-            busy.add(key); sending = true; button.disabled = true;
+            if (sending || busy.has(key)) return;
+            busy.add(key); sending = true; actionEpoch++;
+            document.querySelectorAll('.order-card button').forEach(b=>b.disabled=true);
+            let updated=null, failed=false;
             try {
-                await json('/api/order/' + encodeURIComponent(id) + (itemId==null?'':'/items/'+encodeURIComponent(itemId)) + '/status', {
+                updated=await json('/api/order/' + encodeURIComponent(id) + (itemId==null?'':'/items/'+encodeURIComponent(itemId)) + '/status', {
                     method: 'POST', headers, body: JSON.stringify({status})
                 });
+                if(updated.id!==id||!Array.isArray(updated.items)){updated=null;throw new Error('Некорректный ответ сервера');}
                 showError('actionError', null);
             } catch (error) {
-                showError('actionError', error);
+                failed=true;showError('actionError', error);
             } finally {
-                busy.delete(key); sending = busy.size > 0; button.disabled = false;
-                await loadOrders();
+                busy.delete(key); sending=false; actionEpoch++;
+                if(updated){
+                    const index=lastOrders.findIndex(o=>o.id===id);
+                    if(index>=0)lastOrders[index]=updated;else lastOrders.unshift(updated);
+                }
+                renderOrders(lastOrders);
+                const loaded=await loadOrders();
+                if(!loaded)setTimeout(loadOrders,150);
             }
         }
         function renderList(id, orders, emptyText, getAction) {
@@ -134,13 +144,8 @@
             if (!orders.length) container.append(el('p', 'text-light', emptyText));
             for (const order of orders) container.append(card(order, getAction(statusOf(order))));
         }
-        async function loadOrders() {
-            if (loading || sending) return;
-            loading = true;
-            try {
-                const orders = await json('/api/orders/active');
-                if (!Array.isArray(orders)) throw new Error('Некорректный ответ сервера');
-                if (sending) return;
+        let lastOrders=[];
+        function renderOrders(orders){
                 const byState = (states,status) => orders.flatMap(o=>{
                     if(!o.items.length)return states.includes(statusOf(o))?[o]:[];
                     const items=o.items.filter(i=>states.includes(i.status||statusOf(o)));
@@ -149,9 +154,17 @@
                 renderList('cookingOrders', byState(['confirmed','cooking']), 'Нет принятых или готовящихся заказов', () => null);
                 renderList('readyOrders', byState(['ready'],'ready'), 'Нет готовых заказов',
                     () => ({label: 'Выдано', next: 'completed', css: 'btn-success'}));
-                showError('orderError', null);
-            } catch (error) { showError('orderError', error); }
-            finally { loading = false; }
+        }
+        async function loadOrders(){
+            if(loading||sending)return false;
+            loading=true;const epoch=actionEpoch;
+            try{
+                const orders=await json('/api/orders/active');
+                if(!Array.isArray(orders))throw new Error('Некорректный ответ сервера');
+                if(sending||epoch!==actionEpoch)return false;
+                lastOrders=orders;renderOrders(orders);showError('orderError',null);return true;
+            }catch(error){showError('orderError',error);return false;}
+            finally{loading=false;}
         }
         loadOrders();
         setInterval(loadOrders, 5000);

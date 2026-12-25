@@ -67,6 +67,7 @@
         const busy = new Set();
         let sending = false;
         let loading = false;
+        let actionEpoch = 0;
         function el(tag, classes, value) {
             const node = document.createElement(tag);
             if (classes) node.className = classes;
@@ -151,24 +152,30 @@
         }
         async function updateOrderStatus(id, status, button, itemId=null) {
             const key = itemId==null?String(id):id+':'+itemId;
-            if (busy.has(key)) return;
-            busy.add(key); sending = true; button.disabled = true;
-            let failed=false;
+            if (sending || busy.has(key)) return;
+            busy.add(key); sending = true; actionEpoch++;
+            document.querySelectorAll('.order-card button').forEach(b=>b.disabled=true);
+            let updated=null, failed=false;
             try {
-                await json('/api/order/' + encodeURIComponent(id) + (itemId==null?'':'/items/'+encodeURIComponent(itemId)) + '/status', {
+                updated=await json('/api/order/' + encodeURIComponent(id) + (itemId==null?'':'/items/'+encodeURIComponent(itemId)) + '/status', {
                     method: 'POST', headers, body: JSON.stringify({status})
                 });
+                if(updated.id!==id||!Array.isArray(updated.items)){updated=null;throw new Error('Некорректный ответ сервера');}
                 showError('actionError', null);
             } catch (error) {
                 failed=true;showError('actionError', error);
             } finally {
-                busy.delete(key); sending = busy.size > 0; button.disabled = false;
-                await loadOrders();
+                busy.delete(key); sending=false; actionEpoch++;
+                if(updated){
+                    const index=lastOrders.findIndex(o=>o.id===id);
+                    if(index>=0)lastOrders[index]=updated;else lastOrders.unshift(updated);
+                }
+                renderFilteredOrders(lastOrders);
+                const loaded=await loadOrders();
+                if(!loaded)setTimeout(loadOrders,150);
                 if(failed&&itemId!=null){
                     const item=lastOrders.find(o=>o.id===id)?.items.find(i=>i.id===itemId);
-                    if(item&&(item.status===status||(status==='cooking'&&['ready','completed'].includes(item.status)))){
-                        showError('actionError',null);
-                    }
+                    if(item&&(item.status===status||(status==='cooking'&&['ready','completed'].includes(item.status))))showError('actionError',null);
                 }
             }
         }
@@ -202,14 +209,14 @@
             renderList('ordersContainer', visible, 'Нет активных заказов', status => actions[status]);
         }
         async function loadOrders() {
-            if (loading || sending) return;
-            loading = true;
+            if (loading || sending) return false;
+            loading = true; const epoch=actionEpoch;
             try {
                 const orders = await json('/api/orders/active');
                 if (!Array.isArray(orders)) throw new Error('Некорректный ответ сервера');
-                if (sending) return;
+                if (sending || epoch!==actionEpoch) return false;
                 lastOrders=orders;renderFilteredOrders(orders);
-                showError('orderError', null);
+                showError('orderError', null);return true;
             } catch (error) { showError('orderError', error); }
             finally { loading = false; }
         }
