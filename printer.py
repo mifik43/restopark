@@ -35,13 +35,18 @@ def print_receipt(order):
         name = item.display_name[:20]
         qty = item.quantity
         price = item.price * qty
+        if item.status=='cancelled':
+            p.text(f"ОТМЕНЕНО: {name} × {qty}\n")
+            continue
         total += price
         p.text(f"{name:<20} {qty:>3} x {item.price:>5} = {price:>6}р\n")
         for modifier in item.modifiers:
             p.text(f"  {modifier.group_name}: {modifier.name}\n")
     p.text("-" * 32 + "\n")
     p.set(bold=True, double_height=True)
-    p.text(f"ИТОГО: {total} руб.\n")
+    if order.discount_amount:
+        p.text(f"Скидка: -{order.discount_amount} руб.\n")
+    p.text(f"ИТОГО: {order.total_price} руб.\n")
     p.set(bold=False, double_height=False)
     p.text("-" * 32 + "\n")
     p.text("Спасибо за заказ!\n")
@@ -63,6 +68,7 @@ def print_kitchen_order(order):
     p.text(f"Время: {order.created_at.strftime('%H:%M')}\n")
     p.text("-" * 32 + "\n")
     for item in order.items:
+        if item.status=='cancelled':continue
         name = item.configured_name
         p.text(f"  {item.quantity} x {name}\n")
     p.cut()

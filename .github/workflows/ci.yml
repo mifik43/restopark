@@ -41,6 +41,7 @@ jobs:
             /staff.py
             /pos.py
             /kds.py
+            /bills.py
             /requirements.txt
             /tests/
             /templates/
@@ -70,3 +71,4 @@ jobs:
           python tests/browser_smoke.py
           python tests/browser_pos_smoke.py
           python tests/browser_kds_smoke.py
+          python tests/browser_bills_smoke.py

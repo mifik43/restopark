@@ -32,26 +32,26 @@
             <td>{{ order.order_number }}</td>
             <td>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
             <td>{{ order.room_name or 'Без зала' }} · {{ order.table_label or 'Без стола' }}{% if order.visit_id %}<br>Счёт №{{ order.visit_id }}{% endif %}<br>{{ 'Официант' if order.source in ('staff','pos') else ('Гость' if order.source in ('qr','guest') else 'Без источника') }}</td>
-            <td>{{ order.total_price }} ₽</td>
+            <td>{{ order.total_price }} ₽{% if order.discount_amount %}<br><small>Подытог {{ order.subtotal_price }} ₽ · скидка {{ order.discount_amount }} ₽</small>{% endif %}{% if order.split_from_order_id %}<br><small>Из заказа №{{ order.split_from_order_id }}</small>{% endif %}</td>
             <td>
                 {% set status_labels = {
                     'confirmed': 'Принят',
                     'cooking': 'Готовится',
                     'ready': 'Готов',
-                    'completed': 'Выдан',
+                    'completed': 'Выдан', 'cancelled': 'Отменён',
                     'paid': 'Оплачен'
                 } %}
                 {{ status_labels.get(order.fulfillment_status, order.fulfillment_status) }}
             </td>
             <td>
-                {% if order.payment_status == 'recorded' %}<span class="badge bg-success">Наличные учтены</span>
+                {% if order.total_price == 0 and order.payment_status == 'unpaid' %}<span class="badge bg-secondary">Без оплаты</span>{% elif order.payment_status == 'recorded' %}<span class="badge bg-success">Наличные учтены</span>
                 {% elif order.payment_status == 'legacy_unverified' %}<span class="badge bg-warning text-dark">Старая отметка — нужна сверка</span>
                 {% else %}<span class="badge bg-secondary">Не оплачен</span>{% endif %}
             </td>
             <td>
                 <ul>
                     {% for item in order.items %}
-                    <li>{{ item.configured_name }} x{{ item.quantity }} — {{ item.price * item.quantity }} ₽</li>
+                    <li>{% if item.status == 'cancelled' %}<span class="text-danger">Отменено: {{ item.configured_name }} x{{ item.quantity }} · {{ item.cancel_reason }}</span>{% else %}{{ item.configured_name }} x{{ item.quantity }} — {{ item.price * item.quantity }} ₽{% endif %}</li>
                     {% endfor %}
                 </ul>
             </td>
@@ -63,6 +63,7 @@
                 </form>
                 {% if order.payment_status == 'unpaid' and order.total_price > 0 %}
                 <form method="post" action="{{ url_for('admin_record_cash', id=order.id) }}" class="d-inline" onsubmit="return confirm('Наличные уже получены? Эта отметка не заменяет фискальный чек.')">
+                    <input type="hidden" name="expected_total" value="{{ order.total_price }}"><input type="hidden" name="expected_financial_revision" value="{{ order.financial_revision }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="confirmed" value="yes">
                     <button class="btn btn-sm btn-outline-success">Учесть наличные</button>
                 </form>
