@@ -141,6 +141,7 @@ class Order(db.Model):
     payment_method = db.Column(db.String(30))
     paid_at = db.Column(db.DateTime)
     paid_by_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'))
+    cash_shift_id = db.Column(db.Integer, db.ForeignKey('cash_shifts.id'), index=True)
     visit_id = db.Column(db.Integer, db.ForeignKey('dining_visits.id'), index=True)
     source = db.Column(db.String(20))
     visit = db.relationship('DiningVisit')
@@ -195,6 +196,7 @@ class Order(db.Model):
             'status': self.fulfillment_status,
             'paid': bool(self.paid),
             'payment_status': self.payment_status,
+            'cash_shift_id': self.cash_shift_id,
             'created_at': self.created_at.replace(tzinfo=timezone.utc).isoformat() if self.created_at.tzinfo is None else self.created_at.isoformat(),
             'total_price': self.total_price,
             'subtotal_price': self.subtotal_price,
@@ -425,3 +427,82 @@ class BillOperation(db.Model):
         return {'id': self.id, 'type': self.operation_type, 'visit_id': self.visit_id, 'order_id': self.order_id,
                 'actor': self.actor_name, 'reason': self.reason,
                 'detail': self.detail, 'created_at': utc_iso(self.created_at)}
+
+
+class CashRegister(db.Model):
+    __tablename__ = 'cash_registers'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), nullable=False)
+    name_key = db.Column(db.String(160), nullable=False, unique=True)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    revision = db.Column(db.Integer, nullable=False, default=0, server_default='0')
+    __table_args__ = (db.CheckConstraint('revision >= 0',name='ck_cash_register_revision'),)
+
+
+class CashShift(db.Model):
+    __tablename__ = 'cash_shifts'
+    id = db.Column(db.Integer, primary_key=True)
+    register_id = db.Column(db.Integer, db.ForeignKey('cash_registers.id'), nullable=False, index=True)
+    register_name = db.Column(db.String(80), nullable=False)
+    opened_by_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'), nullable=False)
+    opened_by_name = db.Column(db.String(80), nullable=False)
+    opened_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    opening_cash = db.Column(db.Integer, nullable=False)
+    opening_reason = db.Column(db.String(200))
+    closed_by_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'))
+    closed_by_name = db.Column(db.String(80))
+    closed_at = db.Column(db.DateTime)
+    expected_at_close = db.Column(db.Integer)
+    counted_cash = db.Column(db.Integer)
+    difference = db.Column(db.Integer)
+    close_reason = db.Column(db.String(200))
+    revision = db.Column(db.Integer, nullable=False, default=0, server_default='0')
+    __table_args__ = (
+        db.Index('uq_cash_shifts_open_register','register_id',unique=True,postgresql_where=db.text('closed_at IS NULL'),sqlite_where=db.text('closed_at IS NULL')),
+        db.CheckConstraint('opening_cash >= 0 AND revision >= 0',name='ck_cash_shift_open'),
+        db.CheckConstraint("(closed_at IS NULL AND closed_by_id IS NULL AND closed_by_name IS NULL AND expected_at_close IS NULL AND counted_cash IS NULL AND difference IS NULL AND close_reason IS NULL) OR (closed_at IS NOT NULL AND closed_by_id IS NOT NULL AND closed_by_name IS NOT NULL AND expected_at_close IS NOT NULL AND expected_at_close >= 0 AND counted_cash IS NOT NULL AND counted_cash >= 0 AND difference IS NOT NULL AND difference = counted_cash - expected_at_close AND close_reason IS NOT NULL)",name='ck_cash_shift_close'),
+    )
+
+
+class CashMovement(db.Model):
+    __tablename__ = 'cash_movements'
+    id = db.Column(db.Integer, primary_key=True)
+    shift_id = db.Column(db.Integer, db.ForeignKey('cash_shifts.id'), nullable=False, index=True)
+    order_id = db.Column(db.Integer, db.ForeignKey('orders.id'), unique=True)
+    order_number = db.Column(db.String(20))
+    kind = db.Column(db.String(20), nullable=False)
+    amount = db.Column(db.Integer, nullable=False)
+    actor_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'), nullable=False)
+    actor_name = db.Column(db.String(80), nullable=False)
+    reason = db.Column(db.String(200), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    __table_args__ = (
+        db.CheckConstraint('amount > 0',name='ck_cash_movement_amount'),
+        db.CheckConstraint("(kind = 'sale' AND order_id IS NOT NULL AND order_number IS NOT NULL) OR (kind IN ('deposit','withdrawal') AND order_id IS NULL AND order_number IS NULL)",name='ck_cash_movement_kind'),
+    )
+
+    def to_dict(self):
+        return {'id':self.id,'kind':self.kind,'amount':self.amount,'actor':self.actor_name,
+                'reason':self.reason,'order_id':self.order_id,'order_number':self.order_number,
+                'created_at':utc_iso(self.created_at)}
+
+
+class CashOperation(db.Model):
+    """Immutable receipt for shift open, manual movements and reconciliation."""
+    __tablename__ = 'cash_operations'
+    id = db.Column(db.Integer, primary_key=True)
+    request_key = db.Column(db.String(36), nullable=False, unique=True)
+    request_digest = db.Column(db.String(64), nullable=False)
+    shift_id = db.Column(db.Integer, db.ForeignKey('cash_shifts.id'), nullable=False, index=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'), nullable=False)
+    actor_name = db.Column(db.String(80), nullable=False)
+    operation_type = db.Column(db.String(20), nullable=False)
+    reason = db.Column(db.String(200), nullable=False)
+    detail = db.Column(db.JSON, nullable=False)
+    result = db.Column(db.JSON, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    __table_args__ = (db.CheckConstraint("operation_type IN ('open','deposit','withdrawal','close')",name='ck_cash_operation_type'),)
+
+    def to_dict(self):
+        return {'id':self.id,'type':self.operation_type,'actor':self.actor_name,'reason':self.reason,
+                'detail':self.detail,'created_at':utc_iso(self.created_at)}

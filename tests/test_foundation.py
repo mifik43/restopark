@@ -25,7 +25,7 @@ os.environ.update(DATABASE_URL=uri, SECRET_KEY='testing-only-no-production-secre
                   PRINTER_TYPE='file', PRINTER_FILE_PATH=_test_files.name+'/test-receipt.bin',
                   PRINTER_USB_VENDOR='0',PRINTER_USB_PRODUCT='0',PRINTER_NETWORK_PORT='9100')
 from app import app
-from models import db, Category, MenuItem, Order, OrderItem, OrderEvent, StaffUser, HelpRequest
+from models import db, Category, MenuItem, Order, OrderItem, OrderEvent, StaffUser, HelpRequest, CashRegister, CashShift, CashMovement
 from flask_migrate import upgrade
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -45,6 +45,11 @@ def database(tmp_path):
                             MenuItem(name='Hidden',price=160,category_id=c.id,is_available=False)])
         for role in ('admin','manager','cashier','kitchen','waiter'):
             db.session.add(StaffUser(username=role,password_hash=TEST_HASH,role=role))
+        db.session.flush()
+        owner=StaffUser.query.filter_by(role='admin').one()
+        register=CashRegister(name='Synthetic register',name_key='synthetic register',active=True)
+        db.session.add(register);db.session.flush()
+        db.session.add(CashShift(register_id=register.id,register_name=register.name,opened_by_id=owner.id,opened_by_name=owner.username,opening_cash=1000,opening_reason='Synthetic fixture'))
         db.session.commit()
     yield
     with app.app_context():
@@ -76,6 +81,13 @@ def create(client=None, csrf=None, cart=None, key=None, **extra):
 
 def staff_post(client,t,path,body=None):
     return client.post(path,json=body or {},headers={'X-CSRFToken':t})
+
+
+def cash_payload(oid,shift_id=1):
+    with app.app_context():
+        order=db.session.get(Order,oid)
+        return {'method':'manual_cash','expected_total':order.total_price,
+                'expected_financial_revision':order.financial_revision,'cash_shift_id':shift_id}
 
 
 def test_fresh_migration_preserves_existing_order_and_legacy_payment():
@@ -121,7 +133,7 @@ def test_csrf_required_for_guest_and_staff():
 
 
 def test_account_bootstrap_only_explicit_and_session_revocation():
-    with app.app_context(): StaffUser.query.delete();db.session.commit()
+    with app.app_context(): CashShift.query.delete();StaffUser.query.delete();db.session.commit()
     client=app.test_client();t=token(client,'/admin/login')
     assert client.post('/admin/login',data={'username':'admin','password':TEST_PASSWORD,'csrf_token':t}).status_code==401
     app.config.update(ADMIN_USERNAME='owner', ADMIN_PASSWORD=TEST_PASSWORD)
@@ -178,9 +190,9 @@ def test_fulfillment_payment_and_reports():
     active=waiter.get('/api/orders/active').json;assert active[0]['status']=='ready' and active[0]['created_at'].endswith('+00:00')
     assert staff_post(kitchen,k,path+'/pay',{'method':'manual_cash'}).status_code==403
     assert staff_post(cashier,c,path+'/pay',{'method':'card'}).status_code==400
-    assert staff_post(cashier,c,path+'/pay',{'method':'manual_cash'}).json['payment_status']=='recorded'
+    assert staff_post(cashier,c,path+'/pay',cash_payload(oid)).json['payment_status']=='recorded'
     assert waiter.get('/api/orders/active').json[0]['status']=='ready'
-    assert staff_post(cashier,c,path+'/pay',{'method':'manual_cash'}).status_code==200
+    assert staff_post(cashier,c,path+'/pay',cash_payload(oid)).status_code==200
     assert staff_post(kitchen,k,path+'/status',{'status':'completed'}).status_code==403
     assert staff_post(waiter,w,path+'/status',{'status':'completed'}).json['status']=='completed'
     assert waiter.get('/api/orders/active').json==[]
@@ -188,6 +200,7 @@ def test_fulfillment_payment_and_reports():
     report=admin.get('/api/sales/data').json;assert report['total_revenue']==500 and report['paid_orders']==1 and report['avg_check']==500
     with app.app_context():
         assert OrderEvent.query.filter_by(event_type='payment_recorded').count()==1
+        assert CashMovement.query.filter_by(kind='sale').count()==1
         assert OrderEvent.query.filter_by(event_type='fulfillment').count()==3
         assert db.session.get(Order,oid).paid_by_id is not None
 
@@ -196,7 +209,7 @@ def test_legacy_paid_excluded_from_verified_revenue():
     with app.app_context():db.session.add(Order(order_number='LEGACY',status='paid',paid=True,total_price=500));db.session.commit()
     admin,t=login('admin');r=admin.get('/api/sales/data').json
     assert r['total_revenue']==0 and r['legacy_unverified_count']==1 and r['legacy_unverified_total']==500
-    assert staff_post(admin,t,'/api/order/1/pay',{'method':'manual_cash'}).status_code==409
+    assert staff_post(admin,t,'/api/order/1/pay',cash_payload(1)).status_code==409
 
 
 def test_help_and_game_telemetry():
@@ -261,9 +274,10 @@ def test_postgres_concurrent_record_payment():
     oid=create().json['order_id']; cashier,t=login('cashier'); cookie=cashier.get_cookie('session').value
     def send():
         c=app.test_client();c.set_cookie('session',cookie)
-        return staff_post(c,t,f'/api/order/{oid}/pay',{'method':'manual_cash'})
+        return staff_post(c,t,f'/api/order/{oid}/pay',cash_payload(oid))
     with ThreadPoolExecutor(max_workers=2) as pool:r=list(pool.map(lambda _:send(),range(2)))
     assert all(x.status_code in (200,409) for x in r) and any(x.status_code==200 for x in r)
     with app.app_context():
         assert db.session.get(Order,oid).payment_status=='recorded'
         assert OrderEvent.query.filter_by(event_type='payment_recorded').count()==1
+        assert CashMovement.query.filter_by(kind='sale').count()==1

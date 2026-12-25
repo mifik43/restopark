@@ -10,7 +10,7 @@ import pytest
 from flask_migrate import upgrade
 from sqlalchemy import text
 
-from test_foundation import app, database, login, token, create, staff_post, uri
+from test_foundation import app, database, login, token, create, staff_post, uri, cash_payload
 from test_pos import setup_hall, open_table, issue, join, guest_order, staff_order
 from models import (db, MenuItem, KitchenStation, ModifierGroup, ModifierOption,
                     Order, OrderItem, OrderItemEvent, OrderEvent, OrderItemModifier, CatalogEvent)
@@ -154,7 +154,7 @@ def test_partial_ready_serve_and_visit_close():
     first_ready=move(kitchen,k,oid,i1,'ready');assert first_ready.json['status']=='cooking'
     assert staff_post(waiter,w,f'/api/order/{oid}/status',{'status':'completed'}).status_code==409
     assert move(kitchen,k,oid,i1,'completed').status_code==403
-    assert staff_post(cashier,c,f'/api/order/{oid}/pay',{'method':'manual_cash'}).status_code==200
+    assert staff_post(cashier,c,f'/api/order/{oid}/pay',cash_payload(oid)).status_code==200
     assert move(waiter,w,oid,i1,'completed').json['status']=='cooking'
     assert staff_post(waiter,w,f'/api/pos/visits/{visit}/close').status_code==409
     assert move(kitchen,k,oid,i2,'cooking').status_code==200
@@ -165,7 +165,7 @@ def test_partial_ready_serve_and_visit_close():
     assert staff_post(waiter,w,f'/api/pos/visits/{visit}/close').status_code==409
     for target,client,t in [('cooking',kitchen,k),('ready',kitchen,k),('completed',waiter,w)]:
         assert move(client,t,oid2,iid2,target).status_code==200
-    assert staff_post(cashier,c,f'/api/order/{oid2}/pay',{'method':'manual_cash'}).status_code==200
+    assert staff_post(cashier,c,f'/api/order/{oid2}/pay',cash_payload(oid2)).status_code==200
     assert staff_post(waiter,w,f'/api/pos/visits/{visit}/close').status_code==200
     for line in final.json['items']:
         assert line['station_name'] in ('Горячий','Холодный')
