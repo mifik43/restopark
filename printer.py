@@ -37,6 +37,8 @@ def print_receipt(order):
         price = item.price * qty
         total += price
         p.text(f"{name:<20} {qty:>3} x {item.price:>5} = {price:>6}р\n")
+        for modifier in item.modifiers:
+            p.text(f"  {modifier.group_name}: {modifier.name}\n")
     p.text("-" * 32 + "\n")
     p.set(bold=True, double_height=True)
     p.text(f"ИТОГО: {total} руб.\n")
@@ -61,7 +63,7 @@ def print_kitchen_order(order):
     p.text(f"Время: {order.created_at.strftime('%H:%M')}\n")
     p.text("-" * 32 + "\n")
     for item in order.items:
-        name = item.display_name
+        name = item.configured_name
         p.text(f"  {item.quantity} x {name}\n")
     p.cut()
     p.close()

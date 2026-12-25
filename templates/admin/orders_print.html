@@ -30,7 +30,7 @@
             <td>{{ order.fulfillment_status }}</td><td>{{ order.payment_status }}</td>
             <td>
                 {% for item in order.items %}
-                    {{ item.display_name }} x{{ item.quantity }}{% if not loop.last %}, {% endif %}
+                    {{ item.configured_name }} x{{ item.quantity }}{% if not loop.last %}, {% endif %}
                 {% endfor %}
             </td>
         </tr>

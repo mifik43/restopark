@@ -11,7 +11,7 @@ concurrency:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:15
@@ -40,6 +40,7 @@ jobs:
             /printer.py
             /staff.py
             /pos.py
+            /kds.py
             /requirements.txt
             /tests/
             /templates/
@@ -60,3 +61,12 @@ jobs:
         env:
           RESTO_TEST_POSTGRES_URI: postgresql+psycopg2://ci_test:ci_test_only@127.0.0.1:5432/resto_test_db
         run: python -m pytest -q tests
+      - name: Install Chromium for browser regressions
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Browser regressions (synthetic databases)
+        run: |
+          python tests/browser_smoke.py
+          python tests/browser_pos_smoke.py
+          python tests/browser_kds_smoke.py

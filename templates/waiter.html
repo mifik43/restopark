@@ -73,23 +73,38 @@
             const status = statusOf(order);
             const items = Array.isArray(order.items) ? order.items : [];
             const time = new Date(order.created_at);
-            const maxTime = items.reduce((max, item) => Math.max(max, Number(item.estimated_time) || 0), 0);
-            const overdue = (status === 'confirmed' || status === 'cooking') && maxTime > 0 && (Date.now() - time) / 60000 > maxTime;
+            const overdueLine = item => ['confirmed','cooking'].includes(item.status || status) &&
+                Number(item.estimated_time)>0 && (Date.now()-time)/60000 > Number(item.estimated_time);
+            const overdue = items.some(overdueLine);
             const node = el('div', 'order-card' + (overdue ? ' order-overdue' : ''));
             const heading = el('div', 'd-flex justify-content-between align-items-center');
             heading.append(el('span', 'order-number', '#' + order.order_number), el('span', 'order-time', time.toLocaleTimeString('ru-RU')));
             const list = el('div', 'order-items mt-2');
             for (const item of items) {
-                const row = el('div', 'd-flex justify-content-between');
-                row.append(el('span', '', (item.name || 'Без названия') + ' ×' + item.quantity),
+                const state = item.status || status;
+                const row = el('div', 'border rounded p-2 mb-2' + (overdueLine(item) ? ' border-warning' : ''));
+                const title = el('div', 'd-flex justify-content-between align-items-center');
+                title.append(el('strong', '', (item.name || 'Без названия') + ' ×' + item.quantity),
                     el('span', '', (Number(item.price) * Number(item.quantity)) + ' ₽'));
+                row.append(title, el('div','text-light', (item.station_name || 'Без станции') + ' · ' + (statusLabels[state] || state)));
+                if (item.modifiers?.length) row.append(el('div','text-warning',item.modifiers.map(m=>m.group_name + ': ' + m.name).join(' · ')));
+                const since=state==='confirmed'?order.created_at:state==='cooking'?item.started_at:state==='ready'?item.ready_at:item.served_at;
+                if(since && state!=='completed') row.append(el('small','text-light','В статусе: '+Math.max(0,Math.floor((Date.now()-new Date(since))/60000))+' мин'));
+                if(overdueLine(item)) row.append(el('div','text-warning','⚠ Дольше планового времени: '+item.estimated_time+' мин'));
+                const next = state==='ready'?'completed':null;
+                if(next && item.id != null) {
+                    const btn=el('button','btn btn-sm ms-2 '+(next==='cooking'?'btn-primary':'btn-success'),next==='cooking'?'Начать готовить':next==='ready'?'Готово':'Выдано');
+                    btn.disabled=busy.has(order.id+':'+item.id);
+                    btn.addEventListener('click',()=>updateOrderStatus(order.id,next,btn,item.id));
+                    row.append(btn);
+                }
                 list.append(row);
             }
             const details = el('div', 'd-flex justify-content-between align-items-center mt-2');
             const badge = el('span', 'status-badge status-' + status, statusLabels[status] + (overdue ? ' ⚠ Просрочен!' : ''));
             details.append(el('span', '', 'Подача: ' + (order.serve_time === 'now' ? 'сразу' : 'позже')), badge);
             node.append(heading, el('p', 'text-light mt-2', (order.room_name || 'Без зала') + ' · ' + (order.table_label || 'Без стола') + (order.visit_id ? ' · Счёт №' + order.visit_id : '') + ' · ' + (['staff','pos'].includes(order.source) ? 'Официант' : order.source === 'qr' || order.source === 'guest' ? 'Гость' : 'Без источника')), list, details);
-            if (action) {
+            if (action && items.every(i=>i.id==null)) {
                 const button = el('button', 'btn btn-action mt-3 ' + action.css, action.label);
                 button.disabled = busy.has(String(order.id));
                 button.addEventListener('click', () => updateOrderStatus(order.id, action.next, button));
@@ -97,12 +112,12 @@
             }
             return node;
         }
-        async function updateOrderStatus(id, status, button) {
-            const key = String(id);
+        async function updateOrderStatus(id, status, button, itemId=null) {
+            const key = itemId==null?String(id):id+':'+itemId;
             if (busy.has(key)) return;
             busy.add(key); sending = true; button.disabled = true;
             try {
-                await json('/api/order/' + encodeURIComponent(id) + '/status', {
+                await json('/api/order/' + encodeURIComponent(id) + (itemId==null?'':'/items/'+encodeURIComponent(itemId)) + '/status', {
                     method: 'POST', headers, body: JSON.stringify({status})
                 });
                 showError('actionError', null);
@@ -126,8 +141,13 @@
                 const orders = await json('/api/orders/active');
                 if (!Array.isArray(orders)) throw new Error('Некорректный ответ сервера');
                 if (sending) return;
-                renderList('cookingOrders', orders.filter(order => ['confirmed', 'cooking'].includes(statusOf(order))), 'Нет принятых или готовящихся заказов', () => null);
-                renderList('readyOrders', orders.filter(order => statusOf(order) === 'ready'), 'Нет готовых заказов',
+                const byState = (states,status) => orders.flatMap(o=>{
+                    if(!o.items.length)return states.includes(statusOf(o))?[o]:[];
+                    const items=o.items.filter(i=>states.includes(i.status||statusOf(o)));
+                    return items.length?[{...o,items,status:status || (items.every(i=>(i.status||statusOf(o))==='confirmed')?'confirmed':'cooking')}]:[];
+                });
+                renderList('cookingOrders', byState(['confirmed','cooking']), 'Нет принятых или готовящихся заказов', () => null);
+                renderList('readyOrders', byState(['ready'],'ready'), 'Нет готовых заказов',
                     () => ({label: 'Выдано', next: 'completed', css: 'btn-success'}));
                 showError('orderError', null);
             } catch (error) { showError('orderError', error); }

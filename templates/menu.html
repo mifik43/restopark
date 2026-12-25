@@ -226,7 +226,7 @@
                                                 </div>
                                                 {% if item.description %}<p class="card-description">{{ item.description }}</p>{% endif %}
                                                 <div class="card-footer">
-                                                    <button class="add-to-cart" data-id="{{ item.id }}" data-name="{{ item.name }}" data-price="{{ item.price }}">В корзину</button>
+                                                    <button class="add-to-cart" data-id="{{ item.id }}" data-name="{{ item.name }}" data-price="{{ item.price }}" data-modifiers='{{ item.modifier_groups|default([])|tojson }}'>В корзину</button>
                                                 </div>
                                             </div>
                                         </div>
@@ -257,7 +257,7 @@
                                     </div>
                                     {% if item.description %}<p class="card-description">{{ item.description }}</p>{% endif %}
                                     <div class="card-footer">
-                                        <button class="add-to-cart" data-id="{{ item.id }}" data-name="{{ item.name }}" data-price="{{ item.price }}">В корзину</button>
+                                        <button class="add-to-cart" data-id="{{ item.id }}" data-name="{{ item.name }}" data-price="{{ item.price }}" data-modifiers='{{ item.modifier_groups|default([])|tojson }}'>В корзину</button>
                                     </div>
                                 </div>
                             </div>
@@ -312,6 +312,7 @@
 
     <div class="toast" id="toast"></div>
 
+    <script src="{{ url_for('static', filename='js/modifier-picker.js') }}"></script>
     <script>
         // --- Тема ---
         function toggleTheme() {
@@ -504,25 +505,26 @@
             document.getElementById('cartCount').textContent = total;
             document.getElementById('cartIcon').style.color = total > 0 ? '#d32f2f' : '';
         }
-        function addToCart(id, name, price) {
+        function addToCart(id, name, price, modifiers) {
             if (sendingOrder || !requireTable() || !mayEditPending()) return;
-            const existing = cart.find(i => String(i.id) === String(id));
+            const identity = variantKey(id, modifiers.modifier_ids);
+            const existing = cart.find(i => variantKey(i.id, i.modifier_ids) === identity);
             if (existing) existing.quantity++;
-            else cart.push({ id: Number(id), name, price, quantity: 1 });
+            else cart.push({ id: Number(id), name, price, ...modifiers, quantity: 1 });
             cartEdited();
             showToast(`"${name}" добавлен`);
         }
         function removeFromCart(id) {
             if (sendingOrder || !mayEditPending()) return;
-            cart = cart.filter(i => String(i.id) !== String(id));
+            cart = cart.filter(i => variantKey(i.id, i.modifier_ids) !== id);
             cartEdited();
         }
         function changeQuantity(id, delta) {
             if (sendingOrder || !mayEditPending()) return;
-            const item = cart.find(i => String(i.id) === String(id));
+            const item = cart.find(i => variantKey(i.id, i.modifier_ids) === id);
             if (!item) return;
             item.quantity += delta;
-            if (item.quantity <= 0) cart = cart.filter(i => String(i.id) !== String(id));
+            if (item.quantity <= 0) cart = cart.filter(i => variantKey(i.id, i.modifier_ids) !== id);
             cartEdited();
         }
         function element(tag, className, value) {
@@ -589,12 +591,12 @@
                 total += itemTotal;
                 const row = element('div', 'cart-item');
                 const info = element('div', 'cart-item-info');
-                info.append(element('div', 'cart-item-name', item.name), element('div', 'cart-item-price', `${item.price} ₽`));
+                info.append(element('div', 'cart-item-name', item.name + ((item.modifier_names||[]).length ? ' · '+item.modifier_names.join(', ') : '')), element('div', 'cart-item-price', `${item.price} ₽`));
                 const controls = element('div', 'cart-item-controls');
-                controls.append(control('−', () => changeQuantity(item.id, -1)),
-                    element('span', '', item.quantity), control('+', () => changeQuantity(item.id, 1)));
+                controls.append(control('−', () => changeQuantity(variantKey(item.id, item.modifier_ids), -1)),
+                    element('span', '', item.quantity), control('+', () => changeQuantity(variantKey(item.id, item.modifier_ids), 1)));
                 row.append(info, controls, element('div', 'cart-item-total', `${itemTotal} ₽`),
-                    control('✕', () => removeFromCart(item.id)));
+                    control('✕', () => removeFromCart(variantKey(item.id, item.modifier_ids))));
                 container.append(row);
             });
             totalSpan.textContent = total;
@@ -623,7 +625,7 @@
                 const response = await fetch('/api/order/create', {
                     method: 'POST',
                     headers: {...csrfHeaders, 'Idempotency-Key': pendingKey},
-                    body: JSON.stringify({cart: cart.map(item => ({id: Number(item.id), quantity: item.quantity})), serve_time: 'now', customer_name: 'Гость', is_main_order: true})
+                    body: JSON.stringify({cart: cart.map(item => ({id: Number(item.id), quantity: item.quantity, expected_unit_price:item.price, ...(item.modifier_ids?.length ? {modifier_ids:item.modifier_ids} : {})})), serve_time: 'now', customer_name: 'Гость', is_main_order: true})
                 });
                 if (!response.ok) {
                     const failure = await response.json().catch(() => ({}));
@@ -653,7 +655,9 @@
             if (btn) {
                 e.preventDefault();
                 e.stopPropagation();
-                addToCart(btn.dataset.id, btn.dataset.name, parseInt(btn.dataset.price));
+                if (!requireTable() || sendingOrder) return;
+                const item = {id:Number(btn.dataset.id), name:btn.dataset.name, price:Number(btn.dataset.price), modifier_groups:JSON.parse(btn.dataset.modifiers || '[]')};
+                chooseModifiers(item, choice => addToCart(item.id,item.name,choice.price,choice));
             }
         });
 
