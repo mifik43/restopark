@@ -90,9 +90,12 @@ class RecipeConsumption(db.Model):
     recipe_version_id=db.Column(db.Integer,db.ForeignKey('recipe_versions.id'),nullable=False)
     stock_document_id=db.Column(db.Integer,db.ForeignKey('stock_documents.id'),nullable=False,unique=True)
     portion_count=db.Column(db.Integer,nullable=False)
+    actual_cost_kopecks=db.Column(db.BigInteger)
+    known_cost_kopecks=db.Column(db.BigInteger)
     actor_id=db.Column(db.Integer,db.ForeignKey('staff_users.id'),nullable=False)
     created_at=db.Column(db.DateTime,nullable=False,default=now)
-    __table_args__=(db.CheckConstraint('portion_count > 0',name='ck_recipe_consumption_portions'),)
+    __table_args__=(db.CheckConstraint('portion_count > 0',name='ck_recipe_consumption_portions'),
+        db.CheckConstraint("(known_cost_kopecks IS NULL AND actual_cost_kopecks IS NULL) OR (known_cost_kopecks IS NOT NULL AND known_cost_kopecks BETWEEN 0 AND 9007199254740991 AND (actual_cost_kopecks IS NULL OR actual_cost_kopecks=known_cost_kopecks))",name='ck_recipe_consumption_cost'))
 
 
 class RecipeOperation(db.Model):

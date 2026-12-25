@@ -236,6 +236,8 @@ class OrderItem(db.Model):
     recipe_version_id = db.Column(db.Integer, db.ForeignKey('recipe_versions.id'), index=True)
     recipe_state = db.Column(db.String(12), nullable=False, default='legacy', server_default='legacy')
     consumption_document_id = db.Column(db.Integer, db.ForeignKey('stock_documents.id'), index=True)
+    actual_food_cost_kopecks = db.Column(db.BigInteger)
+    known_food_cost_kopecks = db.Column(db.BigInteger)
     recipe_version = db.relationship('RecipeVersion', lazy='selectin')
     consumption_document = db.relationship('StockDocument', lazy='selectin')
     recipe_ingredients = db.relationship('OrderItemRecipeIngredient', order_by='OrderItemRecipeIngredient.id', cascade='all, delete-orphan', lazy='selectin')
@@ -243,6 +245,7 @@ class OrderItem(db.Model):
         db.CheckConstraint("status IN ('confirmed','cooking','ready','completed','cancelled')", name='ck_order_item_status'),
         db.CheckConstraint("status <> 'cancelled' OR (cancelled_at IS NOT NULL AND cancelled_by_id IS NOT NULL AND cancel_reason IS NOT NULL)",name='ck_order_item_cancel_audit'),
         db.CheckConstraint("(recipe_state IN ('legacy','missing') AND recipe_version_id IS NULL AND consumption_document_id IS NULL) OR (recipe_state='planned' AND recipe_version_id IS NOT NULL AND consumption_document_id IS NULL) OR (recipe_state='consumed' AND recipe_version_id IS NOT NULL AND consumption_document_id IS NOT NULL)",name='ck_order_item_recipe_state'),
+        db.CheckConstraint("(known_food_cost_kopecks IS NULL AND actual_food_cost_kopecks IS NULL) OR (recipe_state='consumed' AND known_food_cost_kopecks IS NOT NULL AND known_food_cost_kopecks BETWEEN 0 AND 9007199254740991 AND (actual_food_cost_kopecks IS NULL OR actual_food_cost_kopecks=known_food_cost_kopecks))",name='ck_order_item_food_cost'),
     )
 
     @property
