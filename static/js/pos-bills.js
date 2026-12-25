@@ -76,6 +76,7 @@ function openBillDialog(kind,order=null,item=null){
         read=()=>({mode:mode.value,value:Number(value.value),financial_revision:revision});
     }else{
         fields.append(node('p','Отменить всю позицию: '+item.name+' × '+item.quantity+' · '+fmt(item.price*item.quantity)+'. Она останется в истории, но исключится из суммы.'));
+        if(item.recipe_state==='consumed')fields.append(node('p','Внимание: сырьё уже списано. Отмена позиции не возвращает ингредиенты на склад.','bill-discount'));
         read=()=>({item_id:item.id,financial_revision:revision,expected_status:item.status});
     }
     const reason=node('textarea');reason.required=true;reason.maxLength=200;reason.rows=3;reason.placeholder='Причина изменения (обязательно)';label('Причина',reason);

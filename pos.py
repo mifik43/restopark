@@ -275,7 +275,7 @@ def visit_detail(visit_id):
     if not visit:return error('Счёт не найден',404)
     orders=orders_for(visit.id)
     pending=HelpRequest.query.filter_by(visit_id=visit.id,resolved=False).order_by(HelpRequest.created_at).all()
-    return jsonify(visit={**visit_summary(visit,orders),'help_count':len(pending)},orders=[o.to_dict() for o in orders],
+    return jsonify(visit={**visit_summary(visit,orders),'help_count':len(pending)},orders=[o.to_dict(current_staff().role in ('admin','manager')) for o in orders],
                    help_requests=[{'id':r.id,'created_at':iso_utc(r.created_at)} for r in pending],
                    operations=[op.to_dict() for op in BillOperation.query.filter_by(visit_id=visit_id).order_by(BillOperation.id.desc())])
 

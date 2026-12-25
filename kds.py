@@ -10,6 +10,8 @@ from sqlalchemy.exc import IntegrityError
 from models import (db, KitchenStation, MenuItem, ModifierGroup, ModifierOption,
                     Order, OrderItem, OrderEvent, OrderItemEvent, CatalogEvent, BillOperation)
 from staff import current_staff, staff_required
+from recipes import consume_before_start
+from stock import StockError
 
 bp = Blueprint('kds', __name__)
 MANAGEMENT = ('admin', 'manager')
@@ -283,6 +285,12 @@ def change_status(order_id, item_id=None):
             return error('Недопустимый переход статуса позиции. Обновите экран.', 409)
         changed = False
         now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if target=='cooking':
+            try:consume_before_start(order,selected,who,now)
+            except StockError as exc:return error(str(exc),exc.status)
+            except IntegrityError:return error('Складское списание не завершилось. Обновите экран и повторите.',409)
+        elif any(item.recipe_state=='planned' for item in selected):
+            return error('Не найдено складское списание для подготовленной позиции. Требуется сверка.',409)
         for item in selected:
             if item.status == target: continue
             item.status = target
@@ -292,12 +300,13 @@ def change_status(order_id, item_id=None):
         new = aggregate(items)
     if not changed:
         db.session.rollback()
-        return jsonify(db.session.get(Order, order_id).to_dict())
+        return jsonify(db.session.get(Order, order_id).to_dict(who.role in ('admin','manager','kitchen')))
     if new != old:
         order.status = new
         db.session.add(OrderEvent(order_id=order_id, actor_id=who.id, event_type='fulfillment', detail=new))
-    db.session.commit()
-    return jsonify(order.to_dict())
+    try:db.session.commit()
+    except IntegrityError:return error('Заказ или склад изменился. Приготовление не сохранено; обновите экран.',409)
+    return jsonify(order.to_dict(who.role in ('admin','manager','kitchen')))
 
 
 @bp.post('/api/order/<int:order_id>/items/<int:item_id>/status')
@@ -314,7 +323,7 @@ def recent_cancellations():
     since=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(minutes=30)
     operations=BillOperation.query.filter(BillOperation.operation_type=='cancel',BillOperation.created_at>=since).order_by(BillOperation.id.desc()).limit(100).all()
     return jsonify(cancellations=[dict(id=op.id,created_at=op.created_at.replace(tzinfo=timezone.utc).isoformat(),
-        reason=op.reason,**{key:op.detail.get(key) for key in ('name','quantity','station_id','station_name','order_number','table','room','previous_status')}) for op in operations])
+        reason=op.reason,**{key:op.detail.get(key) for key in ('name','quantity','station_id','station_name','order_number','table','room','previous_status','recipe_state','consumption_document_id')}) for op in operations])
 
 
 def init_kds(app):

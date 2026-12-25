@@ -10,6 +10,7 @@ from flask import Blueprint, current_app, jsonify, render_template, request
 from sqlalchemy.exc import IntegrityError
 
 from kds import aggregate
+from recipes import copy_snapshot
 from models import (db, BillOperation, DiningVisit, HelpRequest, Order, OrderEvent,
                     OrderItem, OrderItemEvent, OrderItemModifier)
 from pos import (POS_ROLES, active_visit, lock_open_visit, lock_room, lock_table,
@@ -177,7 +178,7 @@ def cancel(visit,order,data):
     new_total=gross-line.price*line.quantity
     detail=dict(item_id=line.id,name=line.configured_name,quantity=line.quantity,previous_status=previous,
                 old_total=order.total_price,new_total=new_total,station_id=line.station_id,station_name=line.station_name,
-                order_number=order.order_number,table=visit.table_label,room=visit.room_name)
+                order_number=order.order_number,table=visit.table_label,room=visit.room_name,recipe_state=line.recipe_state,consumption_document_id=line.consumption_document_id)
     line.status='cancelled';line.cancelled_at=now;line.cancelled_by_id=who.id;line.cancel_reason=data['reason']
     db.session.add(OrderItemEvent(order_item_id=line.id,actor_id=who.id,status='cancelled',created_at=now))
     update_order(order,lines,new_total)
@@ -219,6 +220,7 @@ def split(visit,order,data):
                 station_id=line.station_id,station_name=line.station_name,status=line.status,
                 started_at=line.started_at,ready_at=line.ready_at,served_at=line.served_at,split_from_item_id=line.id)
             new_line.modifiers=[OrderItemModifier(option_id=m.option_id,group_name=m.group_name,name=m.name,price_delta=m.price_delta) for m in line.modifiers]
+            copy_snapshot(line,new_line)
             db.session.add(new_line)
         db.session.flush();child_lines.append(new_line)
         detail_lines.append(dict(item_id=old_id,new_item_id=new_line.id,quantity=quantity,name=name))

@@ -50,7 +50,7 @@
         <!-- Блок заказов -->
         <div class="card bg-dark">
             <div class="card-header">
-                <h4 class="mb-0">📦 Заказы</h4><label for="stationFilter">Станция</label><select id="stationFilter" class="form-select mt-2"><option value="">Все станции</option><option value="none">Не назначена</option></select><a class="btn btn-outline-warning mt-2" href="/kds/settings">Стоп-лист / настройки</a><p class="mt-2 mb-0 text-light" id="stationStats" aria-live="polite"></p>
+                <h4 class="mb-0">📦 Заказы</h4><label for="stationFilter">Станция</label><select id="stationFilter" class="form-select mt-2"><option value="">Все станции</option><option value="none">Не назначена</option></select><a class="btn btn-outline-light mt-2 me-2" href="/recipes">Технологические карты</a><a class="btn btn-outline-warning mt-2" href="/kds/settings">Стоп-лист / настройки</a><p class="mt-2 mb-0 text-light" id="stationStats" aria-live="polite"></p>
             </div>
             <div class="card-body" id="cancelNoticeBox" hidden><h5 class="text-warning">Отмены за последние 30 минут</h5><p id="cancelError" class="text-danger" role="alert"></p><div id="cancelNotices" aria-live="polite"></div></div>
             <div class="card-body" id="ordersContainer">
@@ -75,8 +75,10 @@
         }
         async function json(url, options) {
             const response = await fetch(url, {cache: 'no-store', ...options});
-            if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ?
-                'Нет доступа. Войдите в систему сотрудника.' : 'Ошибка сервера (' + response.status + ')');
+            if (!response.ok) {
+                const data=await response.json().catch(()=>({}));
+                throw new Error(typeof data.error==='string'?data.error:response.status===401||response.status===403?'Нет доступа. Войдите в систему сотрудника.':'Ошибка сервера ('+response.status+')');
+            }
             return response.json();
         }
         function errorText(error) {
@@ -84,6 +86,24 @@
         }
         function showError(id, error) {
             document.getElementById(id).textContent = error ? errorText(error) : '';
+        }
+        const openRecipes=new Set();
+        function recipeInfo(item) {
+            const box=el('div','mt-2 mb-2');
+            if(item.recipe_state==='legacy'||item.recipe_state==='missing'||!item.recipe_state){
+                box.append(el('div','text-warning',item.recipe_state==='missing'?'⚠ Техкарта отсутствовала при принятии заказа. Автосписание не будет выполнено.':'⚠ Заказ без снимка техкарты. Автосписание не выполняется.'));
+                return box;
+            }
+            const details=el('details','border rounded p-2');const id=String(item.id);details.open=openRecipes.has(id);details.addEventListener('toggle',()=>{if(details.open)openRecipes.add(id);else openRecipes.delete(id);});
+            details.append(el('summary','text-light','Техкарта · версия '+item.recipe_version_number),el('p','text-light mb-1','Склад: '+(item.recipe_warehouse_name||'—')+' · Выход: '+(item.recipe_output_label||'—')));
+            if(item.recipe_instructions){const text=el('p','text-light mb-1',item.recipe_instructions);text.style.whiteSpace='pre-wrap';details.append(text);}
+            details.append(el('p','text-light mb-1','Нормы на одну порцию (брутто / нетто):'));
+            const units={kg:'кг',l:'л',pcs:'шт'};
+            for(const i of item.recipe_ingredients||[])details.append(el('div','text-light small',i.sku+' · '+i.name+': '+i.gross_base+' / '+i.net_base+' '+(units[i.base_unit]||i.base_unit)));
+            box.append(details);
+            if(item.recipe_state==='planned')box.append(el('div','text-warning','Брутто будет списано при начале приготовления (без резервирования).'));
+            if(item.recipe_state==='consumed'){const p=el('p','text-success mb-1','Сырьё списано'+(item.consumption_document_number?' · '+item.consumption_document_number:''));box.append(p);}
+            return box;
         }
         function card(order, action) {
             const status = statusOf(order);
@@ -104,6 +124,7 @@
                     el('span', '', (Number(item.price) * Number(item.quantity)) + ' ₽'));
                 row.append(title, el('div','text-light', (item.station_name || 'Без станции') + ' · ' + (statusLabels[state] || state)));
                 if (item.modifiers?.length) row.append(el('div','text-warning',item.modifiers.map(m=>m.group_name + ': ' + m.name).join(' · ')));
+                row.append(recipeInfo(item));
                 const since=state==='confirmed'?order.created_at:state==='cooking'?item.started_at:state==='ready'?item.ready_at:item.served_at;
                 if(since && state!=='completed') row.append(el('small','text-light','В статусе: '+Math.max(0,Math.floor((Date.now()-new Date(since))/60000))+' мин'));
                 if(overdueLine(item)) row.append(el('div','text-warning','⚠ Дольше планового времени: '+item.estimated_time+' мин'));
@@ -132,16 +153,23 @@
             const key = itemId==null?String(id):id+':'+itemId;
             if (busy.has(key)) return;
             busy.add(key); sending = true; button.disabled = true;
+            let failed=false;
             try {
                 await json('/api/order/' + encodeURIComponent(id) + (itemId==null?'':'/items/'+encodeURIComponent(itemId)) + '/status', {
                     method: 'POST', headers, body: JSON.stringify({status})
                 });
                 showError('actionError', null);
             } catch (error) {
-                showError('actionError', error);
+                failed=true;showError('actionError', error);
             } finally {
                 busy.delete(key); sending = busy.size > 0; button.disabled = false;
                 await loadOrders();
+                if(failed&&itemId!=null){
+                    const item=lastOrders.find(o=>o.id===id)?.items.find(i=>i.id===itemId);
+                    if(item&&(item.status===status||(status==='cooking'&&['ready','completed'].includes(item.status)))){
+                        showError('actionError',null);
+                    }
+                }
             }
         }
         function renderList(id, orders, emptyText, getAction) {

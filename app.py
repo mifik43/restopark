@@ -22,6 +22,7 @@ from kds import init_kds, change_status, resolve_modifiers
 from bills import init_bills, lock_order, integer as financial_integer
 from cash import init_cash, attach_sale, CashError, open_shift_summaries
 from stock import init_stock
+from recipes import init_recipes, recipe_plan, assign_snapshot
 CAMERAS = []
 if os.getenv('DISABLE_CAMERAS','').lower() not in ('1','true','yes'):
     try:
@@ -47,7 +48,7 @@ if not os.environ.get('SECRET_KEY'):
 
 @app.after_request
 def response_security(response):
-    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/table/join')) or request.path == '/menu':
+    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/table/join')) or request.path == '/menu':
         response.headers['Cache-Control'] = 'no-store'
     if request.path.startswith(('/table/join','/api/table/join','/pos','/api/pos')):
         response.headers['X-Robots-Tag']='noindex, nofollow'
@@ -304,8 +305,9 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
                 # create a new order at a different amount than the UI showed.
                 if (ident, options) in quotes and quotes[(ident, options)] != price:
                     raise ValueError(f'Цена блюда «{item.name}» изменилась. Удалите позицию и добавьте её заново из обновлённого меню.')
+                recipe_id,ingredients=recipe_plan(item,options,quantity)
                 total+=price*quantity
-                lines.append((item,quantity,price,snapshots))
+                lines.append((item,quantity,price,snapshots,recipe_id,ingredients))
         except ValueError as exc:
             db.session.rollback();return order_error(str(exc),409)
         if total>2147483647:
@@ -314,12 +316,13 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
             order=Order(order_number=generate_order_number(),status='confirmed',total_price=total,original_total_price=total,
                 request_key=key,guest_scope=scope,request_digest=digest,visit_id=bound_id,source=source,**fields)
             db.session.add(order);db.session.flush()
-            for item, quantity, price, snapshots in lines:
+            for item, quantity, price, snapshots,recipe_id,ingredients in lines:
                 line=OrderItem(order_id=order.id,menu_item_id=item.id,item_name=item.name,
                     quantity=quantity,price=price,base_price=item.price,estimated_time=item.estimated_time or 15,
                     station_id=item.station_id,station_name=item.station.name if item.station else None,
                     status='confirmed')
                 line.modifiers=[OrderItemModifier(**snapshot) for snapshot in snapshots]
+                assign_snapshot(line,recipe_id,ingredients)
                 db.session.add(line)
             db.session.add(OrderEvent(order_id=order.id,actor_id=actor_id,event_type='created',detail='confirmed'))
             db.session.commit();return order_response(order)
@@ -334,7 +337,7 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
 @staff_required(*OPERATIONS)
 def api_active_orders():
     orders = Order.query.filter(Order.status.in_(['confirmed', 'cooking', 'ready', 'paid'])).order_by(Order.created_at.desc()).all()
-    return jsonify([order.to_dict() for order in orders])
+    return jsonify([order.to_dict(current_staff().role in ('admin','manager','kitchen')) for order in orders])
 
 
 @app.route('/api/order/<int:order_id>/status', methods=['POST'])
@@ -905,6 +908,7 @@ init_kds(app)
 init_bills(app,generate_order_number)
 init_cash(app)
 init_stock(app)
+init_recipes(app)
 
 if __name__ == '__main__':
     app.run(debug=False, host=os.getenv('BIND_HOST', '127.0.0.1'), port=int(os.getenv('PORT','5000')))
