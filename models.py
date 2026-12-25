@@ -185,7 +185,7 @@ class Order(db.Model):
     def room_name(self):
         return self.visit.room_name if self.visit else None
 
-    def to_dict(self):
+    def to_dict(self,include_recipe_details=True):
         return {
             'id': self.id,
             'order_number': self.order_number,
@@ -207,7 +207,7 @@ class Order(db.Model):
             'customer_name': self.customer_name,
             'serve_time': self.serve_time,
             'is_main_order': self.is_main_order,
-            'items': [item.to_dict() for item in self.items]
+            'items': [item.to_dict(include_recipe_details) for item in self.items]
         }
 
 class OrderItem(db.Model):
@@ -233,9 +233,16 @@ class OrderItem(db.Model):
     cancel_reason = db.Column(db.String(200))
     split_from_item_id = db.Column(db.Integer, db.ForeignKey('order_items.id'), index=True)
     modifiers = db.relationship('OrderItemModifier', order_by='OrderItemModifier.id', cascade='all, delete-orphan', lazy='selectin')
+    recipe_version_id = db.Column(db.Integer, db.ForeignKey('recipe_versions.id'), index=True)
+    recipe_state = db.Column(db.String(12), nullable=False, default='legacy', server_default='legacy')
+    consumption_document_id = db.Column(db.Integer, db.ForeignKey('stock_documents.id'), index=True)
+    recipe_version = db.relationship('RecipeVersion', lazy='selectin')
+    consumption_document = db.relationship('StockDocument', lazy='selectin')
+    recipe_ingredients = db.relationship('OrderItemRecipeIngredient', order_by='OrderItemRecipeIngredient.id', cascade='all, delete-orphan', lazy='selectin')
     __table_args__ = (
         db.CheckConstraint("status IN ('confirmed','cooking','ready','completed','cancelled')", name='ck_order_item_status'),
         db.CheckConstraint("status <> 'cancelled' OR (cancelled_at IS NOT NULL AND cancelled_by_id IS NOT NULL AND cancel_reason IS NOT NULL)",name='ck_order_item_cancel_audit'),
+        db.CheckConstraint("(recipe_state IN ('legacy','missing') AND recipe_version_id IS NULL AND consumption_document_id IS NULL) OR (recipe_state='planned' AND recipe_version_id IS NOT NULL AND consumption_document_id IS NULL) OR (recipe_state='consumed' AND recipe_version_id IS NOT NULL AND consumption_document_id IS NOT NULL)",name='ck_order_item_recipe_state'),
     )
 
     @property
@@ -248,7 +255,7 @@ class OrderItem(db.Model):
     def display_name(self):
         return self.item_name or (self.menu_item.name if self.menu_item else 'Удалённое блюдо')
 
-    def to_dict(self):
+    def to_dict(self,include_recipe_details=True):
         return {
             'id': self.id,
             'menu_item_id': self.menu_item_id,
@@ -267,6 +274,15 @@ class OrderItem(db.Model):
             'cancel_reason': self.cancel_reason,
             'split_from_item_id': self.split_from_item_id,
             'modifiers': [modifier.to_dict() for modifier in self.modifiers],
+            'recipe_state': self.recipe_state,
+            'recipe_version_id': self.recipe_version_id,
+            'recipe_version_number': self.recipe_version.version_number if self.recipe_version else None,
+            'recipe_output_label': self.recipe_version.output_label if self.recipe_version else None,
+            'recipe_instructions': self.recipe_version.instructions if include_recipe_details and self.recipe_version else None,
+            'recipe_warehouse_name': self.recipe_version.warehouse_name if self.recipe_version else None,
+            'recipe_ingredients': [ingredient.to_dict() for ingredient in self.recipe_ingredients] if include_recipe_details else [],
+            'consumption_document_id': self.consumption_document_id,
+            'consumption_document_number': self.consumption_document.number if self.consumption_document else None,
         }
 
 

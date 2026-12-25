@@ -58,6 +58,7 @@ class StockDocument(db.Model):
     id=db.Column(db.Integer,primary_key=True)
     number=db.Column(db.String(20),nullable=False,unique=True)
     doc_type=db.Column(db.String(20),nullable=False)
+    origin=db.Column(db.String(12),nullable=False,default='manual',server_default='manual')
     status=db.Column(db.String(12),nullable=False,default='draft')
     from_warehouse_id=db.Column(db.Integer,db.ForeignKey('stock_warehouses.id'),index=True)
     from_warehouse_name=db.Column(db.String(80))
@@ -79,6 +80,7 @@ class StockDocument(db.Model):
     voided_by_name=db.Column(db.String(80))
     lines=db.relationship('StockDocumentLine',order_by='StockDocumentLine.id',cascade='all, delete-orphan',lazy='selectin')
     __table_args__=(db.CheckConstraint('revision >= 0',name='ck_stock_doc_revision'),
+        db.CheckConstraint("origin='manual' OR (origin='recipe' AND doc_type='writeoff' AND status='posted')",name='ck_stock_document_origin'),
         db.CheckConstraint("(doc_type='receipt' AND from_warehouse_id IS NULL AND to_warehouse_id IS NOT NULL AND supplier_id IS NOT NULL) OR (doc_type='transfer' AND from_warehouse_id IS NOT NULL AND to_warehouse_id IS NOT NULL AND from_warehouse_id<>to_warehouse_id AND supplier_id IS NULL) OR (doc_type='writeoff' AND from_warehouse_id IS NOT NULL AND to_warehouse_id IS NULL AND supplier_id IS NULL) OR (doc_type='inventory' AND from_warehouse_id IS NULL AND to_warehouse_id IS NOT NULL AND supplier_id IS NULL)",name='ck_stock_document_type'),
         db.CheckConstraint("(status='draft' AND posted_at IS NULL AND posted_by_id IS NULL AND posted_by_name IS NULL AND voided_at IS NULL AND voided_by_id IS NULL AND voided_by_name IS NULL) OR (status='posted' AND posted_at IS NOT NULL AND posted_by_id IS NOT NULL AND posted_by_name IS NOT NULL AND voided_at IS NULL AND voided_by_id IS NULL AND voided_by_name IS NULL) OR (status='void' AND posted_at IS NULL AND posted_by_id IS NULL AND posted_by_name IS NULL AND voided_at IS NOT NULL AND voided_by_id IS NOT NULL AND voided_by_name IS NOT NULL)",name='ck_stock_document_status'))
 
@@ -112,6 +114,7 @@ class StockMovement(db.Model):
     line_id=db.Column(db.Integer,db.ForeignKey('stock_document_lines.id'),nullable=False)
     document_number=db.Column(db.String(20),nullable=False)
     document_type=db.Column(db.String(20),nullable=False)
+    origin=db.Column(db.String(12),nullable=False,default='manual',server_default='manual')
     warehouse_id=db.Column(db.Integer,db.ForeignKey('stock_warehouses.id'),nullable=False,index=True)
     warehouse_name=db.Column(db.String(80),nullable=False)
     product_id=db.Column(db.Integer,db.ForeignKey('stock_products.id'),nullable=False,index=True)
@@ -124,7 +127,8 @@ class StockMovement(db.Model):
     actor_id=db.Column(db.Integer,db.ForeignKey('staff_users.id'),nullable=False)
     __table_args__=(db.UniqueConstraint('line_id','warehouse_id',name='uq_stock_movement_line_warehouse'),
         db.CheckConstraint('delta_base <> 0 AND delta_base BETWEEN -1000000000000 AND 1000000000000 AND balance_after BETWEEN 0 AND 1000000000000',name='ck_stock_movement_limits'),
-        db.CheckConstraint("base_unit IN ('kg','l','pcs') AND document_type IN ('receipt','transfer','writeoff','inventory')",name='ck_stock_movement_type'))
+        db.CheckConstraint("base_unit IN ('kg','l','pcs') AND document_type IN ('receipt','transfer','writeoff','inventory')",name='ck_stock_movement_type'),
+        db.CheckConstraint("origin='manual' OR (origin='recipe' AND document_type='writeoff')",name='ck_stock_movement_origin'))
 
 
 class StockOperation(db.Model):

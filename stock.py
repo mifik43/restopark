@@ -266,7 +266,7 @@ def line_dict(line):
 def document_dict(doc,include_lines=False):
     total=None
     if doc.doc_type=='receipt' and doc.lines and all(line.receipt_cost_kopecks is not None for line in doc.lines):total=sum(line.receipt_cost_kopecks for line in doc.lines)
-    data=dict(id=doc.id,number=doc.number,type=doc.doc_type,status=doc.status,revision=doc.revision,
+    data=dict(id=doc.id,number=doc.number,type=doc.doc_type,origin=doc.origin,status=doc.status,revision=doc.revision,
         from_warehouse_id=doc.from_warehouse_id,from_warehouse_name=doc.from_warehouse_name,
         to_warehouse_id=doc.to_warehouse_id,to_warehouse_name=doc.to_warehouse_name,supplier_id=doc.supplier_id,supplier_name=doc.supplier_name,
         reference=doc.reference,reason=doc.reason,created_at=utc_iso(doc.created_at),created_by=doc.created_by_name,
@@ -410,7 +410,7 @@ def apply_delta(doc,line,warehouse_id,warehouse_name,delta,who,when):
     if row is None:
         row=StockBalance(warehouse_id=warehouse_id,product_id=line.product_id,quantity_base=after,revision=1);db.session.add(row)
     else:row.quantity_base=after;row.revision+=1
-    db.session.add(StockMovement(document_id=doc.id,line_id=line.id,document_number=doc.number,document_type=doc.doc_type,
+    db.session.add(StockMovement(document_id=doc.id,line_id=line.id,document_number=doc.number,document_type=doc.doc_type,origin=doc.origin or 'manual',
         warehouse_id=warehouse_id,warehouse_name=warehouse_name,product_id=line.product_id,sku=line.sku,name=line.name,base_unit=line.base_unit,
         delta_base=delta,balance_after=after,actor_id=who.id,created_at=when))
 
@@ -508,7 +508,7 @@ def movements():
         if wh is not None:query=query.filter_by(warehouse_id=wh)
         if product is not None:query=query.filter_by(product_id=product)
         rows=query.order_by(StockMovement.id.desc()).limit(101).all()
-        return jsonify(movements=[dict(id=m.id,document_id=m.document_id,number=m.document_number,type=m.document_type,
+        return jsonify(movements=[dict(id=m.id,document_id=m.document_id,number=m.document_number,type=m.document_type,origin=m.origin,
             warehouse_id=m.warehouse_id,warehouse_name=m.warehouse_name,product_id=m.product_id,sku=m.sku,name=m.name,base_unit=m.base_unit,
             delta_quantity=display(m.base_unit,m.delta_base),balance_after=display(m.base_unit,m.balance_after),created_at=utc_iso(m.created_at)) for m in rows[:100]],
             next_before_id=rows[99].id if len(rows)>100 else None)
