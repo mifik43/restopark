@@ -15,11 +15,13 @@ with tempfile.TemporaryDirectory(prefix='rp-pos-browser-') as tmp:
         ALLOW_UNASSIGNED_GUEST_ORDERS='false',PUBLIC_BASE_URL='',UPLOAD_FOLDER=tmp, ADMIN_USERNAME='',ADMIN_PASSWORD='',DISABLE_CAMERAS='1',
         PRINTER_TYPE='file',PRINTER_FILE_PATH=tmp+'/fixture-receipt.bin',PRINTER_USB_VENDOR='0',PRINTER_USB_PRODUCT='0',PRINTER_NETWORK_PORT='9100')
     from app import app
-    from models import db,Category,MenuItem,Order,OrderEvent,StaffUser,DiningVisit,HelpRequest
+    from models import CashRegister,CashShift,db,Category,MenuItem,Order,OrderEvent,StaffUser,DiningVisit,HelpRequest
     pwd='synthetic-browser-password'
     with app.app_context():
         db.create_all();c=Category(name='Test',slug='test');db.session.add(c);db.session.flush();db.session.add(MenuItem(name='Synthetic Soup',price=250,category_id=c.id,is_available=True))
         for role in ('admin','cashier','kitchen','waiter'):db.session.add(StaffUser(username=role,role=role,password_hash=generate_password_hash(pwd)))
+        db.session.flush();actor=StaffUser.query.filter_by(role='admin').one();reg=CashRegister(name='Synthetic register',name_key='synthetic register',active=True);db.session.add(reg);db.session.flush()
+        db.session.add(CashShift(register_id=reg.id,register_name=reg.name,opened_by_id=actor.id,opened_by_name=actor.username,opening_cash=0))
         db.session.commit()
     server=make_server('127.0.0.1',0,app,threaded=True);thread=Thread(target=server.serve_forever,daemon=True);thread.start();base=f'http://127.0.0.1:{server.server_port}'
     try:
@@ -59,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix='rp-pos-browser-') as tmp:
             waiter.goto(base+'/waiter');expect(waiter.locator('#readyOrders .order-card')).to_have_count(2)
             for _ in range(2):waiter.get_by_role('button',name='Выдано').first.click()
             expect(waiter.locator('#readyOrders .order-card')).to_have_count(0)
-            cashier=staff('cashier');cashier.goto(base+'/pos');cashier.locator('.table').click();expect(cashier.get_by_role('button',name='Учесть полученные наличные')).to_have_count(2)
+            cashier=staff('cashier');cashier.goto(base+'/pos');cashier.locator('.table').click();cashier.locator('#paymentShift').select_option('1');expect(cashier.get_by_role('button',name='Учесть полученные наличные')).to_have_count(2)
             for _ in range(2):cashier.get_by_role('button',name='Учесть полученные наличные').first.click()
             expect(cashier.get_by_role('button',name='Закрыть счёт')).to_be_enabled();cashier.get_by_role('button',name='Закрыть счёт').click();expect(cashier.get_by_role('button',name='Открыть счёт')).to_be_visible()
             guest.reload();expect(guest.locator('body')).not_to_contain_text('Ваш стол: Table 1');guest.goto(url);expect(guest.locator('#message')).to_contain_text('QR недействителен')

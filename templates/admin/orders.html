@@ -46,7 +46,7 @@
             <td>
                 {% if order.total_price == 0 and order.payment_status == 'unpaid' %}<span class="badge bg-secondary">Без оплаты</span>{% elif order.payment_status == 'recorded' %}<span class="badge bg-success">Наличные учтены</span>
                 {% elif order.payment_status == 'legacy_unverified' %}<span class="badge bg-warning text-dark">Старая отметка — нужна сверка</span>
-                {% else %}<span class="badge bg-secondary">Не оплачен</span>{% endif %}
+                {% else %}<span class="badge bg-secondary">Не оплачен</span>{% endif %}{% if order.cash_shift_id %}<br><small>Смена №{{ order.cash_shift_id }}</small>{% endif %}
             </td>
             <td>
                 <ul>
@@ -61,13 +61,14 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button class="btn btn-sm btn-outline-secondary" title="Печать нефискального заказа"><i class="bi bi-printer"></i></button>
                 </form>
-                {% if order.payment_status == 'unpaid' and order.total_price > 0 %}
+                {% if order.payment_status == 'unpaid' and order.total_price > 0 and cash_shifts %}
                 <form method="post" action="{{ url_for('admin_record_cash', id=order.id) }}" class="d-inline" onsubmit="return confirm('Наличные уже получены? Эта отметка не заменяет фискальный чек.')">
                     <input type="hidden" name="expected_total" value="{{ order.total_price }}"><input type="hidden" name="expected_financial_revision" value="{{ order.financial_revision }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="confirmed" value="yes">
+                    <label class="form-label">Кассовая смена<select class="form-select form-select-sm" name="cash_shift_id" required><option value="">Выберите смену</option>{% for shift in cash_shifts %}<option value="{{ shift.id }}">{{ shift.register_name }} · №{{ shift.id }}</option>{% endfor %}</select></label>
                     <button class="btn btn-sm btn-outline-success">Учесть наличные</button>
                 </form>
-                {% endif %}{% endif %}
+                {% elif order.payment_status == 'unpaid' and order.total_price > 0 %}<a href="/cash">Нет открытой смены</a>{% endif %}{% endif %}
             </td>
         </tr>
         {% endfor %}

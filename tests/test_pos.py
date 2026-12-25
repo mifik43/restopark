@@ -13,7 +13,7 @@ from PIL import Image
 from sqlalchemy import text
 from flask_migrate import upgrade
 
-from test_foundation import app, database, token, login, staff_post, uri, TEST_PASSWORD
+from test_foundation import app, database, token, login, staff_post, uri, TEST_PASSWORD, cash_payload
 from models import db, DiningRoom, DiningTable, DiningVisit, VisitEvent, Order, OrderEvent, OrderItem, HelpRequest
 from pos import now_utc
 
@@ -76,7 +76,7 @@ def finish(kitchen,k,waiter,w,cashier,c,oid):
     assert staff_post(kitchen,k,path+'/status',{'status':'cooking'}).status_code==200
     assert staff_post(kitchen,k,path+'/status',{'status':'ready'}).status_code==200
     assert staff_post(waiter,w,path+'/status',{'status':'completed'}).status_code==200
-    assert staff_post(cashier,c,path+'/pay',{'method':'manual_cash'}).status_code==200
+    assert staff_post(cashier,c,path+'/pay',cash_payload(oid)).status_code==200
 
 
 def test_floor_roles_and_validation():
@@ -174,7 +174,7 @@ def test_pos_and_guest_one_bill_payment_serve_close():
     assert all(o['table_label']=='Стол 1' for o in detail['orders'])
     assert post(waiter,w,f'/api/pos/visits/{v}/close').status_code==409
     oid=s.json['order_id']; assert post(waiter,w,f'/api/order/{oid}/pay',{'method':'manual_cash'}).status_code==403
-    assert post(cashier,c,f'/api/order/{oid}/pay',{'method':'manual_cash'}).status_code==200
+    assert post(cashier,c,f'/api/order/{oid}/pay',cash_payload(oid)).status_code==200
     assert post(waiter,w,f'/api/pos/visits/{v}/close').status_code==409
     for order in detail['orders']:finish(kitchen,k,waiter,w,cashier,c,order['id'])
     final=admin.get(f'/api/pos/visits/{v}').json['visit'];assert final['balance']==0 and final['can_close'] and final['all_served']

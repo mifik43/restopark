@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
 {% block title %}Дашборд продаж{% endblock %}
 {% block content %}
-<h2>Дашборд продаж</h2><p class="text-muted">Выручка только по учтённым наличным; неоплаченные заказы и старые тестовые оплаты исключены.</p><p id="salesError" class="text-danger" role="alert"></p><div id="legacyPaymentSummary" class="alert alert-warning" hidden></div>
+<h2>Дашборд продаж</h2><p class="text-muted">Выручка только по учтённым наличным; неоплаченные заказы и старые тестовые оплаты исключены.</p><p id="salesError" class="text-danger" role="alert"></p><div id="legacyPaymentSummary" class="alert alert-warning" hidden></div><div id="unallocatedCashSummary" class="alert alert-info" hidden></div>
 
 <div class="row mb-4">
     <div class="col-md-3">
@@ -73,6 +73,9 @@
                 const legacy = document.getElementById('legacyPaymentSummary');
                 legacy.hidden = !data.legacy_unverified_count;
                 legacy.textContent = `Старые отметки оплаты, требующие сверки: ${data.legacy_unverified_count} (${data.legacy_unverified_total} ₽).`;
+                const unallocated = document.getElementById('unallocatedCashSummary');
+                unallocated.hidden = !data.unallocated_cash_count;
+                unallocated.textContent = `Исторические учтённые наличные без кассовой смены: ${data.unallocated_cash_count} (${data.unallocated_cash_total} ₽). Они не включаются в остатки новых смен.`;
                 // Обновляем метрики
                 document.getElementById('totalOrders').textContent = data.total_orders;
                 document.getElementById('totalRevenue').textContent = data.total_revenue.toLocaleString() + ' ₽';

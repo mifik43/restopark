@@ -28,7 +28,7 @@ def order_row(client,visit,oid):return next(o for o in detail(client,visit)['ord
 
 
 def pay(client,t,oid,total,rev):
-    return staff_post(client,t,f'/api/order/{oid}/pay',{'method':'manual_cash','expected_total':total,'expected_financial_revision':rev})
+    return staff_post(client,t,f'/api/order/{oid}/pay',{'method':'manual_cash','expected_total':total,'expected_financial_revision':rev,'cash_shift_id':1})
 
 
 def finish(client,t,oid):

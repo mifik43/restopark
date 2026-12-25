@@ -15,11 +15,12 @@ from werkzeug.exceptions import BadRequest
 from sqlalchemy.exc import IntegrityError
 from PIL import Image, ImageOps, UnidentifiedImageError
 from config import Config
-from models import db, Category, MenuItem, Order, OrderItem, GameSession, HelpRequest, StaffUser, OrderEvent, OrderItemModifier
+from models import db, Category, MenuItem, Order, OrderItem, GameSession, HelpRequest, StaffUser, OrderEvent, OrderItemModifier, CashMovement
 from staff import authenticate, current_staff, guest_scope, home_endpoint, init_staff, staff_required, register_login_attempt, OPERATIONS
 from pos import init_pos, guest_order_context, guest_table_context, lock_open_visit
 from kds import init_kds, change_status, resolve_modifiers
 from bills import init_bills, lock_order, integer as financial_integer
+from cash import init_cash, attach_sale, CashError, open_shift_summaries
 CAMERAS = []
 if os.getenv('DISABLE_CAMERAS','').lower() not in ('1','true','yes'):
     try:
@@ -45,7 +46,7 @@ if not os.environ.get('SECRET_KEY'):
 
 @app.after_request
 def response_security(response):
-    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/table/join')) or request.path == '/menu':
+    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/table/join')) or request.path == '/menu':
         response.headers['Cache-Control'] = 'no-store'
     if request.path.startswith(('/table/join','/api/table/join','/pos','/api/pos')):
         response.headers['X-Robots-Tag']='noindex, nofollow'
@@ -345,34 +346,46 @@ def generate_order_number():
     return ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(8))
 
 
-def record_cash_payment(order_id, expected_total=None, expected_financial_revision=None):
+def record_cash_payment(order_id, expected_total=None, expected_financial_revision=None, cash_shift_id=None):
     def failure(message,status):
         db.session.rollback();return None,message,status
-    if not financial_integer(order_id,1): return failure('Заказ не найден',404)
-    if (expected_total is not None or expected_financial_revision is not None) and not (
-            financial_integer(expected_total) and financial_integer(expected_financial_revision)):
-        return failure('Укажите подтверждённую сумму и её версию',400)
+    if not financial_integer(order_id,1):return failure('Заказ не найден',404)
+    if None in (expected_total,expected_financial_revision,cash_shift_id):
+        return failure('Выберите открытую кассовую смену и подтвердите актуальную сумму заказа.',409)
+    if not (financial_integer(expected_total) and financial_integer(expected_financial_revision) and financial_integer(cash_shift_id,1)):
+        return failure('Некорректная подтверждённая сумма, версия или смена',400)
     initial=db.session.get(Order,order_id)
     if not initial:return failure('Заказ не найден',404)
-    # The same lock order as financial adjustments and account closure.
+    # Global lock order: visit, order, then shift. Shift closing locks only the
+    # shift and reads its ledger; it never tries to lock an order in reverse.
     visit_id=initial.visit_id
     open_visit=lock_open_visit(visit_id) if visit_id is not None else None
     order=lock_order(order_id)
     if not order:return failure('Заказ не найден',404)
-    if order.financial_revision and expected_total is None:
-        return failure('Сумма заказа менялась. Обновите экран и подтвердите актуальную сумму.',409)
-    if expected_total is not None and (expected_total!=order.total_price or expected_financial_revision!=order.financial_revision):
+    if expected_total!=order.total_price or expected_financial_revision!=order.financial_revision:
         return failure('Сумма или состав заказа изменились. Проверьте сумму перед учётом наличных.',409)
     if order.paid:
         if order.payment_status=='recorded' and order.payment_method=='manual_cash':
+            if order.cash_shift_id!=cash_shift_id:
+                return failure('Наличные уже учтены в другой смене или до введения смен. Повторно учитывать их нельзя.',409)
+            movement=CashMovement.query.filter_by(order_id=order.id,shift_id=cash_shift_id,kind='sale').one_or_none()
+            if not movement or movement.amount!=order.total_price:
+                return failure('Запись оплаты требует ручной сверки с кассовым журналом.',409)
             db.session.rollback();return db.session.get(Order,order_id),None,200
         return failure('Старая отметка оплаты требует ручной сверки',409)
     if visit_id is not None and open_visit is None:return failure('Счёт уже закрыт',409)
     if order.total_price<=0:return failure('Нулевая сумма: денежная оплата не требуется',409)
+    lines=[line for line in order.items if line.status!='cancelled']
+    if not lines or any(not financial_integer(line.quantity,1) or not financial_integer(line.price) for line in lines) or sum(line.quantity*line.price for line in lines)-order.discount_amount!=order.total_price:
+        return failure('Сумма заказа не совпадает с действующими позициями. Требуется ручная сверка.',409)
     who=current_staff()
-    order.paid=True;order.payment_method='manual_cash';order.paid_at=datetime.now(timezone.utc).replace(tzinfo=None);order.paid_by_id=who.id
-    db.session.add(OrderEvent(order_id=order_id,actor_id=who.id,event_type='payment_recorded',detail='manual_cash'))
-    db.session.commit()
+    try:
+        attach_sale(order,cash_shift_id,who)
+        order.paid=True;order.payment_method='manual_cash';order.paid_at=datetime.now(timezone.utc).replace(tzinfo=None);order.paid_by_id=who.id
+        db.session.add(OrderEvent(order_id=order_id,actor_id=who.id,event_type='payment_recorded',detail='manual_cash'))
+        db.session.commit()
+    except CashError as exc:return failure(str(exc),exc.status)
+    except IntegrityError:return failure('Платёж или смена уже изменились. Обновите экран и проверьте кассовый журнал.',409)
     return order,None,200
 
 
@@ -384,9 +397,9 @@ def api_pay_order(order_id):
     data=json_object()
     if data.get('method') != 'manual_cash':
         return order_error('Подтвердите фактически полученные наличные')
-    order, error, status = record_cash_payment(order_id,data.get('expected_total'),data.get('expected_financial_revision'))
+    order, error, status = record_cash_payment(order_id,data.get('expected_total'),data.get('expected_financial_revision'),data.get('cash_shift_id'))
     if error: return order_error(error, status)
-    return jsonify(status='ok', order_number=order.order_number, payment_status=order.payment_status)
+    return jsonify(status='ok', order_number=order.order_number, payment_status=order.payment_status,cash_shift_id=order.cash_shift_id)
 
 
 # ---------- Staff login ----------
@@ -612,7 +625,7 @@ def admin_item_delete(id):
 @orders_required
 def admin_orders():
     orders = Order.query.order_by(Order.created_at.desc()).limit(500).all()
-    return render_template('admin/orders.html', orders=orders)
+    return render_template('admin/orders.html', orders=orders,cash_shifts=open_shift_summaries())
 
 
 @app.route('/admin/order/<int:id>/record-cash',methods=['POST'])
@@ -623,8 +636,9 @@ def admin_record_cash(id):
     try:
         expected_total=int(request.form['expected_total']) if 'expected_total' in request.form else None
         expected_revision=int(request.form['expected_financial_revision']) if 'expected_financial_revision' in request.form else None
+        cash_shift_id=int(request.form['cash_shift_id']) if request.form.get('cash_shift_id') else None
     except (ValueError,TypeError): abort(400,description='Некорректная подтверждённая сумма')
-    _, error, status = record_cash_payment(id,expected_total,expected_revision)
+    _, error, status = record_cash_payment(id,expected_total,expected_revision,cash_shift_id)
     flash(error or 'Полученные наличные отмечены. Это не фискальный чек.', 'danger' if error else 'success')
     return redirect(url_for('admin_orders'))
 
@@ -691,6 +705,7 @@ def api_sales_data():
             if item.status=='cancelled':continue
             item_sales[item.display_name]=item_sales.get(item.display_name,0)+item.quantity
     total_revenue=sum(o.total_price for o in paid_orders)
+    unallocated=[o for o in paid_orders if o.cash_shift_id is None]
     events=OrderEvent.query.filter(OrderEvent.event_type=='fulfillment', OrderEvent.created_at>=since).order_by(OrderEvent.id).all()
     started={}; elapsed=[]
     for event_record in events:
@@ -701,7 +716,7 @@ def api_sales_data():
     return jsonify(daily_revenue=dict(sorted(daily_revenue.items())),
         top_items=sorted(item_sales.items(),key=lambda x:x[1],reverse=True)[:10],
         total_orders=len(orders), paid_orders=len(paid_orders),
-        total_revenue=total_revenue, avg_check=round(total_revenue/len(paid_orders),2) if paid_orders else 0,
+        total_revenue=total_revenue, unallocated_cash_count=len(unallocated), unallocated_cash_total=sum(o.total_price for o in unallocated), avg_check=round(total_revenue/len(paid_orders),2) if paid_orders else 0,
         legacy_unverified_count=len(legacy), legacy_unverified_total=sum(o.total_price for o in legacy),
         avg_cooking_time=sum(elapsed)/len(elapsed) if elapsed else 0)
 
@@ -790,7 +805,7 @@ def admin_orders_export_excel():
     wb = Workbook()
     ws = wb.active
     ws.title = f"Заказы за {days} дн."
-    ws.append(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник", "До скидки", "Скидка", "Исходная сумма", "Разделён из"])
+    ws.append(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник", "До скидки", "Скидка", "Исходная сумма", "Разделён из", "Кассовая смена"])
 
     for order in orders:
         items = ', '.join(f"{item.configured_name} x{item.quantity}" + (" (ОТМЕНЕНО)" if item.status=="cancelled" else "") for item in order.items)
@@ -805,7 +820,7 @@ def admin_orders_export_excel():
             export_text(order.table_label or ""),
             order.visit_id or "",
             order.source or "legacy",
-            order.subtotal_price, order.discount_amount, order.original_total, order.split_from_order_id or ""
+            order.subtotal_price, order.discount_amount, order.original_total, order.split_from_order_id or "", order.cash_shift_id or ""
         ])
 
     output = io.BytesIO()
@@ -827,7 +842,7 @@ def admin_orders_export_csv():
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник", "До скидки", "Скидка", "Исходная сумма", "Разделён из"])
+    writer.writerow(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник", "До скидки", "Скидка", "Исходная сумма", "Разделён из", "Кассовая смена"])
     for order in orders:
         items = ', '.join(f"{item.configured_name} x{item.quantity}" + (" (ОТМЕНЕНО)" if item.status=="cancelled" else "") for item in order.items)
         writer.writerow([
@@ -841,7 +856,7 @@ def admin_orders_export_csv():
             export_text(order.table_label or ""),
             order.visit_id or "",
             order.source or "legacy",
-            order.subtotal_price, order.discount_amount, order.original_total, order.split_from_order_id or ""
+            order.subtotal_price, order.discount_amount, order.original_total, order.split_from_order_id or "", order.cash_shift_id or ""
         ])
 
     output.seek(0)
@@ -887,6 +902,7 @@ def waiter_page():
 init_pos(app,place_order)
 init_kds(app)
 init_bills(app,generate_order_number)
+init_cash(app)
 
 if __name__ == '__main__':
     app.run(debug=False, host=os.getenv('BIND_HOST', '127.0.0.1'), port=int(os.getenv('PORT','5000')))

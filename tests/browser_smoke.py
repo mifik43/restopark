@@ -19,13 +19,15 @@ with tempfile.TemporaryDirectory(prefix='rp-browser-fixture-') as tmp:
                       UPLOAD_FOLDER=tmp, ADMIN_USERNAME='', ADMIN_PASSWORD='', DISABLE_CAMERAS='1',ALLOW_UNASSIGNED_GUEST_ORDERS='true',PUBLIC_BASE_URL='',
                       PRINTER_TYPE='file',PRINTER_FILE_PATH=tmp+'/test-receipt.bin',PRINTER_USB_VENDOR='0',PRINTER_USB_PRODUCT='0',PRINTER_NETWORK_PORT='9100')
     from app import app
-    from models import db,Category,MenuItem,Order,OrderEvent,StaffUser
+    from models import CashRegister,CashShift,db,Category,MenuItem,Order,OrderEvent,StaffUser
     pwd='synthetic-browser-password'
     with app.app_context():
         db.create_all(); c=Category(name='Test',slug='test');db.session.add(c);db.session.flush()
         db.session.add(MenuItem(name='Synthetic Soup',price=250,category_id=c.id,is_available=True))
         for role in ('admin','cashier','kitchen','waiter'):
             db.session.add(StaffUser(username=role,role=role,password_hash=generate_password_hash(pwd)))
+        db.session.flush();actor=StaffUser.query.filter_by(role='admin').one();reg=CashRegister(name='Synthetic register',name_key='synthetic register',active=True);db.session.add(reg);db.session.flush()
+        db.session.add(CashShift(register_id=reg.id,register_name=reg.name,opened_by_id=actor.id,opened_by_name=actor.username,opening_cash=0))
         db.session.commit()
     server=make_server('127.0.0.1',0,app,threaded=True)
     thread=Thread(target=server.serve_forever,daemon=True);thread.start();base=f'http://127.0.0.1:{server.server_port}'
@@ -53,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix='rp-browser-fixture-') as tmp:
             kitchen=staff('kitchen');expect(kitchen.locator('h1')).to_contain_text('Кухня');card=kitchen.locator('.order-card').filter(has_text=first)
             card.get_by_role('button',name='Начать готовить').click();card.get_by_role('button',name='Готово').click();expect(card.locator('.status-ready')).to_be_visible()
             waiter=staff('waiter');waiter.goto(base+'/waiter');ready=waiter.locator('#readyOrders .order-card').filter(has_text=first);expect(ready).to_be_visible()
-            cashier=staff('cashier');row=cashier.locator('tbody tr').filter(has_text=first);cashier.on('dialog',lambda dialog:dialog.accept());row.get_by_role('button',name='Учесть наличные').click();expect(cashier.locator('tbody tr').filter(has_text=first)).to_contain_text('Наличные учтены');expect(ready).to_be_visible()
+            cashier=staff('cashier');row=cashier.locator('tbody tr').filter(has_text=first);cashier.on('dialog',lambda dialog:dialog.accept());row.locator('[name=cash_shift_id]').select_option('1');row.get_by_role('button',name='Учесть наличные').click();expect(cashier.locator('tbody tr').filter(has_text=first)).to_contain_text('Наличные учтены');expect(ready).to_be_visible()
             ready.get_by_role('button',name='Выдано').click();expect(ready).to_have_count(0)
             with app.app_context():
                 order=Order.query.filter_by(order_number=first).one();assert order.fulfillment_status=='completed' and order.payment_status=='recorded';assert OrderEvent.query.filter_by(order_id=order.id).count()==5
