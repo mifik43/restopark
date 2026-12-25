@@ -1,0 +1,78 @@
+"""Real browser stock regression on a fresh synthetic SQLite DB (never live)."""
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+from threading import Thread
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright,expect
+from werkzeug.serving import make_server
+from werkzeug.security import generate_password_hash
+
+ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
+with tempfile.TemporaryDirectory(prefix='rp-stock-browser-') as tmp:
+    os.environ.update(DATABASE_URL='sqlite:///'+tmp+'/test.db',SECRET_KEY='pos-browser-test-only',SESSION_COOKIE_SECURE='false',
+        ALLOW_UNASSIGNED_GUEST_ORDERS='false',PUBLIC_BASE_URL='',UPLOAD_FOLDER=tmp, ADMIN_USERNAME='',ADMIN_PASSWORD='',DISABLE_CAMERAS='1',
+        PRINTER_TYPE='file',PRINTER_FILE_PATH=tmp+'/fixture-receipt.bin',PRINTER_USB_VENDOR='0',PRINTER_USB_PRODUCT='0',PRINTER_NETWORK_PORT='9100')
+    from app import app
+    from models import db,Category,MenuItem,Order,OrderEvent,StaffUser,DiningVisit,HelpRequest
+    pwd='synthetic-browser-password'
+    with app.app_context():
+        db.create_all();c=Category(name='Test',slug='test');db.session.add(c);db.session.flush();db.session.add(MenuItem(name='Synthetic Soup',price=250,category_id=c.id,is_available=True))
+        for role in ('admin','cashier','kitchen','waiter','warehouse'):db.session.add(StaffUser(username=role,role=role,password_hash=generate_password_hash(pwd)))
+        db.session.commit()
+    server=make_server('127.0.0.1',0,app,threaded=True);thread=Thread(target=server.serve_forever,daemon=True);thread.start();base=f'http://127.0.0.1:{server.server_port}'
+    try:
+        with sync_playwright() as p:
+            kwargs={'headless':True,'args':['--no-sandbox']}
+            if os.getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE'):kwargs['executable_path']=os.environ['PLAYWRIGHT_CHROMIUM_EXECUTABLE']
+            browser=p.chromium.launch(**kwargs);errors=[]
+            def new_page(width=1100):
+                ctx=browser.new_context(viewport={'width':width,'height':844});ctx.route('**/*',lambda route:route.continue_() if route.request.url.startswith(base+'/') else route.abort())
+                page=ctx.new_page();page.on('pageerror',lambda e: errors.append(str(e)));page.on('dialog',lambda d:d.accept());return page
+            def staff(role,width=1100):
+                page=new_page(width);page.goto(base+'/admin/login');page.locator('[name=username]').fill(role);page.locator('[name=password]').fill(pwd);page.locator('button[type=submit]').click();page.wait_for_load_state();return page
+            def drop_reply(route):
+                actual=route.fetch();assert actual.status in (200,201)
+                route.fulfill(status=503,content_type='application/json',body='{"error":"temporary network failure"}')
+
+            admin=staff('admin');admin.goto(base+'/stock');admin.get_by_role('button',name='Справочники').click()
+            admin.locator('#productSku').fill('FLOUR');admin.locator('#productName').fill('Flour');admin.locator('#productMinimum').fill('2');admin.locator('#productForm button').click();expect(admin.locator('#productRows')).to_contain_text('Flour')
+            for name in ('Main stock','Prep stock'):
+                admin.locator('#warehouseName').fill(name);admin.locator('#warehouseForm button').click();expect(admin.locator('#warehouseList')).to_contain_text(name)
+            admin.locator('#supplierName').fill('Synthetic supplier');admin.locator('#supplierForm button').click();expect(admin.locator('#supplierList')).to_contain_text('Synthetic supplier')
+            warehouse=staff('warehouse');expect(warehouse.locator('h1')).to_contain_text('Склад');expect(warehouse.locator('#productForm')).to_have_count(0)
+            def newdoc(page,kind,qty,from_name=None,to_name=None,unit='kg',cost=None):
+                page.get_by_role('button',name='Документы',exact=True).click();page.locator('#newDocument').click();page.locator('#docType').select_option(kind)
+                if from_name: page.locator('#fromWarehouse').select_option(label=from_name)
+                if to_name: page.locator('#toWarehouse').select_option(label=to_name)
+                if kind=='receipt':page.locator('#docSupplier').select_option(label='Synthetic supplier')
+                page.locator('#docReason').fill('Synthetic '+kind)
+                page.locator('#addLine').click();row=page.locator('#docLines .line').first;row.get_by_label('Товар',exact=True).select_option(label='FLOUR · Flour');row.get_by_label('Единица',exact=True).select_option(unit)
+                row.get_by_label('Факт. остаток' if kind=='inventory' else 'Количество',exact=True).fill(qty)
+                if cost:row.get_by_label('Сумма строки, ₽').fill(cost)
+                page.get_by_role('button',name='Сохранить черновик').click();expect(page.locator('#documentDetail')).to_contain_text('Черновик')
+            def post(page):
+                page.get_by_role('button',name='Провести документ').click();d=page.locator('dialog');d.get_by_label('Причина').fill('Confirmed by fixture');d.get_by_role('button',name='Подтвердить').click()
+            newdoc(warehouse,'receipt','5000',to_name='Main stock',unit='g',cost='123.45')
+            warehouse.get_by_role('button',name='Редактировать').click();warehouse.locator('#docLines .line').first.get_by_label('Количество',exact=True).fill('6000');warehouse.get_by_role('button',name='Сохранить черновик').click();expect(warehouse.locator('#documentDetail')).to_contain_text('6000')
+            warehouse.route('**/api/stock/documents/*/post',drop_reply,times=1);post(warehouse);expect(warehouse.locator('#pending')).to_be_visible();warehouse.reload();warehouse.get_by_role('button',name='Повторить операцию').click();expect(warehouse.locator('#documentDetail')).to_contain_text('Проведён')
+            warehouse.get_by_role('button',name='Остатки').click();expect(warehouse.locator('#balanceRows')).to_contain_text(re.compile(r'6(?:\.0+)? кг'))
+            newdoc(warehouse,'transfer','1.5',from_name='Main stock',to_name='Prep stock');post(warehouse);expect(warehouse.locator('#documentDetail')).to_contain_text('Проведён')
+            newdoc(warehouse,'writeoff','0.5',from_name='Main stock');expect(warehouse.get_by_role('button',name='Провести документ')).to_have_count(0)
+            admin.goto(base+'/stock');admin.get_by_role('button',name='Документы',exact=True).click();admin.locator('#documentList button').filter(has_text='Списание').first.click();post(admin);expect(admin.locator('#documentDetail')).to_contain_text('Проведён')
+            newdoc(admin,'inventory','0',to_name='Prep stock')
+            newdoc(warehouse,'transfer','0.5',from_name='Main stock',to_name='Prep stock');post(warehouse);expect(warehouse.locator('#documentDetail')).to_contain_text('Проведён')
+            post(admin);expect(admin.locator('#error')).not_to_be_empty();expect(admin.locator('#documentDetail')).to_contain_text('Черновик')
+            admin.get_by_role('button',name='Редактировать').click();expect(admin.get_by_text('Остаток изменился!',exact=False)).to_be_visible();admin.get_by_role('button',name='Пересчитать и обновить базу').click();row=admin.locator('#docLines .line').first;expect(row.get_by_label('Факт. остаток')).to_have_value('');row.get_by_label('Факт. остаток').fill('0');admin.get_by_role('button',name='Сохранить черновик').click();expect(admin.locator('#documentDetail')).to_contain_text('Черновик');post(admin);expect(admin.locator('#documentDetail')).to_contain_text('Проведён')
+            newdoc(warehouse,'writeoff','1',from_name='Main stock');warehouse.get_by_role('button',name='Аннулировать черновик').click();d=warehouse.locator('dialog');d.get_by_label('Причина').fill('Fixture void');d.get_by_role('button',name='Подтвердить').click();expect(warehouse.locator('#documentDetail')).to_contain_text('Аннулирован')
+            warehouse.get_by_role('button',name='Движения').click();expect(warehouse.locator('#movementRows')).to_contain_text('Flour');expect(warehouse.locator('#movementRows tr')).to_have_count(7)
+            warehouse.get_by_role('button',name='Остатки').click();warehouse.locator('#balanceWarehouse').select_option(label='Prep stock');expect(warehouse.locator('#balanceRows')).to_contain_text(re.compile(r'0(?:\.0+)? кг'));expect(warehouse.locator('#balanceRows .low-tag')).to_be_visible()
+            with warehouse.expect_download() as downloaded: warehouse.get_by_role('link',name='Скачать CSV').click()
+            assert downloaded.value.suggested_filename.endswith('.csv')
+            assert not errors,errors
+            print('PASS: stock browser catalogs, warehouse role, receipt/edit/post/replay, transfer, controlled writeoff, zero count, void, balances/movements CSV.')
+            browser.close()
+    finally:
+        server.shutdown();thread.join(timeout=3)

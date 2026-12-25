@@ -329,7 +329,7 @@ class StaffUser(db.Model):
     role = db.Column(db.String(20), nullable=False)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     session_version = db.Column(db.Integer, nullable=False, default=1)
-    __table_args__ = (db.CheckConstraint("role IN ('admin','manager','cashier','kitchen','waiter')", name='ck_staff_role'),)
+    __table_args__ = (db.CheckConstraint("role IN ('admin','manager','cashier','kitchen','waiter','warehouse')", name='ck_staff_role'),)
 
 
 class OrderEvent(db.Model):

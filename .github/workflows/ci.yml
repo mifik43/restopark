@@ -43,6 +43,8 @@ jobs:
             /kds.py
             /bills.py
             /cash.py
+            /stock.py
+            /stock_models.py
             /requirements.txt
             /tests/
             /templates/
@@ -74,3 +76,4 @@ jobs:
           python tests/browser_kds_smoke.py
           python tests/browser_bills_smoke.py
           python tests/browser_cash_smoke.py
+          python tests/browser_stock_smoke.py
