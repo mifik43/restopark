@@ -74,6 +74,7 @@ jobs:
             /wsgi.py
             /vendor/
             /scripts/vendor_browser_assets.py
+            /scripts/check_git_artifacts.py
             /tests/
             /templates/
             /migrations/
@@ -87,6 +88,8 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
+      - name: Reject runtime artifacts anywhere in the Git commit
+        run: python scripts/check_git_artifacts.py
       - run: pip install -r requirements.txt pytest
       - name: Audit production Python dependencies
         run: |
