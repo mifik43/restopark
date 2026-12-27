@@ -318,7 +318,9 @@ def documents():
         before=optional_id('before_id');query=StockDocument.query
         if before is not None:query=query.filter(StockDocument.id<before)
         docs=query.order_by(StockDocument.id.desc()).limit(101).all()
-        return jsonify(documents=[document_dict(doc) for doc in docs[:100]],next_before_id=docs[99].id if len(docs)>100 else None)
+        from settlement_models import SupplierReturn
+        returned={r.document_id:r.id for r in SupplierReturn.query.filter(SupplierReturn.document_id.in_([d.id for d in docs[:100]])).all()}
+        return jsonify(documents=[dict(document_dict(doc),supplier_return_id=returned.get(doc.id)) for doc in docs[:100]],next_before_id=docs[99].id if len(docs)>100 else None)
     except StockError as exc:return error(str(exc),exc.status)
 
 
@@ -340,8 +342,13 @@ def document_detail(ident):
     history.extend(lot_row(layer,movement,layer.original_quantity_base,'in') for layer,movement in arrivals[:500])
     from purchase_models import PurchaseReceipt
     purchase=PurchaseReceipt.query.filter_by(document_id=ident).one_or_none()
+    from settlement_models import SupplierReturn
+    returned=SupplierReturn.query.filter_by(document_id=ident).one_or_none()
+    return_source=dict(id=returned.id,receipt_document_id=returned.receipt_document_id,supplier_name=returned.supplier_name) if returned else None
+    return_count=SupplierReturn.query.filter_by(receipt_document_id=ident).count()
     return jsonify(purchase_order_id=purchase.order_id if purchase else None,batch_movements=history,batch_movements_truncated=len(allocations)>500 or len(arrivals)>500,
-        document=document_dict(doc,True),operations=[op.to_dict() for op in StockOperation.query.filter_by(document_id=ident).order_by(StockOperation.id.desc())],valuation_movements=[movement_dict(m) for m in StockMovement.query.filter_by(document_id=ident).order_by(StockMovement.id)])
+        supplier_return=return_source,return_count=return_count,document=dict(document_dict(doc,True),supplier_return_id=returned.id if returned else None),
+        operations=[op.to_dict() for op in StockOperation.query.filter_by(document_id=ident).order_by(StockOperation.id.desc())],valuation_movements=[movement_dict(m) for m in StockMovement.query.filter_by(document_id=ident).order_by(StockMovement.id)])
 
 
 def lot_date(value):
@@ -622,7 +629,9 @@ def movements():
         if wh is not None:query=query.filter_by(warehouse_id=wh)
         if product is not None:query=query.filter_by(product_id=product)
         rows=query.order_by(StockMovement.id.desc()).limit(101).all()
-        return jsonify(movements=[movement_dict(m) for m in rows[:100]],
+        from settlement_models import SupplierReturn
+        returned={r.document_id:r.id for r in SupplierReturn.query.filter(SupplierReturn.document_id.in_([m.document_id for m in rows[:100]])).all()}
+        return jsonify(movements=[dict(movement_dict(m),supplier_return_id=returned.get(m.document_id)) for m in rows[:100]],
             next_before_id=rows[99].id if len(rows)>100 else None)
     except StockError as exc:return error(str(exc),exc.status)
 

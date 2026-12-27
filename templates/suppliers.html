@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RESTOPARK · Поставщики</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/suppliers.css') }}">
+</head><body>
+{% macro money(value) %}{{ value|replace('.',',') ~ ' ₽' if value is not none else 'Неизвестно' }}{% endmacro %}
+{% macro qty(value,unit) %}{{ value|replace('.',',') ~ ' ' ~ {'kg':'кг','l':'л','pcs':'шт.'}[unit] if value is not none else 'Неизвестно' }}{% endmacro %}
+{% set statuses={'active':'Действует','future':'Будущее','expired':'Истекло','withdrawn':'Отозвано','inactive':'Недоступный товар/поставщик'} %}
+{% set outcomes={'on_time':'Полностью в срок','late_received':'Полностью с опозданием','closed_short':'Закрыт с недопоставкой','overdue_open':'Открыт, просрочен остаток','pending':'Срок сегодня, ожидается','unknown':'Нужна сверка'} %}
+<header><div class="brand">RESTOPARK · ЗАКУПКИ</div><h1>Поставщики и цены</h1>
+<nav aria-label="Рабочие разделы"><a href="/workspace">Рабочие разделы</a><a href="/purchases">Закупки</a><a href="/planning">Планирование</a><a href="/stock">Склад</a><a href="/costs">Себестоимость</a><span>{{ current_staff().username }}</span></nav></header>
+<main>
+<nav class="supplier-tabs" aria-label="Поставщики">
+<a href="{{ url_for('suppliers.page',tab='history',product_id=product.id if product else none,supplier_id=supplier.id if supplier else none,days=days) }}" {% if tab=='history' %}aria-current="page"{% endif %}>История цен</a>
+<a href="{{ url_for('suppliers.page',tab='offers',product_id=product.id if product else none,supplier_id=supplier.id if supplier else none) }}" {% if tab=='offers' %}aria-current="page"{% endif %}>Предложения и сравнение</a>
+<a href="{{ url_for('suppliers.page',tab='performance',supplier_id=supplier.id if supplier else none,days=days) }}" {% if tab=='performance' %}aria-current="page"{% endif %}>Надёжность поставок</a>
+</nav>
+{% if error_text %}<p role="alert" class="warning error">{{ error_text }}</p>{% endif %}
+<article>
+<form class="filter supplier-filter" method="get">
+<input type="hidden" name="tab" value="{{ tab }}">
+{% if tab!='performance' %}
+<label>Товар<select name="product_id" required><option value="">Выберите товар</option>{% for p in products %}<option value="{{ p.id }}" {% if product and product.id==p.id %}selected{% endif %}>{{ p.sku }} · {{ p.name }}{% if not p.active %} (неактивен){% endif %}</option>{% endfor %}</select></label>
+{% endif %}
+<label>Поставщик<select name="supplier_id"><option value="">Все поставщики</option>{% for s in suppliers %}<option value="{{ s.id }}" {% if supplier and supplier.id==s.id %}selected{% endif %}>{{ s.name }}{% if not s.active %} (неактивен){% endif %}</option>{% endfor %}</select></label>
+{% if tab=='offers' %}
+<label>Нужный объём{% if product %} ({{ {'kg':'кг','l':'л','pcs':'шт.'}[product.base_unit] }}){% endif %}<input name="quantity" inputmode="decimal" maxlength="24" value="{{ requested_quantity }}" placeholder="Необязательно, напр. 10"></label>
+{% else %}
+<label>Период (дней)<input type="number" min="1" max="365" name="days" value="{{ days }}" required></label>
+{% endif %}
+<button class="primary" type="submit">Показать</button>
+</form>
+</article>
+
+{% if tab=='history' %}
+<article><h2>Фактические закупочные цены</h2>
+<p class="notice">Только проведённые складские приходы с поставщиком, включая приходы вне заказа. Плановые суммы и предложения не считаются фактом. Цена за кг/л/шт. взвешивается по объёму, а не по числу строк. При неизвестной сумме показывается лишь оценённая часть. Изменение — две последние накладные одного поставщика за выбранный период на этот товар, если обе полностью оценены.</p>
+{% if not product %}<p>Выберите товар, чтобы узнать историю и динамику цен.</p>
+{% else %}
+<p class="small">{{ product.name }} · {{ data.start }} – {{ data.end }}. Суммы в рублях, цена округлена только для показа. Сравнение не учитывает различия условий, доставки и качества.</p>
+{% if data.unreconciled_lines %}<p class="warning">Строки с несогласованными единицами или объёмами: {{ data.unreconciled_lines }}. Такие накладные исключены; полные сравнительные оценки подавлены. Нужна проверка склада.</p>{% endif %}
+{% if data.suppliers %}
+<div class="scroll"><table><thead><tr><th>Поставщик / накладных</th><th>Фактический объём</th><th>Известная стоимость</th><th>Средняя цена единицы</th><th>Последние две цены</th><th>Изменение</th></tr></thead><tbody>
+{% for s in data.suppliers %}
+<tr class="supplier-history-row"><td><strong>{{ s.supplier_name }}</strong><div class="small">{{ s.documents }} накл.</div></td><td>{{ qty(s.quantity,data.unit) }}<div class="small">Без цены: {{ qty(s.unknown_quantity,data.unit) }}</div></td>
+<td>{{ money(s.known_amount) }}<div class="small">Оценено: {{ qty(s.known_quantity,data.unit) }}</div></td><td>{{ money(s.unit_price) }}{% if s.unit_price is none and s.known_unit_price is not none %}<div class="small">Только известная часть: {{ money(s.known_unit_price) }}</div>{% endif %}</td>
+<td>{{ money(s.latest_price) }} <span class="small">({{ s.latest_day }})</span><br>{{ money(s.previous_price) }}{% if s.previous_day %} <span class="small">({{ s.previous_day }})</span>{% endif %}</td>
+<td {% if s.price_increased %}class="rise"{% endif %}>{% if s.price_increased %}<strong>Подорожание</strong><br>{% endif %}{{ money(s.delta) }}{% if s.change_percent is not none %}<div>{{ s.change_percent|replace('.',',') }}%</div>{% elif s.delta is not none %}<div class="small">% неизвестен (база 0)</div>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+<a class="download" href="{{ url_for('suppliers.history_export',product_id=product.id,supplier_id=supplier.id if supplier else none,days=days) }}">Скачать CSV истории</a>
+<h3>Накладные</h3>
+<div class="scroll"><table><thead><tr><th>Документ</th><th>Поставщик / склад</th><th>Количество</th><th>Сумма</th><th>Цена за единицу</th></tr></thead><tbody>
+{% for r in data.rows %}
+<tr class="receipt-row"><td><a href="{{ url_for('stock.stock_page',document_id=r.document_id) }}">{{ r.number }}</a><div class="small">{{ r.day }}{% if r.reference %} · {{ r.reference }}{% endif %}</div>{% if r.order_id %}<a class="small" href="{{ url_for('purchases.page',order_id=r.order_id) }}">Заказ поставщику</a>{% endif %}</td>
+<td>{{ r.supplier_name }}<div class="small">{{ r.warehouse }}</div></td><td>{{ qty(r.quantity,data.unit) }}<div class="small">Без цены: {{ qty(r.unknown_quantity,data.unit) }}</div></td>
+<td>{{ money(r.total_amount) }}{% if r.total_amount is none and r.known_amount is not none %}<div class="small">Известная сумма: {{ money(r.known_amount) }}</div>{% endif %}</td><td>{{ money(r.unit_price) }}{% if r.unit_price is none and r.known_unit_price is not none %}<div class="small">Оценённая часть: {{ money(r.known_unit_price) }}</div>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5">Нет накладных на этой странице.</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p>Нет согласованных проведённых приходов по выбранным условиям.</p>{% endif %}
+{% endif %}
+</article>
+{% elif tab=='offers' %}
+<article><h2>Ручная регистрация предложения</h2>
+<p class="notice">Введите полученное от поставщика предложение, не вымышленную рыночную цену. Стоимость указывается за <strong>весь предложенный объём</strong>, срок действия — включительно. Условия доставки, скидки и налоги должны быть понятны из источника. Запись не создаёт заказ, оплату или движение запасов. Если условия изменились, отзовите прежнюю запись и добавьте новую.</p>
+<form method="post" action="{{ url_for('suppliers.create_form') }}" class="offer-form">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="request_key" value="{{ operation_key }}">
+<div class="two">
+<label>Товар<select name="product_id" required><option value="">Выберите товар</option>{% for p in products if p.active %}<option value="{{ p.id }}" {% if form_values.get('product_id')==p.id or not form_values and product and product.id==p.id %}selected{% endif %}>{{ p.sku }} · {{ p.name }}</option>{% endfor %}</select></label>
+<label>Поставщик<select name="supplier_id" required><option value="">Выберите поставщика</option>{% for s in suppliers if s.active %}<option value="{{ s.id }}" {% if form_values.get('supplier_id')==s.id or not form_values and supplier and supplier.id==s.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}</select></label>
+<label>Количество<input name="quantity" inputmode="decimal" maxlength="24" value="{{ form_values.get('quantity','') }}" required></label>
+<label>Единица<select name="input_unit" required>
+{% for unit,label in [('kg','кг'),('g','г'),('l','л'),('ml','мл'),('pcs','шт.')] %}
+<option value="{{ unit }}" {% if form_values.get('input_unit')==unit or not form_values and product and product.base_unit==unit %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label>Сумма предложения, ₽<input name="total" inputmode="decimal" maxlength="24" value="{{ form_values.get('total','') }}" required></label>
+<label>Источник/номер предложения<input name="reference" maxlength="120" value="{{ form_values.get('reference','') }}" required></label>
+<label>Действует с<input type="date" name="valid_from" value="{{ form_values.get('valid_from',today) }}" required></label>
+<label>Действует по<input type="date" name="valid_until" value="{{ form_values.get('valid_until',today) }}" required></label>
+<label>Срок поставки, дней<input type="number" min="0" max="365" name="lead_days" value="{{ form_values.get('lead_days') if form_values.get('lead_days') is not none else '' }}" placeholder="Неизвестно"></label>
+<label>Условия, доставка, налоги<textarea name="terms" maxlength="200" rows="2">{{ form_values.get('terms','') }}</textarea></label>
+</div>
+<button type="submit" class="primary">Записать предложение</button>
+</form>
+</article>
+<article><h2>Сравнение предложений</h2>
+<p class="notice">Удельная цена одинакова по базовой единице товара. Она не доказывает, что другой объём можно купить по этой цене. Самое дешёвое предложение выделяется только среди действующих записей на точно запрошенный объём. Срок и условия проверяет менеджер; рейтинг не оформляет заказ автоматически.</p>
+{% if not product %}<p>Выберите товар для сравнения.</p>
+{% else %}
+{% if data.target %}<p>Для {{ qty(data.target,data.unit) }} найдено действующих предложений на точный объём: <strong>{{ data.exact_offer_count }}</strong>.</p>{% endif %}
+{% if data.rows %}
+<div class="scroll"><table><thead><tr><th>Поставщик / источник</th><th>Статус</th><th>Объём / сумма</th><th>Цена единицы</th><th>Действует / срок поставки</th><th>Аудит и действие</th></tr></thead><tbody>
+{% for r in data.rows %}
+<tr class="offer-row{% if r.best %} best{% endif %}"><td><strong>{{ r.supplier_name }}</strong><div class="small">{{ r.reference }}</div>{% if r.terms %}<p class="small">{{ r.terms }}</p>{% endif %}</td>
+<td>{{ statuses[r.status] }}{% if r.best %}<div class="best-badge">Минимальная сумма на этот объём</div>{% elif r.exact_quantity is false %}<div class="small">Другой объём</div>{% endif %}</td>
+<td>{{ qty(r.quantity,r.unit) }}<br>{{ money(r.total) }}</td><td>{{ money(r.unit_price) }}</td><td>{{ r.valid_from }} – {{ r.valid_until }}<div class="small">{% if r.lead_days is not none %}{{ r.lead_days }} дн.{% else %}Срок неизвестен{% endif %}</div></td>
+<td><div class="small">Записал: {{ r.created_by }} · {{ r.created_at[:10] }}</div>{% if r.withdrawn_at %}<div class="small">Отозвал: {{ r.withdrawn_by }} · {{ r.withdrawn_reason }}</div>{% else %}
+<details><summary>Отозвать</summary><form method="post" action="{{ url_for('suppliers.withdraw_form',ident=r.id) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="request_key" value="{{ new_key() }}"><input type="hidden" name="revision" value="{{ r.revision }}">
+<label>Причина<input name="reason" maxlength="200" required></label><button class="danger" type="submit">Подтвердить отзыв</button>
+</form></details>
+{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+<p class="small">После выбора предложения вручную создайте черновик закупки, сверьте цену, срок, объём и условия.</p><a class="download" href="/purchases">Перейти к заказам поставщикам</a>
+{% else %}<p>По выбранному товару пока нет предложений.</p>{% endif %}
+{% endif %}
+</article>
+{% else %}
+<article><h2>Надёжность поставок</h2>
+<p class="notice">По заказам с ожидаемой датой в периоде. Полностью и вовремя — все заказанные позиции реально приняты по проведённым связанным приходам не позднее ожидаемой даты включительно. Просроченный остаток и закрытие с недопоставкой считаются невыполнением в срок. Заказы с ещё не истёкшим сроком сегодня и несогласованными данными исключены из знаменателя. Отменённые и черновые заказы не оцениваются; приёмка вне заказа не имеет согласованного срока. Это результат план-графика, а не доказанная вина поставщика.</p>
+{% if data.suppliers %}
+<p class="small">Дата поставки по плану: {{ data.start }} – {{ data.end }}. Малый объём истории не гарантирует качество будущей работы.</p>
+<div class="scroll"><table><thead><tr><th>Поставщик</th><th>Полностью в срок</th><th>Полностью позднее</th><th>Закрыто с недопоставкой</th><th>Открыто просрочено</th><th>Ожидается сегодня / нужна сверка</th><th>Доля в срок</th></tr></thead><tbody>
+{% for s in data.suppliers %}
+<tr class="performance-row"><td><strong>{{ s.supplier_name }}</strong><div class="small">Заказов в периоде: {{ s.orders }}</div></td><td>{{ s.on_time }}</td><td>{{ s.late_received }}</td><td>{{ s.closed_short }}</td><td>{{ s.overdue_open }}</td><td>{{ s.pending }} / {{ s.unknown }}</td><td>{% if s.on_time_percent is not none %}<strong>{{ s.on_time_percent|replace('.',',') }}%</strong><div class="small">Оценено: {{ s.evaluated }}</div>{% else %}Неизвестно{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+<h3>Заказы</h3>
+<div class="scroll"><table><thead><tr><th>Заказ</th><th>Поставщик</th><th>Плановая дата</th><th>Итог</th><th>Неполные позиции</th></tr></thead><tbody>
+{% for r in data.orders %}
+<tr><td><a href="{{ url_for('purchases.page',order_id=r.order_id) }}">{{ r.number }}</a></td><td>{{ r.supplier_name }}</td><td>{{ r.due_on }}</td><td>{{ outcomes[r.status] }}</td><td>{% if r.short_lines is none %}Нужна сверка{% else %}{% for l in r.short_lines %}<div>{{ l.name }}: {{ qty(l.received,l.unit) }} / {{ qty(l.ordered,l.unit) }}</div>{% else %}—{% endfor %}{% endif %}</td></tr>
+{% else %}<tr><td colspan="5">Нет заказов на этой странице.</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p>Нет заказов с ожидаемыми датами в выбранном периоде. Надёжность неизвестна.</p>{% endif %}
+</article>
+{% endif %}
+{% if data.get('page') and (data.count or page_no>1) %}
+<nav class="pager" aria-label="Страницы">
+{% if page_no>1 %}<a href="{{ url_for('suppliers.page',tab=tab,product_id=product.id if product else none,supplier_id=supplier.id if supplier else none,days=days,quantity=requested_quantity,page=page_no-1) }}">← Предыдущая</a>{% endif %}
+<span>Страница {{ page_no }} · записей {{ data.count }}</span>
+{% if data.has_more %}<a href="{{ url_for('suppliers.page',tab=tab,product_id=product.id if product else none,supplier_id=supplier.id if supplier else none,days=days,quantity=requested_quantity,page=page_no+1) }}">Следующая →</a>{% endif %}
+</nav>
+{% endif %}
+</main></body></html>

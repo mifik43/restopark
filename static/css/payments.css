@@ -1,0 +1,12 @@
+.pay-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.pay-metric{overflow-wrap:anywhere;padding:10px;background:#edf2f7;border-radius:8px;font-size:.9rem}
+.pay-metric strong{display:block;font-size:1.2rem}
+.pay-order{width:100%;text-align:left;margin:6px 0;display:grid;gap:4px;background:#f7f9fc}
+.pay-order[aria-pressed=true]{outline:3px solid #2563eb;outline-offset:-3px;background:#edf5ff}
+.payment-card{border:1px solid #dfe4ea;padding:12px;border-radius:10px;margin:10px 0;overflow-wrap:anywhere}
+.payment-card p{margin:6px 0}.payment-card strong{display:block}
+dialog{width:min(94vw,540px);max-height:88vh;overflow:auto;border:1px solid #b7c2d0;border-radius:14px;padding:20px;background:#fff;color:#202936}
+dialog::backdrop{background:#182332aa}dialog h2{margin-top:0}dialog input,dialog select,dialog textarea{width:100%}dialog textarea{resize:vertical;min-height:80px}
+.confirm{display:flex;align-items:start;gap:8px;font-weight:600}.confirm input{width:auto;min-height:0;margin-top:5px}
+#searchForm{align-items:end}#detail p,#message,#error{overflow-wrap:anywhere}.pay-status{font-weight:600;color:#1c5d31}
+@media(max-width:430px){.pay-metrics{grid-template-columns:minmax(0,1fr)}}

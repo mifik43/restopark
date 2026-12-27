@@ -13,6 +13,10 @@
         .sidebar .nav-link.active { color: #0d6efd; }
         main { padding-top: 20px; }
         @media (max-width: 767.98px) {
+            body { padding-top: 0; }
+            .navbar.fixed-top { position: sticky; top: 0; }
+            .navbar .container-fluid { gap: .25rem; }
+            .navbar .btn { font-size: .82rem; padding: .3rem .45rem; }
             .sidebar { display: none; }
             .sidebar.show { display: block; position: fixed; top: 54px; bottom: 0; width: 250px; background: #f8f9fa; z-index: 1040; overflow-y: auto; padding-top: 0; }
             main { margin-left: 0 !important; width: 100%; }
@@ -26,11 +30,11 @@
     <nav class="navbar navbar-dark bg-dark fixed-top">
         <div class="container-fluid">
             <button class="navbar-toggler d-md-none" type="button" id="sidebarToggle"><i class="bi bi-list"></i></button>
-            <a class="navbar-brand" href="{{ url_for('admin_orders') if current_staff().role == 'cashier' else (url_for('admin_sales') if current_staff().role == 'manager' else url_for('admin_dashboard')) }}">🍽️ RESTOPARK — Самара</a>
-            <div class="d-flex">
-                {% if current_staff().role in ('admin','manager') %}<a href="/costs" class="btn btn-outline-light me-2">Себестоимость</a><a href="/planning" class="btn btn-outline-light me-2">Планирование</a><a href="/recipes" class="btn btn-outline-light me-2">Техкарты</a><a href="/stock" class="btn btn-outline-light me-2">Склад</a><a href="/production" class="btn btn-outline-light me-2">Производство</a><a href="/purchases" class="btn btn-outline-light me-2">Закупки</a>{% endif %}{% if current_staff().role in ('admin','manager','cashier') %}<a href="/cash" class="btn btn-outline-light me-2">Кассы</a>{% endif %}<a href="/pos" class="btn btn-outline-light me-2">POS / Залы</a>
-                <a href="{{ url_for('index') }}" class="btn btn-outline-light me-2" target="_blank">Сайт</a>
-                {% if current_staff().role in ('admin','manager') %}<a href="/pos/bill-history" class="btn btn-outline-light me-2">История счетов</a><a href="/kds/settings" class="btn btn-outline-light me-2">Станции и стоп-лист</a><a href="{{ url_for('kitchen_admin') }}" class="btn btn-outline-light me-2" target="_blank">Кухня</a><a href="{{ url_for('waiter_page') }}" class="btn btn-outline-light me-2" target="_blank">Зал</a>{% endif %}
+            <a class="navbar-brand" href="{{ url_for('admin_orders') if current_staff().role == 'cashier' else (url_for('admin_sales') if current_staff().role == 'manager' else url_for('admin_dashboard')) }}">🍽️ RESTOPARK</a>
+            <div class="d-flex flex-wrap gap-1">
+                <a href="/workspace" class="btn btn-outline-light">Рабочие разделы</a>
+                {% if current_staff().role in ('admin','manager','cashier') %}<a href="/cash" class="btn btn-outline-light">Кассы</a>{% endif %}<a href="/pos" class="btn btn-outline-light">POS / Залы</a>
+                <a href="{{ url_for('index') }}" class="btn btn-outline-light" target="_blank" rel="noopener">Сайт</a>
                 <form method="post" action="{{ url_for('admin_logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-danger">Выйти</button></form>
             </div>
         </div>

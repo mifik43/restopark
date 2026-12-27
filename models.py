@@ -196,6 +196,7 @@ class Order(db.Model):
             'status': self.fulfillment_status,
             'paid': bool(self.paid),
             'payment_status': self.payment_status,
+            'payment_method': self.payment_method,
             'cash_shift_id': self.cash_shift_id,
             'created_at': self.created_at.replace(tzinfo=timezone.utc).isoformat() if self.created_at.tzinfo is None else self.created_at.isoformat(),
             'total_price': self.total_price,

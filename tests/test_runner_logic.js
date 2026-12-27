@@ -59,3 +59,31 @@ test('physics depends on game time, not visual frame count; bad delta ignored an
     r.action('right');r.collect({kind:'fries'});r.collect({kind:'coin'});r.reset();
     assert.equal(r.lane,1);assert.equal(r.coins,0);assert.equal(r.score,0);assert.equal(r.shield,0);assert.equal(r.elapsed,0);assert.equal(r.over,false);
 });
+
+test('three original scenic checkpoints follow distance, not time or score, and cycle',()=>{
+    const {routeInfo,ROUTE_NAMES,ROUTE_LEG}=require('../static/js/runner.js');
+    assert.equal(routeInfo(0).name,ROUTE_NAMES[0]);
+    assert.equal(routeInfo(ROUTE_LEG-.1).remaining,1);
+    assert.equal(routeInfo(ROUTE_LEG).name,ROUTE_NAMES[1]);
+    assert.equal(routeInfo(ROUTE_LEG*2).index,2);
+    assert.equal(routeInfo(ROUTE_LEG*3).name,ROUTE_NAMES[0]);
+    assert.equal(routeInfo(ROUTE_LEG*3).lap,3);
+    const r=fresh();r.distance=ROUTE_LEG-.1;r.step(STEP);
+    assert.deepEqual(r.drainEvents(),[{kind:'checkpoint',index:1}]);
+    assert.equal(r.score,Math.floor(r.distance/2));
+    steps(r,20);assert.deepEqual(r.drainEvents(),[]);
+});
+
+test('pickup, shield, obstacle and landing feedback are bounded, consumed once and reset',()=>{
+    const r=fresh();r.entities=[{kind:'coin',lane:1,distance:.5}];steps(r,3);
+    assert.deepEqual(r.drainEvents(),[{kind:'coin'}]);assert.equal(r.coins,1);
+    r.action('jump');r.action('jump');assert.deepEqual(r.drainEvents(),[{kind:'jump'}]);
+    steps(r,60);assert.deepEqual(r.drainEvents(),[{kind:'touchdown'}]);
+    r.collect({kind:'fries'});assert.deepEqual(r.drainEvents(),[{kind:'fries'}]);
+    r.entities=[{kind:'block',lane:1,distance:r.distance+.4}];steps(r,3);
+    assert.deepEqual(r.drainEvents(),[{kind:'absorbed',obstacle:'block'}]);assert.equal(r.shield,2);
+    r.shield=0;r.entities=[{kind:'gate',lane:1,distance:r.distance+.4}];steps(r,3);
+    assert.deepEqual(r.drainEvents(),[{kind:'collision',obstacle:'gate'}]);assert.equal(r.lastHit,'gate');
+    for(let i=0;i<100;i++)r.emit('test');assert.equal(r.events.length,32);
+    r.reset();assert.equal(r.lastHit,null);assert.deepEqual(r.drainEvents(),[]);
+});

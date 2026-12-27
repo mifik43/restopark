@@ -13,6 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from models import db, CashRegister, CashShift, CashMovement, CashOperation, utc_iso
+from payment_models import PaymentEvent
 from pos import now_utc, text_value, valid_id
 from staff import current_staff, staff_required
 
@@ -68,8 +69,17 @@ def ledger_totals(shift,movements=None):
         for movement in movements:
             total,count=amounts.get(movement.kind,(0,0));amounts[movement.kind]=(total+movement.amount,count+1)
     sales,sales_count=amounts.get('sale',(0,0));deposit=amounts.get('deposit',(0,0))[0];withdrawal=amounts.get('withdrawal',(0,0))[0]
+    # New payments share the existing sale movement for the cash portion.
+    # Card receipts do not enter cash on hand; cash refunds are independent
+    # immutable payment events, not generic cash withdrawals.
+    external=db.session.query(PaymentEvent.kind,func.sum(PaymentEvent.cash_amount),func.sum(PaymentEvent.card_amount),func.count(PaymentEvent.id)).filter(PaymentEvent.shift_id==shift.id).group_by(PaymentEvent.kind).all()
+    channels={kind:(int(ch),int(ca),count) for kind,ch,ca,count in external}
+    card_sales=channels.get('sale',(0,0,0))[1]
+    cash_refunds,card_refunds,refund_count=channels.get('refund',(0,0,0))
     return dict(sales_total=sales,sales_count=sales_count,deposit_total=deposit,withdrawal_total=withdrawal,
-                ledger_expected_cash=shift.opening_cash+sales+deposit-withdrawal)
+                cash_refunds_total=cash_refunds,card_sales_total=card_sales,card_refunds_total=card_refunds,
+                refund_count=refund_count,
+                ledger_expected_cash=shift.opening_cash+sales+deposit-withdrawal-cash_refunds)
 
 
 def summary(shift,movements=None):
@@ -268,7 +278,13 @@ def detail(shift_id):
     shift=db.session.get(CashShift,shift_id) if valid_id(shift_id) else None
     if not shift:return error('Смена не найдена',404)
     movements=CashMovement.query.filter_by(shift_id=shift_id).order_by(CashMovement.id.desc()).all()
-    return jsonify(shift=summary(shift,movements),movements=[m.to_dict() for m in movements],
+    payments=PaymentEvent.query.filter_by(shift_id=shift_id).order_by(PaymentEvent.id.desc()).all()
+    cash_entries=[m.to_dict() for m in movements]
+    cash_entries.extend(dict(id=e.id,kind='refund',amount=e.cash_amount,actor=e.actor_name,reason=e.reason,
+         order_id=e.order_id,order_number=e.order_number,created_at=utc_iso(e.created_at)) for e in payments if e.kind=='refund' and e.cash_amount)
+    cash_entries.sort(key=lambda e:(e['created_at'] or '',e['id']),reverse=True)
+    return jsonify(shift=summary(shift,movements),movements=cash_entries,
+                   card_movements=[e.to_dict() for e in payments if e.card_amount],
                    operations=[op.to_dict() for op in CashOperation.query.filter_by(shift_id=shift_id).order_by(CashOperation.id.desc())])
 
 
@@ -286,13 +302,22 @@ def export_shift(shift_id):
     data=summary(shift,movements);buffer=io.StringIO();writer=csv.writer(buffer)
     writer.writerow(['НЕФИСКАЛЬНЫЙ ОТЧЁТ ПО КАССОВОЙ СМЕНЕ',shift.id,safe_text(shift.register_name),'Закрытая смена' if shift.closed_at else 'Текущий остаток, смена открыта'])
     writer.writerow(['Открыта',data['opened_at'],safe_text(data['opened_by']),safe_text(data['opening_reason'] or '')])
-    writer.writerow(['Размен','Наличные продажи','Внесения','Изъятия','Ожидаемый остаток','Фактический остаток','Расхождение'])
-    writer.writerow([data['opening_cash'],data['sales_total'],data['deposit_total'],data['withdrawal_total'],data['expected_cash'],data['counted_cash'],data['difference']])
+    writer.writerow(['Размен','Наличные продажи','Внесения','Изъятия','Возвраты наличными','Ожидаемый остаток','Фактический остаток','Расхождение','Получено картой','Возвращено на карту'])
+    writer.writerow([data['opening_cash'],data['sales_total'],data['deposit_total'],data['withdrawal_total'],data['cash_refunds_total'],data['expected_cash'],data['counted_cash'],data['difference'],data['card_sales_total'],data['card_refunds_total']])
     writer.writerow(['Закрыта',data['closed_at'],safe_text(data['closed_by'] or ''),safe_text(data['close_reason'] or '')])
     writer.writerow(['Время UTC','Тип','Сумма ₽','Сотрудник','Заказ','Причина'])
     names={'sale':'Наличные за заказ','deposit':'Внесение','withdrawal':'Изъятие'}
     for movement in movements:
         writer.writerow([utc_iso(movement.created_at),names[movement.kind],movement.amount,safe_text(movement.actor_name),safe_text(movement.order_number or ''),safe_text(movement.reason)])
+    events=PaymentEvent.query.filter_by(shift_id=shift_id).order_by(PaymentEvent.id).all()
+    for event in events:
+        if event.kind=='refund' and event.cash_amount:
+            writer.writerow([utc_iso(event.created_at),'Возврат наличными',event.cash_amount,safe_text(event.actor_name),safe_text(event.order_number),safe_text(event.reason)])
+    writer.writerow(['КАРТА (не входит в остаток наличных)'])
+    writer.writerow(['Время UTC','Тип','Сумма ₽','Сотрудник','Заказ','Ссылка на документ','Причина'])
+    for event in events:
+        if event.card_amount:
+            writer.writerow([utc_iso(event.created_at),'Получено картой' if event.kind=='sale' else 'Возврат на карту',event.card_amount,safe_text(event.actor_name),safe_text(event.order_number),safe_text(event.card_reference),safe_text(event.reason)])
     return send_file(io.BytesIO(buffer.getvalue().encode('utf-8-sig')),mimetype='text/csv',as_attachment=True,download_name=f'cash_shift_{shift_id}.csv')
 
 

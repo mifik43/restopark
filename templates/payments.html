@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}"><title>RESTOPARK · Оплата и возвраты</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/payments.css') }}">
+</head><body data-role="{{ current_staff().role }}" data-staff-id="{{ current_staff().id }}">
+<header><div class="brand">RESTOPARK · ДЕНЕЖНЫЙ УЧЁТ</div><h1>Оплата и возвраты</h1>
+<nav aria-label="Рабочие разделы"><a href="/workspace">Рабочие разделы</a><a href="/pos">← Залы и счета</a><a href="/cash">Кассовые смены</a><a href="/admin/orders">Заказы</a>{% if current_staff().role in ('admin','manager') %}<a href="/admin/sales">Продажи</a>{% endif %}<span>{{ current_staff().username }}</span></nav></header>
+<main>
+<p class="warning"><strong>ККТ и ОФД не подключены.</strong> Приложение не списывает деньги с карты, не возвращает их через банк и не формирует фискальные чеки. Не используйте журнал вместо ККТ. Для очного расчёта в общепите оформите внешний фискальный чек до фактической оплаты. Здесь отражайте лишь деньги, которые уже получили или фактически вернули. ФН, ФД, ФПД можно переписать из внешнего документа, но система не подтверждает их подлинность.</p>
+<div class="grid">
+<article><div class="toolbar"><h2>Заказы</h2><button id="refreshOrders" type="button">Обновить</button></div>
+<form id="searchForm" class="two"><label>Точный номер заказа<input id="searchNumber" maxlength="20" placeholder="Например A123B456"></label><button type="submit">Найти</button></form>
+<div id="orderList" aria-label="Заказы"></div><button id="moreOrders" type="button" hidden>Более ранние заказы</button></article>
+<article><h2 id="detailTitle">Выберите заказ</h2><p id="error" class="error" role="alert"></p><p id="message" role="status"></p><div id="pending" class="warning" hidden></div>
+<div id="detail"><p class="small">Выберите заказ для просмотра каналов оплаты и истории возврата.</p></div></article>
+</div></main><script defer src="{{ url_for('static',filename='js/payments.js') }}"></script></body></html>

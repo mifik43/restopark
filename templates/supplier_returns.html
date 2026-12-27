@@ -1,0 +1,21 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}"><title>RESTOPARK · Возвраты поставщикам</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/supplier_settlements.css') }}"></head>
+<body data-role="{{ current_staff().role }}" data-staff-id="{{ current_staff().id }}" data-view="returns"><header><div class="brand">RESTOPARK · СКЛАД</div><h1>Возвраты поставщикам</h1>
+<nav><a href="/workspace">Рабочие разделы</a><a href="/stock">← Склад</a><a href="/purchases">Закупки</a>{% if current_staff().role in ('admin','manager') %}<a href="/supplier-settlements">Взаиморасчёты</a>{% endif %}<span>{{ current_staff().username }}</span></nav></header>
+<main><p class="notice">Возврат отражает фактический вывоз конкретной партии. Уменьшается только её остаток на указанном складе, в том числе для просрочки. Учитывается исходный поставщик из приходного документа. Никаких автоматических платежей, уменьшения долга или изменения прошлых накладных.</p>
+<p id="error" role="alert" class="error"></p><p id="message" role="status"></p><div id="pending" class="warning" hidden></div>
+<article><h2>Партии с остатком и подтверждённым приходом</h2>
+<div class="filters"><label>Склад<select id="warehouse"></select></label><label>Поставщик<select id="supplier"></select></label><label>Товар<select id="product"></select></label><button id="refresh" type="button">Обновить</button></div>
+<div class="scroll"><table><thead><tr><th>Товар / склад</th><th>Партия, срок</th><th>Поставщик / приход</th><th>Остаток</th>{% if current_staff().role in ('admin','manager') %}<th>Действие</th>{% endif %}</tr></thead><tbody id="layers"></tbody></table></div><button id="moreLayers" type="button" hidden>Ещё партии</button>
+{% if current_staff().role in ('admin','manager') %}
+<form id="returnForm" hidden>
+<h3>Провести фактический возврат</h3><p id="selectedLayer" class="notice"></p>
+<label>Количество в базовой единице<input id="returnQuantity" inputmode="decimal" maxlength="24" required></label>
+<label>Подтверждающий документ / его строка<input id="returnReference" maxlength="120" required></label>
+<label>Причина<textarea id="returnReason" maxlength="200" rows="2" required></textarea></label>
+<p class="warning">Проведение необратимо. Укажите только фактически переданное поставщику количество. Возврат не создаёт финансовый кредит.</p>
+<div class="toolbar"><button type="submit" class="primary">Провести возврат</button><button type="button" id="cancelReturn">Отмена</button></div></form>{% endif %}</article>
+<article><div class="toolbar"><h2>Журнал возвратов</h2><button id="clearHistory" type="button" hidden>Показать весь журнал</button></div>
+<div class="scroll"><table><thead><tr><th>Дата / сотрудник</th><th>Документы</th><th>Поставщик / товар / склад</th><th>Количество</th>{% if current_staff().role in ('admin','manager') %}<th>Стоимость списанного запаса</th>{% endif %}<th>Основание</th></tr></thead><tbody id="returns"></tbody></table></div><button id="moreReturns" type="button" hidden>Более ранние возвраты</button></article></main>
+<script defer src="{{ url_for('static',filename='js/supplier_settlements.js') }}"></script></body></html>

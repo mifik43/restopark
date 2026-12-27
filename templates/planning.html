@@ -8,7 +8,7 @@
 {% macro money(value) %}{{ value|replace('.',',') ~ ' ₽' if value is not none else 'Неизвестно' }}{% endmacro %}
 {% macro qty(row,key) %}{{ row[key]|replace('.',',') ~ ' ' ~ {'kg':'кг','l':'л','pcs':'шт.'}[row.unit] if row[key] is not none else 'Нужна сверка' }}{% endmacro %}
 <header><div class="brand">RESTOPARK · УПРАВЛЕНИЕ</div><h1>Планирование меню и закупок</h1>
-<nav aria-label="Рабочие разделы"><a href="/costs">Фактическая себестоимость</a><a href="/purchases">Закупки</a><a href="/recipes">Техкарты</a><a href="/stock">Склад</a><span>{{ current_staff().username }}</span></nav></header>
+<nav aria-label="Рабочие разделы"><a href="/workspace">Рабочие разделы</a><a href="/costs">Фактическая себестоимость</a><a href="/purchases">Закупки</a><a href="/suppliers">Поставщики и цены</a><a href="/recipes">Техкарты</a><a href="/stock">Склад</a><span>{{ current_staff().username }}</span></nav></header>
 <main><nav class="tabs" aria-label="Планирование">
 <a href="{{ url_for('planning.page',tab='cost') }}" {% if tab=='cost' %}aria-current="page"{% endif %}>Плановый Food Cost</a>
 <a href="{{ url_for('planning.page',tab='forecast') }}" {% if tab=='forecast' %}aria-current="page"{% endif %}>Прогноз закупок</a>

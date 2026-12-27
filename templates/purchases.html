@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/purchases.css') }}">
 </head><body data-role="{{ current_staff().role }}" data-staff-id="{{ current_staff().id }}">
 <header><div class="brand">RESTOPARK · СКЛАД</div><h1>Закупки и приёмка</h1>
-<nav aria-label="Рабочие разделы"><a href="/stock">← Склад</a><a href="/production">Производство</a>{% if current_staff().role in ('admin','manager') %}<a href="/costs">Себестоимость</a><a href="/planning">Планирование</a>{% endif %}<span>{{ current_staff().username }}</span></nav></header>
+<nav aria-label="Рабочие разделы"><a href="/workspace">Рабочие разделы</a><a href="/supplier-returns">Возвраты поставщикам</a><a href="/stock">← Склад</a><a href="/production">Производство</a>{% if current_staff().role in ('admin','manager') %}<a href="/costs">Себестоимость</a><a href="/planning">Планирование</a><a href="/suppliers">Поставщики и цены</a><a href="/supplier-settlements">Взаиморасчёты</a><a href="/losses">Потери и списания</a>{% endif %}<span>{{ current_staff().username }}</span></nav></header>
 <main>
 <p class="notice">Заказ поставщику — внутренний план, а не движение запасов или платёж. Остатки изменяются только при фактической приёмке накладной. Суммы фактической приёмки не подставляются из плановых цен.</p>
 <nav class="page-tabs" aria-label="Разделы закупок">

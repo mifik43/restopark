@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RESTOPARK · Персонал</title>
+<meta name="csrf-token" content="{{ csrf_token() }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/personnel.css') }}">
+</head><body data-role="{{ current_staff().role }}" data-staff-id="{{ actor_id }}">
+{% set status_labels={'scheduled':'Запланирована','working':'В работе','completed':'Завершена','missed':'Без отметки','cancelled':'Отменена'} %}
+{% set role_labels={'admin':'Администратор','manager':'Менеджер','cashier':'Кассир','kitchen':'Кухня','waiter':'Официант','warehouse':'Склад'} %}
+<header><div class="brand">RESTOPARK · ПЕРСОНАЛ</div><h1>{% if management %}График и учёт времени{% else %}Мои смены{% endif %}</h1>
+<nav aria-label="Рабочие разделы"><a href="/workspace">Рабочие разделы</a><a href="{{ url_for('admin_dashboard') if current_staff().role=='admin' else url_for('admin_sales') if current_staff().role=='manager' else '/kitchen' if current_staff().role=='kitchen' else '/stock' if current_staff().role=='warehouse' else '/pos' if current_staff().role=='waiter' else '/admin/orders' }}">Рабочее место</a><a href="/personnel">График</a><span>{{ current_staff().username }}</span></nav></header>
+<main>
+<p class="notice">Даты и время в часовом поясе ресторана. Фактическое начало и окончание записываются только по явной отметке сотрудника; вход в систему сам по себе не считается рабочим временем.</p>
+{% if error %}<p role="alert" class="warning">{{ error }}</p><a href="/personnel">Вернуться к графику</a>{% else %}
+<div id="operationStatus" role="status" aria-live="polite"></div><button id="retryOperation" type="button" class="primary" hidden>Повторить неподтверждённую операцию</button>
+{% macro shift_card(s,extra=false) %}
+<article class="shift-card">
+<div class="shift-head"><div><strong>{{ s.employee_name }}</strong><div class="small">{{ role_labels.get(s.employee_role,s.employee_role) }}</div></div><span class="badge {{ s.status }}">{{ status_labels[s.status] }}</span></div>
+<p class="period"><strong>{{ s.planned_start_display }}</strong> → {{ s.planned_end_display }}</p><p class="small">План: {{ s.planned_minutes }} мин · Факт: {{ s.actual_minutes if s.actual_minutes is not none else 'нет закрытой отметки' }}{% if s.actual_minutes is not none %} мин{% endif %}{% if s.difference_minutes is not none %} · Разница {{ '%+d'|format(s.difference_minutes) }} мин{% endif %}</p>
+{% if s.actual_start %}<p>Начало: {{ s.actual_start_display }}<br>Окончание: {{ s.actual_end_display or 'ещё не отмечено' }}{% if s.end_source=='supervisor' %} <strong>подтверждено руководителем</strong>{% endif %}</p>{% endif %}
+{% if actor_id==s.employee_id and s.can_clock_in and not open_own %}
+<form class="mutation" data-action="/api/personnel/shifts/{{s.id}}/clock_in"><input type="hidden" name="revision" value="{{s.revision}}"><button type="submit" class="primary">Начать смену</button></form>
+{% elif actor_id==s.employee_id and s.status=='working' %}
+<form class="mutation" data-action="/api/personnel/shifts/{{s.id}}/clock_out"><input type="hidden" name="revision" value="{{s.revision}}"><button type="submit" class="primary">Завершить смену</button></form>
+{% endif %}
+{% if management and s.status in ('scheduled','missed') %}
+<details class="actions"><summary>Изменить план / отменить</summary>
+<form class="mutation" data-action="/api/personnel/shifts/{{s.id}}/edit">
+<input type="hidden" name="revision" value="{{s.revision}}">
+<div class="two"><label>Начало<input type="datetime-local" name="planned_start" value="{{s.planned_start_local}}" required></label><label>Окончание<input type="datetime-local" name="planned_end" value="{{s.planned_end_local}}" required></label></div>
+<label>Причина изменения<input name="reason" maxlength="200" required></label>
+<button type="submit">Сохранить план</button></form>
+<form class="mutation" data-action="/api/personnel/shifts/{{s.id}}/cancel" data-confirm="Отменить смену без фактических отметок?">
+<input type="hidden" name="revision" value="{{s.revision}}">
+<label>Причина отмены<input name="reason" maxlength="200" required></label><button type="submit" class="danger">Отменить смену</button></form></details>
+{% endif %}
+{% if management and s.status=='working' and actor_id!=s.employee_id %}
+<details class="actions"><summary>Подтвердить пропущенное окончание</summary>
+<p class="small">Только по проверенным фактическим данным, с записью в журнал. Неподтверждённое окончание не заполняйте.</p>
+<form class="mutation" data-action="/api/personnel/shifts/{{s.id}}/supervisor_out" data-confirm="Записать подтверждённое фактическое окончание?">
+<input type="hidden" name="revision" value="{{s.revision}}"><label>Фактическое окончание<input type="datetime-local" name="actual_end" required></label><label>Основание<input name="reason" maxlength="200" required></label><button type="submit">Подтвердить окончание</button></form></details>
+{% endif %}
+<details class="audit" data-audit-url="/api/personnel/shifts/{{s.id}}/audit"><summary>Журнал изменений</summary><div class="audit-list"></div><button type="button" class="load-more" hidden>Более ранние записи</button></details>
+</article>{% endmacro %}
+{% if open_own and open_own.id not in data.shifts|map(attribute='id')|list %}
+<section><h2>Моя открытая смена вне периода</h2>{{ shift_card(open_own,true) }}</section>{% endif %}
+{% if management and other_open_shifts %}
+<section><h2>Открытые смены сотрудников вне периода</h2><p class="small">Требуют проверки при пропущенной отметке. Не входят в итоги выбранного периода.</p><div class="shift-grid">{% for s in other_open_shifts %}{{shift_card(s,true)}}{% endfor %}</div></section>{% endif %}
+{% if management %}
+<article><h2>Назначить смену</h2>
+<p class="small">План может пересекать полночь, но не другую назначенную смену сотрудника. Даже изменения прошлого плана требуют причины. Начатый план уже неизменяем.</p>
+<form class="mutation" data-action="/api/personnel/shifts">
+<div class="two"><label>Сотрудник<select name="employee_id" required><option value="">Выберите</option>{% for u in employees if u.active %}<option value="{{u.id}}">{{u.username}} · {{role_labels.get(u.role,u.role)}}</option>{% endfor %}</select></label>
+<label>Основание<input name="reason" maxlength="200" required></label></div>
+<div class="two"><label>Начало<input type="datetime-local" name="planned_start" value="{{local_today}}T09:00" required></label><label>Окончание<input type="datetime-local" name="planned_end" value="{{local_today}}T18:00" required></label></div>
+<button type="submit" class="primary">Назначить смену</button></form></article>
+{% endif %}
+<article><h2>Период графика</h2>
+<form method="get" class="filter"><label>Начало периода<input type="date" name="start" value="{{data.start}}" required></label><label>Конец периода<input type="date" name="end" value="{{data.end}}" required></label>
+{% if management %}<label>Сотрудник<select name="employee_id"><option value="">Все сотрудники</option>{% for u in employees %}<option value="{{u.id}}" {% if employee==u.id %}selected{% endif %}>{{u.username}}{% if not u.active %} (отключён){% endif %}</option>{% endfor %}</select></label>{% endif %}
+<button type="submit" class="primary">Показать</button></form>
+<p class="small">{{data.timezone}} · До 31 календарного дня. Весь план и факт смены относятся к дню её планового начала, включая ночные смены. Начать смену можно за час до планового начала и до планового конца.</p></article>
+{% if management %}<article><div class="toolbar"><h2>Отчёт руководителя</h2><a class="download" href="{{url_for('personnel.export_report',start=data.start,end=data.end,employee_id=employee or '')}}">CSV</a></div>
+<p class="small">Фактические минуты только по закрытым сменам, без округления до нормы. Разница — факт минус план тех же закрытых смен. Перерывы, ставки, зарплата не рассчитываются. События кухни и выдачи — фактические действия в системе, не количество порций и не оценка производительности.</p>
+<div class="scroll"><table><thead><tr><th>Сотрудник</th><th>План, мин</th><th>Факт закрытых, мин</th><th>Разница, мин</th><th>Закрытые / в работе / без отметки / план / отмена</th><th>События: начало / готовность / выдача</th></tr></thead><tbody>
+{% for r in data.summary %}<tr><td>{{r.employee_name}}</td><td>{{r.planned_minutes}}</td><td>{{r.actual_minutes if r.actual_minutes is not none else '—'}}</td><td>{{r.difference_minutes if r.difference_minutes is not none else '—'}}</td><td>{{r.completed_count}} / {{r.working_count}} / {{r.missed_count}} / {{r.scheduled_count}} / {{r.cancelled_count}}</td><td>{{r.activity_cooking}} / {{r.activity_ready}} / {{r.activity_completed}}</td></tr>
+{% else %}<tr><td colspan="6">Нет смен или событий за период</td></tr>{% endfor %}</tbody></table></div></article>{% endif %}
+<section><h2>{% if management %}Смены{% else %}Мой график{% endif %} · {{data.start}} — {{data.end}}</h2>
+<div class="shift-grid">{% for s in data.shifts %}{{shift_card(s)}}{% else %}<article>Нет назначенных смен за период.</article>{% endfor %}</div></section>
+{% endif %}</main><script defer src="{{ url_for('static',filename='js/personnel.js') }}"></script>
+</body></html>

@@ -56,6 +56,16 @@ jobs:
             /purchase_models.py
             /purchases.py
             /planning.py
+            /losses.py
+            /workspace.py
+            /personnel.py
+            /personnel_models.py
+            /suppliers.py
+            /supplier_models.py
+            /supplier_settlements.py
+            /settlement_models.py
+            /payments.py
+            /payment_models.py
             /production.py
             /requirements.txt
             /tests/
@@ -102,6 +112,11 @@ jobs:
           python tests/browser_production_smoke.py
           python tests/browser_purchases_smoke.py
           python tests/browser_planning_smoke.py
+          python tests/browser_personnel_smoke.py
+          python tests/browser_suppliers_smoke.py
+          python tests/browser_supplier_settlements_smoke.py
+          python tests/browser_payments_smoke.py
+          python tests/browser_workspace_losses_smoke.py
           python tests/browser_arcade_smoke.py
           python tests/browser_classic_games_smoke.py
           python tests/browser_puzzles_smoke.py

@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
 {% block title %}Дашборд продаж{% endblock %}
 {% block content %}
-<h2>Дашборд продаж</h2><p><a href="/costs">Food Cost и маржа по блюдам →</a></p><p class="text-muted">Выручка только по учтённым наличным; неоплаченные заказы и старые тестовые оплаты исключены.</p><p id="salesError" class="text-danger" role="alert"></p><div id="legacyPaymentSummary" class="alert alert-warning" hidden></div><div id="unallocatedCashSummary" class="alert alert-info" hidden></div>
+<h2>Дашборд продаж</h2><p><a href="/costs">Food Cost и маржа по блюдам →</a></p><p class="text-muted">Учтённые фактически полученные деньги: наличные и карта. Возвраты показаны по дате возврата; старые тестовые отметки исключены. Не фискальный отчёт.</p><p id="salesError" class="text-danger" role="alert"></p><div id="legacyPaymentSummary" class="alert alert-warning" hidden></div><div id="unallocatedCashSummary" class="alert alert-info" hidden></div><div id="channelSummary" class="alert alert-info"></div>
 
 <div class="row mb-4">
     <div class="col-md-3">
@@ -27,7 +27,7 @@
     <div class="col-md-3">
         <div class="card text-white bg-success">
             <div class="card-body">
-                <h5 class="card-title">Выручка</h5>
+                <h5 class="card-title">Выручка до возвратов</h5>
                 <p class="card-text display-4" id="totalRevenue">-</p>
             </div>
         </div>
@@ -76,6 +76,7 @@
                 const unallocated = document.getElementById('unallocatedCashSummary');
                 unallocated.hidden = !data.unallocated_cash_count;
                 unallocated.textContent = `Исторические учтённые наличные без кассовой смены: ${data.unallocated_cash_count} (${data.unallocated_cash_total} ₽). Они не включаются в остатки новых смен.`;
+                document.getElementById('channelSummary').textContent = 'Получено: наличные '+data.cash_sales.toLocaleString()+' ₽; карта '+data.card_sales.toLocaleString()+' ₽. Возвраты: наличные '+data.cash_refunds.toLocaleString()+' ₽; карта '+data.card_refunds.toLocaleString()+' ₽. Нетто за период: '+data.net_revenue.toLocaleString()+' ₽.';
                 // Обновляем метрики
                 document.getElementById('totalOrders').textContent = data.total_orders;
                 document.getElementById('totalRevenue').textContent = data.total_revenue.toLocaleString() + ' ₽';
@@ -95,7 +96,7 @@
                     data: {
                         labels: dates,
                         datasets: [{
-                            label: 'Выручка (₽)',
+                            label: 'Нетто поступлений (₽)',
                             data: revenues,
                             backgroundColor: 'rgba(75, 192, 192, 0.6)',
                             borderColor: 'rgba(75, 192, 192, 1)',
@@ -105,7 +106,7 @@
                     options: {
                         responsive: true,
                         plugins: {
-                            title: { display: true, text: 'Выручка по дням' }
+                            title: { display: true, text: 'Оплаты минус возвраты по дням' }
                         }
                     }
                 });

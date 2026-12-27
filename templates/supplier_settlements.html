@@ -1,0 +1,26 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}"><title>RESTOPARK · Взаиморасчёты</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/supplier_settlements.css') }}"></head>
+<body data-role="{{ current_staff().role }}" data-staff-id="{{ current_staff().id }}" data-view="ledger"><header><div class="brand">RESTOPARK · УПРАВЛЕНИЕ</div><h1>Взаиморасчёты с поставщиками</h1>
+<nav><a href="/workspace">Рабочие разделы</a><a href="/stock">← Склад</a><a href="/purchases">Закупки</a><a href="/supplier-returns">Возвраты</a><span>{{ current_staff().username }}</span></nav></header>
+<main><p class="notice">Внутренний журнал подтверждённых документов, не банковский счёт и не платёжная система. Приход и возврат не создают обязательство или кредит автоматически. Положительный итог: учтённый долг поставщику; отрицательный: аванс / учтённое превышение погашения. Полнота зависит от внесённых документов, а отсутствие записей не означает отсутствие долга.</p>
+<p id="error" role="alert" class="error"></p><p id="message" role="status"></p><div id="pending" class="warning" hidden></div>
+<article><h2>Учтённый баланс</h2><div class="filters"><label>Поставщик<select id="ledgerSupplier"></select></label><button id="refreshLedger" type="button">Обновить</button><a id="export" hidden>CSV журнала</a></div>
+<p id="balance" class="notice" role="status">Выберите поставщика</p>
+<form id="entryForm" hidden>
+<h3>Добавить подтверждённый документ</h3><label>Тип<select id="kind"><option value="invoice">Обязательство по счёту</option><option value="opening">Начальный остаток на начало даты по акту сверки</option><option value="payment">Фактически проведённая оплата</option><option value="credit">Документально подтверждённое уменьшение обязательства</option></select></label>
+<label id="directionField" hidden>Начальный остаток<select id="direction"><option value="payable">Долг поставщику</option><option value="advance">Аванс / превышение оплаты</option></select></label>
+<label id="receiptField">Связать с приходом (необязательно, показаны последние 100)<select id="receipt"></select></label>
+<label id="creditField" hidden>Связать с возвратом (необязательно, показаны последние 100)<select id="creditReturn"></select></label>
+<label>Сумма, ₽<input id="amount" inputmode="decimal" maxlength="24" required></label><label>Дата документа<input type="date" id="docDate" required></label>
+<label>Основание / номер документа<input id="entryReference" maxlength="120" required></label>
+<label>Комментарий<textarea id="entryReason" maxlength="200" rows="2" required></textarea></label>
+<label class="check"><input type="checkbox" id="confirmed" required> Подтверждающий документ содержит эту фактическую сумму</label>
+<button type="submit" class="primary">Записать в журнал</button></form></article>
+<article><h2>Журнал подтверждённых документов</h2><div class="scroll"><table><thead><tr><th>Дата документа / сотрудник</th><th>Тип</th><th>Изменение обязательства</th><th>Основание</th><th>Связи</th><th>Действие</th></tr></thead><tbody id="entries"></tbody></table></div>
+<button id="moreEntries" type="button" hidden>Более ранние записи</button>
+<form id="reverseForm" hidden><h3>Сторно ошибочной записи</h3><p id="reverseInfo" class="notice"></p>
+<label>Дата подтверждающего исправления<input type="date" id="reverseDate" required></label><label>Основание<input id="reverseReference" maxlength="120" required></label>
+<label>Причина<textarea id="reverseReason" maxlength="200" rows="2" required></textarea></label>
+<label class="check"><input type="checkbox" id="reverseConfirmed" required> Подтверждаю исправление, исходная запись останется видимой</label><div class="toolbar"><button type="submit" class="primary">Записать сторно</button><button id="cancelReverse" type="button">Отмена</button></div></form></article>
+</main><script defer src="{{ url_for('static',filename='js/supplier_settlements.js') }}"></script></body></html>

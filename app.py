@@ -21,6 +21,7 @@ from pos import init_pos, guest_order_context, guest_table_context, lock_open_vi
 from kds import init_kds, change_status, resolve_modifiers
 from bills import init_bills, lock_order, integer as financial_integer
 from cash import init_cash, attach_sale, CashError, open_shift_summaries
+from payments import init_payments, recorded_orders_query, period_refunds, period_channel_totals
 from stock import init_stock
 from batch_routes import init_batches
 from recipes import init_recipes, recipe_plan, assign_snapshot
@@ -28,6 +29,11 @@ from costs import init_costs
 from production import init_production
 from purchases import init_purchases
 from planning import init_planning
+from losses import init_losses
+from workspace import init_workspace
+from personnel import init_personnel
+from suppliers import init_suppliers
+from supplier_settlements import init_supplier_settlements
 CAMERAS = []
 if os.getenv('DISABLE_CAMERAS','').lower() not in ('1','true','yes'):
     try:
@@ -56,7 +62,7 @@ if not os.environ.get('SECRET_KEY'):
 
 @app.after_request
 def response_security(response):
-    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/costs','/production','/purchases','/planning','/table/join')) or request.path == '/menu':
+    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/costs','/production','/purchases','/planning','/losses','/workspace','/personnel','/suppliers','/supplier-returns','/supplier-settlements','/payments','/table/join')) or request.path == '/menu':
         response.headers['Cache-Control'] = 'no-store'
     if request.path.startswith(('/table/join','/api/table/join','/pos','/api/pos')):
         response.headers['X-Robots-Tag']='noindex, nofollow'
@@ -787,7 +793,7 @@ def api_sales_data():
     orders = Order.query.filter(Order.created_at>=since).all()
     # Revenue is recognized on payment date, not the creation date. Historic
     # fake-paid records are deliberately separate and require reconciliation.
-    paid_orders = Order.query.filter(Order.paid.is_(True), Order.payment_method=='manual_cash', Order.paid_at>=since).all()
+    paid_orders = recorded_orders_query(since).all()
     daily_revenue = {}; item_sales = {}
     for order in paid_orders:
         day=order.paid_at.strftime('%Y-%m-%d')
@@ -796,7 +802,13 @@ def api_sales_data():
             if item.status=='cancelled':continue
             item_sales[item.display_name]=item_sales.get(item.display_name,0)+item.quantity
     total_revenue=sum(o.total_price for o in paid_orders)
-    unallocated=[o for o in paid_orders if o.cash_shift_id is None]
+    refunds=period_refunds(since);channels=period_channel_totals(paid_orders,refunds)
+    # Sales are booked on receipt date, refunds on refund date (possibly of an
+    # older order); the chart is net money, gross sales remain available.
+    for event in refunds:
+        day=event.created_at.strftime('%Y-%m-%d')
+        daily_revenue[day]=daily_revenue.get(day,0)-event.total
+    unallocated=[o for o in paid_orders if o.payment_method=='manual_cash' and o.cash_shift_id is None]
     events=OrderEvent.query.filter(OrderEvent.event_type=='fulfillment', OrderEvent.created_at>=since).order_by(OrderEvent.id).all()
     started={}; elapsed=[]
     for event_record in events:
@@ -807,7 +819,7 @@ def api_sales_data():
     return jsonify(daily_revenue=dict(sorted(daily_revenue.items())),
         top_items=sorted(item_sales.items(),key=lambda x:x[1],reverse=True)[:10],
         total_orders=len(orders), paid_orders=len(paid_orders),
-        total_revenue=total_revenue, unallocated_cash_count=len(unallocated), unallocated_cash_total=sum(o.total_price for o in unallocated), avg_check=round(total_revenue/len(paid_orders),2) if paid_orders else 0,
+        total_revenue=total_revenue, **channels, unallocated_cash_count=len(unallocated), unallocated_cash_total=sum(o.total_price for o in unallocated), avg_check=round(total_revenue/len(paid_orders),2) if paid_orders else 0,
         legacy_unverified_count=len(legacy), legacy_unverified_total=sum(o.total_price for o in legacy),
         avg_cooking_time=sum(elapsed)/len(elapsed) if elapsed else 0)
 
@@ -1010,6 +1022,7 @@ init_pos(app,place_order)
 init_kds(app)
 init_bills(app,generate_order_number)
 init_cash(app)
+init_payments(app)
 init_stock(app)
 init_batches(app)
 init_recipes(app)
@@ -1017,6 +1030,11 @@ init_costs(app)
 init_production(app)
 init_purchases(app)
 init_planning(app)
+init_losses(app)
+init_workspace(app)
+init_personnel(app)
+init_suppliers(app)
+init_supplier_settlements(app)
 
 if __name__ == '__main__':
     app.run(debug=False, host=os.getenv('BIND_HOST', '127.0.0.1'), port=int(os.getenv('PORT','5000')))

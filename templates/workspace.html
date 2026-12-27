@@ -1,0 +1,7 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RESTOPARK · Рабочая панель</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/workspace.css') }}"></head>
+<body><header><div class="brand">RESTOPARK · РЕСТОРАН</div><h1>Рабочие разделы</h1><nav aria-label="Сеанс"><span>{{ current_staff().username }} · {{ {'admin':'Администратор','manager':'Менеджер','cashier':'Кассир','kitchen':'Кухня','waiter':'Официант','warehouse':'Кладовщик'}[current_staff().role] }}</span><a href="/">Гостевой сайт</a><form method="post" action="{{ url_for('admin_logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Выйти</button></form></nav></header>
+<main><p class="notice">Здесь только разделы, доступные вашей роли. Нажмите на нужную карточку, чтобы перейти к работе.</p>
+{% for group in groups %}<section aria-labelledby="group-{{ loop.index }}"><div class="group-title"><h2 id="group-{{ loop.index }}">{{ group.title }}</h2><p class="small">{{ group.description }}</p></div><div class="work-grid">{% for link in group.links %}<a class="work-card" href="{{ link.href }}"><strong>{{ link.title }}</strong><span>{{ link.description }}</span><span class="arrow" aria-hidden="true">→</span></a>{% endfor %}</div></section>{% endfor %}
+</main></body></html>

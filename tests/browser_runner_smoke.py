@@ -77,7 +77,65 @@ try:
             assert events[count][0]=='start' and events[count][1]=='game-3d',events
             context.close()
             print('runner desktop' if not mobile else 'runner mobile', 'PASS')
+        # Render the full day/forest/night route on a genuinely small phone
+        # under an installed browser clock. Rendering uses the actual canvas,
+        # and reduced-motion suppresses decorative movement, not game time.
+        context=browser.new_context(viewport={'width':320,'height':568},has_touch=True,is_mobile=True,reduced_motion='reduce')
+        page=context.new_page();errors=[];blocked=[]
+        page.on('pageerror',lambda error: errors.append(str(error)))
+        page.route('**/*',lambda route: route.continue_() if route.request.url.startswith(url.rsplit('/',1)[0]) else (blocked.append(route.request.url),route.abort()))
+        page.add_init_script('Math.random=()=>.9')
+        page.clock.install()
+        page.goto(url)
+        assert page.locator('#routeName').inner_text()=='Солнечная деревня'
+        assert page.locator('#routeProgress').evaluate('(p)=>p.value')==0
+        count=len(events)
+        page.locator('#startButton').tap()
+        page.clock.run_for(800)
+        canvas=page.locator('#runnerCanvas')
+        day=canvas.evaluate('(c)=>c.toDataURL()')
+        assert page.locator('#routeProgress').evaluate('(p)=>p.value')>0
+        page.clock.run_for(9600)
+        assert page.locator('#routeName').inner_text()=='Медовый лес'
+        forest=canvas.evaluate('(c)=>c.toDataURL()')
+        assert forest!=day
+        assert 'Новый этап' in page.locator('#worldEvent').inner_text()
+        page.locator('#pauseButton').tap()
+        paused=canvas.evaluate('(c)=>c.toDataURL()')
+        progress=page.locator('#routeProgress').evaluate('(p)=>p.value')
+        page.clock.run_for(1200)
+        assert canvas.evaluate('(c)=>c.toDataURL()')==paused
+        assert page.locator('#routeProgress').evaluate('(p)=>p.value')==progress
+        page.locator('#startButton').tap()
+        page.clock.run_for(10100)
+        assert page.locator('#routeName').inner_text()=='Долина фонариков'
+        assert canvas.evaluate('(c)=>c.toDataURL()') not in (day,forest)
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+        controls_box=page.locator('.controls').bounding_box()
+        assert controls_box['y']+controls_box['height']<=568
+        with page.expect_response('**/api/game/end') as response:
+            page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+        assert response.value.ok
+        assert events[count][0]=='start' and events[count][1]=='game-3d'
+        assert not errors,errors
+        assert not blocked,blocked
+        context.close()
+        # A smaller mobile viewport keeps all four touch inputs reachable.
+        context=browser.new_context(viewport={'width':280,'height':568},has_touch=True,is_mobile=True)
+        page=context.new_page();page.goto(url)
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+        controls_box=page.locator('.controls').bounding_box()
+        assert controls_box['y']+controls_box['height']<=568
+        # Offline telemetry failures must not stop or falsely finish a run.
+        errors=[];page.on('pageerror',lambda error: errors.append(str(error)))
+        page.route('**/api/game/**',lambda route:route.abort())
+        page.locator('#startButton').tap()
+        page.wait_for_function("document.getElementById('scoreSpan').textContent !== '0'")
+        assert not page.locator('#gameOverlay').is_visible()
+        assert not errors,errors
+        context.close()
+        print('runner route preview, reduced motion, narrow touch layout, checkpoint feedback and offline telemetry PASS')
         browser.close()
-    assert [row[0] for row in events]==['start','end','start','end']*2,events
+    assert [row[0] for row in events]==['start','end','start','end']*2+['start','end'],events
 finally:
     server.shutdown();thread.join(timeout=2)
