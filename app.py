@@ -188,7 +188,7 @@ GAME_CATALOG = {
     'odd_one': ('odd_one', 'Найди лишнее', '🔍', 'Лёгкая', 'Рассмотри карточки и найди ту, которая отличается. Без спешки.'),
     'memory': ('memory_game', 'Найди пару', '🍓', 'Лёгкая', 'Переворачивай карточки и находи одинаковые картинки. Играй в своём темпе.'),
     'stars': ('stars_game', 'Поймай звёздочку', '⭐', 'Лёгкая', 'Нажимай на звёздочку. Простые правила, большой экран и режим без спешки.'),
-    'game3d': ('game_3d', 'Трудная дорога Скандика', '🏃', 'Реакция', 'Беги по трём полосам, собирай монеты и избегай препятствий.'),
+    'game3d': ('game_3d', 'Трудная дорога Скандика', '🏃', 'Реакция', 'Беги по трём полосам, обходи машины, пересекай мосты и собирай монеты.'),
     'racing': ('racing', 'Гонки', '🏎️', 'Реакция', 'Уклоняйся от соперников и поставь свой рекорд.'),
     '3match': ('match3', 'Три в ряд', '💎', 'Головоломка', 'Меняй соседние самоцветы, собирай цепочки и бонусы.'),
     'saper': ('saper', 'Мухоловка', '🪤', 'Логика', 'Открывай безопасные клетки, помечай ловушки.'),
@@ -198,6 +198,9 @@ GAME_CATALOG = {
     'maze': ('maze', 'Лабиринт', '🌀', 'Головоломка', 'Проведи шарик к выходу по извилистым дорожкам.'),
 }
 GAME_ALIASES = {'game-3d': 'game3d'}
+# Anonymous play is always available, but even distributed traffic cannot
+# allocate more than this many new telemetry records per UTC day.
+GAME_DAILY_TELEMETRY_LIMIT = 5000
 
 def game_page(template):
     # Establish the signed guest cookie before any concurrent telemetry calls.
@@ -261,7 +264,17 @@ def stars_game():
 
 @app.route('/game-3d')
 def game_3d():
-    return game_page('game-3d.html')
+    response = game_page('game-3d.html')
+    # The runner has no form, worker, embeds, remote assets or inline script.
+    # Only its same-origin duration API is needed; no scores or money move.
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'none'; script-src 'self'; script-src-attr 'none'; "
+        "style-src 'self'; img-src 'self'; connect-src 'self'; "
+        "object-src 'none'; base-uri 'none'; worker-src 'none'; "
+        "frame-ancestors 'none'; form-action 'none'"
+    )
+    response.headers['Referrer-Policy']='no-referrer'
+    return response
 
 @app.route('/racing')
 def racing():
@@ -884,6 +897,8 @@ def api_game_start():
     if request.headers.get('Sec-Fetch-Site') == 'cross-site':
         return order_error('Запрос с другого сайта', 403)
     data = json_object()
+    if set(data) not in ({'game_id'}, {'game'}):
+        return order_error('Ожидается только имя игры')
     game_id = data.get('game_id', data.get('game'))
     if not isinstance(game_id, str):
         return order_error('Некорректная игра')
@@ -892,7 +907,7 @@ def api_game_start():
         return order_error('Некорректная игра')
     scope=guest_cookie_scope()
     if not scope:return order_error('Откройте страницу игры перед началом',403)
-    allowed,retry=public_allowed('game-start',1500,120,30,scope)
+    allowed,retry=public_allowed('game-start',1500,120,30,scope,daily_global_limit=GAME_DAILY_TELEMETRY_LIMIT)
     if not allowed:return jsonify(error='Слишком много запусков; игра доступна без статистики.'),429,{'Retry-After':str(retry)}
     s = GameSession(game_id=game_id, start_time=datetime.now(timezone.utc).replace(tzinfo=None), guest_scope=scope)
     db.session.add(s); db.session.commit()
@@ -905,7 +920,10 @@ def api_game_end():
     request.max_content_length = 1024
     if request.headers.get('Sec-Fetch-Site') == 'cross-site':
         return order_error('Запрос с другого сайта', 403)
-    sid = json_object().get('session_id')
+    data = json_object()
+    if set(data) != {'session_id'}:
+        return order_error('Ожидается только номер игровой сессии')
+    sid = data.get('session_id')
     if type(sid) is not int or not 1<=sid<=2147483647:
         return order_error('Некорректная сессия')
     scope=guest_cookie_scope()

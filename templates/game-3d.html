@@ -5,64 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111a2b">
   <title>Трудная дорога Скандика · RestoPark</title>
-  <style>
-    * { box-sizing: border-box }
-    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #f5f7fb; background: #101c2c; }
-    body { background: radial-gradient(ellipse at 50% 0, #263d54 0, #101c2c 62%); margin: 0; min-height: 100vh; min-height: 100dvh; padding: 10px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
-    a { color: #e4ecff; }
-    button, a { -webkit-tap-highlight-color: transparent; }
-    button { font: inherit; font-weight: 700; min-height: 44px; border: 1px solid #536783; border-radius: 12px; color: #f5f7fb; background: #263b55; cursor: pointer; touch-action: manipulation; }
-    button:hover { background: #34516e; } button:active { transform: scale(.97); } button:disabled { opacity: .48; cursor: default; }
-    :focus-visible { outline: 3px solid #ffd873; outline-offset: 3px; }
-    .arcade { margin: 0 auto; max-width: 930px; display: grid; gap: 10px; }
-    .top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
-    .top a { text-decoration:none; font-weight:700; padding:7px 10px; border:1px solid #40516a; border-radius:10px; }
-    h1 { margin: 0; font-size: clamp(18px, 4vw, 27px); letter-spacing: -.025em; }
-    #pauseButton { padding: 7px 14px; }
-    .scoreboard { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-    .stat { border:1px solid #3b5068; border-radius:12px; background:linear-gradient(145deg,#293e52,#1b2b40); padding:6px 8px; min-width:0; text-align:center; }
-    .stat span { display:block; font-size:clamp(10px,2.1vw,13px); color:#c3d5e7; white-space:nowrap; }
-    .stat strong { display:block; font-variant-numeric:tabular-nums; font-size:clamp(16px,3.8vw,23px); color:#ffdc81; overflow-wrap:anywhere; }
-    .stage { position:relative; height:clamp(300px, calc(100dvh - 265px), 620px); min-height:230px; overflow:hidden; border:1px solid #52647e; border-radius:16px; background:#142138; box-shadow:0 12px 30px #030e1c61; }
-    canvas { display:block; width:100%; height:100%; touch-action:none; }
-    .route-hud { position:absolute; top:8px; left:8px; right:8px; display:flex; align-items:flex-start; justify-content:space-between; gap:8px; pointer-events:none; }
-    .route-badge { min-width:0; max-width:100%; display:grid; gap:3px; border:1px solid #fff3; border-radius:12px; padding:7px 10px; background:#162b43dd; color:#f8f2d9; box-shadow:0 4px 12px #172a3d22; }
-    #routeName { font-size:clamp(12px,2.4vw,16px); line-height:1.15; font-weight:800; }
-    #routeDetails { font-size:clamp(9px,1.8vw,12px); line-height:1.1; color:#edf8fb; font-variant-numeric:tabular-nums; }
-    #routeProgress { display:block; width:min(190px,100%); height:6px; border:0; border-radius:8px; overflow:hidden; background:#53677c; accent-color:#f9c871; }
-    #routeProgress::-webkit-progress-bar { background:#53677c; border-radius:8px; }
-    #routeProgress::-webkit-progress-value { background:linear-gradient(90deg,#ffb96a,#ffe8a4); border-radius:8px; }
-    #routeProgress::-moz-progress-bar { background:#f9c871; border-radius:8px; }
-    #worldEvent { max-width:min(40%,230px); padding:7px 9px; border-radius:10px; background:#213b4ee8; color:#fff1b7; font-weight:750; font-size:clamp(10px,2vw,14px); line-height:1.2; text-align:right; box-shadow:0 4px 12px #182f4233; }
-    #worldEvent:empty { padding:0; background:none; box-shadow:none; }
-    .overlay { position:absolute; inset:0; display:grid; align-items:center; align-items:safe center; justify-items:center; overflow:auto; background:linear-gradient(180deg,rgba(13,28,47,.34),rgba(9,17,31,.78)); z-index:2; padding:14px; }
-    .overlay[hidden] { display:none; }
-    .card { display:grid; gap:12px; width:min(100%, 410px); padding:clamp(12px,4vw,24px); background:linear-gradient(145deg,#243d55,#182a3e); border:1px solid #80a5b5; border-radius:18px; box-shadow:0 12px 30px #0005; text-align:center; }
-    .eyebrow { color:#ffd98b; font-size:11px; font-weight:800; letter-spacing:.11em; text-transform:uppercase; } .card h2, .card p { margin:0; } .card h2 { font-size:clamp(21px,5vw,30px); } .card p { color:#d5e5f5; font-size:clamp(13px,3.2vw,15px); line-height:1.45; }
-    .primary { padding:10px 20px; border-color:#ffd873; color:#15243a; background:#ffd873; }
-    .primary:hover { background:#ffdf91; }
-    .controls { display:grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap:8px; }
-    .controls button { min-height:57px; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:2px; padding:5px 3px; font-size:12px; }
-    .controls b { line-height:1; font-size:24px; color:#ffe09b; } .controls [data-action="jump"] { background:#315b67; } .controls [data-action="slide"] { background:#52476e; } .legend { color:#c0d0e0; font-size:13px; line-height:1.5; text-align:center; margin:0; }
-    #powerState { min-height:1.5em; margin:0; color:#f5dc8c; font-size:13px; text-align:center; font-variant-numeric:tabular-nums; }
-    @media (max-width:520px) {
-      .arcade { gap:8px; }
-      .top { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:5px; }
-      .top a, #pauseButton { padding:7px; font-size:12px; }
-      h1 { font-size:clamp(15px,3.9vw,20px); line-height:1.15; text-align:center; }
-      .stage { height:max(200px, calc(100dvh - 256px)); min-height:200px; }
-      .controls { gap:5px; } .controls button { min-width:0; font-size:clamp(10px,2.9vw,12px); overflow-wrap:anywhere; } .route-hud { top:5px; left:5px; right:5px; gap:4px; } .route-badge { padding:5px 7px; max-width:64%; } #worldEvent { max-width:41%; padding:5px 6px; }
-      #powerState { font-size:12px; }
-    }
-    @media (max-height:430px) and (orientation:landscape) {
-      body { padding:4px 8px; } .arcade { gap:4px; }
-      .stage { height:max(175px, calc(100dvh - 158px)); min-height:175px; }
-      .controls button { min-height:42px; flex-direction:row; } .legend { display:none; }
-      .scoreboard .stat { padding:2px 6px; } #powerState { min-height:1em; }
-      .route-hud { top:4px; left:4px; } .route-badge { padding:4px 7px; } #routeProgress { height:4px; } .card { gap:7px; padding:10px; } .card h2 { font-size:19px; }
-    }
-    @media (prefers-reduced-motion: reduce) { button:active { transform:none; } }
-  </style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/runner.css') }}">
 </head>
 <body>
   <main class="arcade">
@@ -78,7 +21,7 @@
       <div class="stat"><span>🍽️ Блюда</span><strong id="skandiCounter">0</strong></div>
     </div>
     <div class="stage">
-      <canvas id="runnerCanvas" tabindex="0" role="img" aria-label="Трёхполосная дорога Скандика. Управление стрелками, свайпами или кнопками ниже." aria-describedby="runnerLegend">Для игры нужен браузер с Canvas.</canvas>
+      <canvas id="runnerCanvas" tabindex="0" role="img" aria-label="Трёхполосная дорога с машинами и мостами. Управление стрелками, свайпами или кнопками ниже." aria-describedby="runnerLegend">Для игры нужен браузер с Canvas.</canvas>
       <div class="route-hud">
         <div class="route-badge">
           <strong id="routeName">Солнечная деревня</strong>
@@ -91,20 +34,20 @@
         <section class="card" aria-labelledby="overlayTitle">
           <span class="eyebrow">Маленькое путешествие</span>
           <h2 id="overlayTitle">Готов к забегу?</h2>
-          <p id="overlayMessage">Собирай монеты и открывай новые этапы: деревню, лес и долину фонариков. Перепрыгивай барьеры, скользи под воротами, обходи красные блоки.</p>
+          <p id="overlayMessage">Обходи машины, тракторы и грузовики, перепрыгивай маленькие тележки и скользи под шлагбаумом. Пересекай мосты и собирай монеты: усиления теперь редкие!</p>
           <button class="primary" id="startButton" type="button" data-game-start>Начать забег</button>
           <button id="restartButton" type="button" hidden>Новый забег</button>
         </section>
       </div>
     </div>
-    <p id="powerState" role="status">Бонусы: 👟 высокий прыжок · 🍕 полёт · 🍟 щит</p>
+    <p id="powerState" role="status">Редкие бонусы: 👟 4 с · 🍕 3 с · 🍟 1 удар или 5 с</p>
     <nav class="controls" aria-label="Управление Скандика">
       <button type="button" data-action="left" aria-label="Полоса влево" disabled><b>←</b> Влево</button>
       <button type="button" data-action="jump" aria-label="Прыжок" disabled><b>↑</b> Прыжок</button>
-      <button type="button" data-action="slide" aria-label="Скольжение" disabled><b>↓</b> Скольжение</button>
+      <button type="button" data-action="slide" aria-label="Скольжение" disabled><b>↓</b> Подкат</button>
       <button type="button" data-action="right" aria-label="Полоса вправо" disabled><b>→</b> Вправо</button>
     </nav>
-    <p id="runnerLegend" class="legend">Стрелки / WASD или свайпы · Пробел — прыжок · P / Esc — пауза. Монеты и рекорд сохраняются на этом устройстве. 100 монет = условное блюдо (не заказ). Карта меняется каждые 180 м — забег продолжается!</p>
+    <p id="runnerLegend" class="legend">Стрелки / WASD или свайпы · Пробел — прыжок · P / Esc — пауза. Монеты и рекорд сохраняются на этом устройстве. 100 монет = условное блюдо (не заказ). На каждом этапе — свой мост. Карта меняется каждые 180 м.</p>
   </main>
   <script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
   <script src="{{ url_for('static', filename='js/runner.js') }}"></script>

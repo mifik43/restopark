@@ -17,11 +17,35 @@
             next: ROUTE_NAMES[(lap+1) % ROUTE_NAMES.length], progress,
             remaining: Math.ceil(ROUTE_LEG*(1-progress)), meters: Math.floor(Math.max(0, distance))};
     }
+    // Each route has a genuine deck crossing over a river; the same three
+    // lanes continue across it. Absolute bridge ranges also drive rendering.
+    const BRIDGES = [
+        {start:94,end:134,name:'Ивовый мост',type:'stone'},
+        {start:77,end:118,name:'Лесной мост',type:'wood'},
+        {start:104,end:145,name:'Мост фонариков',type:'lantern'}
+    ];
+    function bridgeForLap(lap) {
+        if(lap<0)return null;
+        const theme=lap%BRIDGES.length, b=BRIDGES[theme], offset=lap*ROUTE_LEG;
+        return {id:lap,theme,name:b.name,type:b.type,start:b.start+offset,end:b.end+offset};
+    }
+    function bridgeAt(distance) {
+        if(distance<0)return null;
+        const b=bridgeForLap(Math.floor(distance/ROUTE_LEG));
+        return distance>=b.start&&distance<b.end?b:null;
+    }
+    // Volumes agree with the drawn vehicle length/width. Short carts can be
+    // jumped, overhead road barriers slid under; lane changes clear tall traffic.
     const OBSTACLES = {
-        hurdle: {bottom: 0, top: .85, color: '#f5ae45'},
-        gate: {bottom: 1.28, top: 3.15, color: '#a285df'},
-        block: {bottom: 0, top: 3.4, color: '#e65f62'}
+        cart: {bottom:0,top:.92,width:1.55,depth:1.50,hint:'Перепрыгни тележку или уйди в соседнюю полосу.', cue:'up'},
+        gate: {bottom:1.28,top:1.72,width:1.70,depth:.45,hint:'Под шлагбаумом можно проскользить.',cue:'down'},
+        car: {bottom:0,top:2.05,width:1.72,depth:3.25,hint:'Обходи машины по свободной полосе.',cue:'side'},
+        tractor: {bottom:0,top:2.82,width:1.88,depth:3.50,hint:'Обходи тракторы по свободной полосе.',cue:'side'},
+        truck: {bottom:0,top:3.30,width:1.84,depth:4.65,hint:'Грузовику нужна свободная соседняя полоса.',cue:'side'},
+        van: {bottom:0,top:2.62,width:1.77,depth:3.60,hint:'Обходи фургоны по свободной полосе.',cue:'side'}
     };
+    const POWER_GAP=230, POWER_FIRST=70;
+    const POWER_DURATION={shoes:4,pizza:3,fries:5,landing:.8};
     const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
     const laneX = lane => LANES[lane];
 
@@ -34,9 +58,9 @@
         reset() {
             this.lane = 1; this.x = 0; this.y = 0; this.vy = 0;
             this.distance = 0; this.coins = 0; this.score = 0; this.elapsed = 0;
-            this.slide = 0; this.shoes = 0; this.fly = 0; this.shield = 0; this.grace = 0; this.flyLane = 1;
+            this.slide = 0; this.shoes = 0; this.fly = 0; this.shield = 0; this.shieldTime = 0; this.grace = 0; this.flyLane = 1;
             this.entities = []; this.events = []; this.over = false; this.lastHit = null;
-            this.nextRow = 28; this.nextFlyRow = 0;
+            this.nextRow = 28; this.nextFlyRow = 0; this.lastPowerSpawn=-Infinity;
             this.entities.push({kind: 'coin', lane: 1, distance: 18});
         }
 
@@ -62,23 +86,27 @@
         }
 
         row(at) {
-            const blocked = new Set();
-            const r = this.random();
-            const lane = Math.floor(this.random() * 3);
-            // Maintain at least one open lane; adjacent obstacle rows are never overcrowded.
-            const count = this.distance > 280 && r < .19 ? 2 : r < .68 ? 1 : 0;
-            for (let i = 0; i < count; i++) {
-                const index = (lane + i) % 3;
-                blocked.add(index);
-                const choice = this.random();
-                const kind = choice < .38 ? 'hurdle' : choice < .68 ? 'gate' : 'block';
-                this.entities.push({kind, lane: index, distance: at});
+            const blocked = new Set(), r = this.random(), lane = Math.floor(this.random()*3);
+            // At least one lane is always open. At most two vehicles share
+            // a row, and adjacent rows leave time for two lateral lane changes.
+            const count = at>280 && r<.19 ? 2 : r<.72 ? 1 : 0;
+            for(let i=0;i<count;i++){
+                const index=(lane+i)%3;blocked.add(index);
+                const choice=this.random();
+                const kind=choice<.19?'cart':choice<.31?'gate':choice<.55?'car':choice<.75?'tractor':choice<.9?'truck':'van';
+                this.entities.push({kind,lane:index,distance:at});
             }
-            const free = [0, 1, 2].filter(index => !blocked.has(index));
-            const bonusLane = free[Math.floor(this.random() * free.length)];
-            const bonus = this.random();
-            const kind = bonus < .73 ? 'coin' : bonus < .83 ? 'shoes' : bonus < .91 ? 'pizza' : 'fries';
-            this.entities.push({kind, lane: bonusLane, distance: at});
+            const free=[0,1,2].filter(index=>!blocked.has(index));
+            const bonusLane=free[Math.floor(this.random()*free.length)], bonus=this.random();
+            // Coins remain reliable lane guides; powers are rare and separated
+            // by world distance, not just independent random chances.
+            let kind='coin';
+            if(at>=POWER_FIRST && at-this.lastPowerSpawn>=POWER_GAP &&
+                !bridgeAt(at) && bonus<.085){
+                kind=bonus<.045?'shoes':bonus<.065?'pizza':'fries';
+                this.lastPowerSpawn=at;
+            }
+            this.entities.push({kind,lane:bonusLane,distance:at});
         }
 
         get speed() {
@@ -86,12 +114,15 @@
         }
 
         collect(item) {
-            if (item.kind === 'coin' || item.kind === 'skyCoin') this.coins++;
-            else if (item.kind === 'shoes') this.shoes = 7;
-            else if (item.kind === 'pizza') {
-                this.fly = 8; this.y = 5.3; this.vy = 0; this.slide = 0;
-                this.flyLane = this.lane; this.nextFlyRow = this.distance + 18;
-            } else if (item.kind === 'fries') this.shield = 3;
+            if(item.kind==='coin'||item.kind==='skyCoin')this.coins++;
+            else if(item.kind==='shoes')this.shoes=POWER_DURATION.shoes;
+            else if(item.kind==='pizza'){
+                this.fly=POWER_DURATION.pizza;this.y=5.3;this.vy=0;this.slide=0;
+                this.flyLane=this.lane;this.nextFlyRow=this.distance+18;
+            }else if(item.kind==='fries'){
+                // One impact or five seconds. Never accumulates charges.
+                this.shield=1;this.shieldTime=POWER_DURATION.fries;
+            }
             this.emit(item.kind);
         }
 
@@ -103,11 +134,15 @@
             this.elapsed += dt;
             const checkpoint = Math.floor(this.distance / ROUTE_LEG);
             if (checkpoint !== Math.floor(prev / ROUTE_LEG)) this.emit('checkpoint', {index: checkpoint});
+            const beforeBridge=bridgeAt(prev), bridge=bridgeAt(this.distance);
+            if(bridge && bridge.id!==beforeBridge?.id)this.emit('bridge-enter',{name:bridge.name});
+            if(beforeBridge && beforeBridge.id!==bridge?.id)this.emit('bridge-exit',{name:beforeBridge.name});
             const decay = key => { this[key] = Math.max(0, this[key] - dt); };
-            decay('slide'); decay('shoes'); decay('fly'); decay('grace');
+            decay('slide'); decay('shoes'); decay('fly'); decay('grace');decay('shieldTime');
+            if(this.shield && this.shieldTime<=0){this.shield=0;this.emit('shield-expired');}
             if (flying && this.fly === 0) {
                 // A short visible landing grace prevents an unavoidable obstacle at touchdown.
-                this.grace = 1.25; this.vy = 0; this.emit('landing');
+                this.grace = POWER_DURATION.landing; this.vy = 0; this.emit('landing');
             }
             const target = laneX(this.lane);
             this.x += clamp(target - this.x, -12 * dt, 12 * dt);
@@ -136,16 +171,17 @@
             for (const entity of this.entities) {
                 if (entity.hit) continue;
                 const z0 = entity.distance - prev, z = entity.distance - this.distance;
-                if (z > 1.0 || z0 < -1.0) continue;
-                const dx = Math.abs(this.x - laneX(entity.lane));
-                const hazard = OBSTACLES[entity.kind];
+                const hazard=OBSTACLES[entity.kind];
+                const reach=hazard?hazard.depth/2+.24:1;
+                if(z>reach||z0< -reach)continue;
+                const dx=Math.abs(this.x-laneX(entity.lane));
                 if (hazard) {
-                    if (this.fly > 0 || this.grace > 0 || dx >= .93) continue;
+                    if (this.fly > 0 || this.grace > 0 || dx >= hazard.width/2+.31) continue;
                     const top = this.y + (this.slide > 0 ? .79 : 1.78);
                     if (this.y >= hazard.top || top <= hazard.bottom) continue;
                     entity.hit = true;
                     if (this.shield > 0) {
-                        this.shield--; this.emit('absorbed', {obstacle: entity.kind});
+                        this.shield=0; this.shieldTime=0; this.emit('absorbed', {obstacle: entity.kind});
                     } else {
                         this.lastHit = entity.kind; this.emit('collision', {obstacle: entity.kind});
                         this.over = true; break;
@@ -166,7 +202,7 @@
 
     // Export only the simulation in Node for deterministic mechanics regression tests.
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {Run, STEP, LANES, OBSTACLES, ROUTE_LEG, ROUTE_NAMES, routeInfo};
+        module.exports = {Run, STEP, LANES, OBSTACLES, ROUTE_LEG, ROUTE_NAMES, routeInfo, BRIDGES, bridgeAt, bridgeForLap, POWER_GAP, POWER_FIRST, POWER_DURATION};
         return;
     }
 
@@ -211,7 +247,7 @@
     let totalCoins = readCount('totalSkandiCoins'), best = readCount('restopark:runner:best');
     let accountedCoins = 0, state = 'idle', raf = 0, last = null, debt = 0, hudAt = -1, needsNewSession = false, savedBest = best, lastBestWrite = 0;
     let width = 1, height = 1, focal = 1, horizon = .32;
-    const uiStatus = 'Бонусы: 👟 высокий прыжок · 🍕 полёт · 🍟 щит';
+    const uiStatus = 'Редкие бонусы: 👟 4 с · 🍕 3 с · 🍟 1 удар или 5 с';
 
     function record(force = false) {
         if (run.coins > accountedCoins) {
@@ -240,13 +276,14 @@
         const effects = [];
         if (run.shoes > 0) effects.push('👟 Прыжок ' + Math.ceil(run.shoes) + ' с');
         if (run.fly > 0) effects.push('🍕 Полёт ' + Math.ceil(run.fly) + ' с');
-        if (run.shield > 0) effects.push('🍟 Щит × ' + run.shield);
+        if (run.shield > 0) effects.push('🍟 Щит: 1 удар · '+Math.ceil(run.shieldTime)+' с');
         if (run.grace > 0) effects.push('Приземление');
         const status = effects.join(' · ') || uiStatus;
         if (powerEl.textContent !== status) powerEl.textContent = status;
         const route = routeInfo(run.distance);
         if (routeEl.textContent !== route.name) routeEl.textContent = route.name;
-        const details = route.meters + ' м · до следующего этапа ' + route.remaining + ' м';
+        const bridge=bridgeAt(run.distance);
+        const details = route.meters+' м · '+(bridge?bridge.name:'до следующего этапа '+route.remaining+' м');
         if (detailsEl.textContent !== details) detailsEl.textContent = details;
         progressEl.value = route.progress * 100;
         progressEl.setAttribute('aria-valuetext', route.name + ': ' + Math.floor(route.progress*100) + '%');
@@ -388,7 +425,142 @@
     function shadow(x,z,rx=.8,color='#17395150') {
         const p=project(x,.02,z);ellipse(p.x,p.y,p.s*rx,p.s*rx*.30,color);
     }
-    function drawRoad(c) {
+    function visibleBridges() {
+        const first=Math.max(0,Math.floor((run.distance-8)/ROUTE_LEG));
+        const last=Math.floor((run.distance+MAX_DISTANCE)/ROUTE_LEG), result=[];
+        for(let lap=first;lap<=last;lap++){
+            const b=bridgeForLap(lap),near=Math.max(-8,b.start-run.distance),far=Math.min(MAX_DISTANCE,b.end-run.distance);
+            if(far>near)result.push({...b,near,far});
+        }
+        // Far landscape features first.
+        return result.sort((a,b)=>b.start-a.start);
+    }
+    function drawWater(bridges) {
+        for(const b of bridges){
+            const {near,far}=b, c=PALETTES[b.theme];
+            const bank= b.type==='wood'?'#9ca378':b.type==='lantern'?'#7a7c92':'#b8cd97';
+            flatRect(-40,40,Math.max(-8,near-.8),Math.min(MAX_DISTANCE,far+.8),.01,bank);
+            const y0=project(0,-.26,far).y,y1=project(0,-.26,near).y;
+            const water=ctx.createLinearGradient(0,y0,0,Math.max(y0+1,y1));
+            const colors=b.type==='lantern'?['#527eae','#294e77']:b.type==='wood'?['#69babe','#3b93a4']:['#7cc4d3','#408dbc'];
+            water.addColorStop(0,colors[0]);water.addColorStop(1,colors[1]);
+            flatRect(-40,40,near,far,-.26,water);
+            // Synced perspective reflections, seeded independently of gameplay.
+            // Every segment is bounded to the river and off the road deck.
+            const start=Math.floor((run.distance+near)/2.8);
+            for(let slot=start;slot<=Math.ceil((run.distance+far)/2.8);slot++){
+                const z=slot*2.8-run.distance;
+                if(z<=near+.3||z>=far-.3)continue;
+                for(const side of [-1,1]){
+                    for(let n=0;n<3;n++){
+                        const seed=slot*97+n*31+side+900, x=side*(5.2+hash(seed)*17);
+                        const drift=motion?Math.sin(run.elapsed*1.35+seed)*.35:0;
+                        const a=project(x+drift,-.252,z),f=project(x+side*(.45+hash(seed+11)*2.1)+drift,-.252,z);
+                        stroke([[a.x,a.y],[f.x,f.y]],b.type==='lantern'?'#ffd2935d':'#d7f0e57d',Math.max(.5,a.s*.035));
+                    }
+                }
+            }
+            // Riverbank reeds appear on the two ends of the crossing.
+            for(const z of [b.start-run.distance-.35,b.end-run.distance+.35]){
+                if(z<-8||z>MAX_DISTANCE)continue;
+                for(const side of [-1,1]){
+                    for(let i=0;i<5;i++){
+                        const x=side*(5.0+i*1.2),p=project(x,0,z),s=p.s;
+                        stroke([[p.x,p.y],[p.x-s*.18,p.y-s*.32]],c.pine,Math.max(.5,s*.06));
+                        stroke([[p.x+s*.14,p.y],[p.x+s*.24,p.y-s*.40]],'#bdc58a',Math.max(.5,s*.06));
+                    }
+                }
+            }
+        }
+    }
+    function drawDeck(bridges) {
+        for(const b of bridges){
+            const {near,far}=b, wooden=b.type==='wood',lit=b.type==='lantern';
+            const edge=wooden?'#866850':lit?'#4c6789':'#b9b19e';
+            // Real raised deck sides, above the water surface. The three
+            // walkable lanes extend straight across, without phantom gaps.
+            for(const x of [-4.25,4.25]){
+                polygon([project(x,-.38,near),project(x,0,near),project(x,0,far),project(x,-.38,far)],edge);
+            }
+            flatRect(-4.25,4.25,near,far,.018,wooden?'#ae885e':lit?'#384d70':'#59666d');
+            flatRect(-3.42,3.42,near,far,.026,wooden?'#9a7958':lit?'#36476a':'#526169');
+            const stride=wooden?1.8:5.0;
+            const first=Math.ceil((run.distance+near-b.start)/stride);
+            for(let n=first;n<Math.ceil((run.distance+far-b.start)/stride);n++){
+                const z=b.start+n*stride-run.distance;
+                if(z>=near&&z+.04<=far){
+                    flatRect(-4.24,4.24,z,z+(wooden?.10:.065),.033,wooden?'#594c49':'#b6c3cb35');
+                    if(wooden)flatRect(-4.24,4.24,z+.10,Math.min(far,z+.16),.035,'#e3bf8a70');
+                }
+            }
+            for(const z of [b.start-run.distance,b.end-run.distance]){
+                if(z>-7.8&&z<MAX_DISTANCE-.3){
+                    flatRect(-4.25,4.25,z-.24,z+.24,.041,lit?'#f4cb82':'#dfd0aa');
+                    flatRect(-3.30,3.30,z-.12,z+.12,.043,'#dee2d1');
+                }
+            }
+        }
+    }
+    function beam(x,y,b,color,thickness=.11){
+        const {near,far}=b;
+        polygon([project(x-thickness/2,y,near),project(x+thickness/2,y,near),
+            project(x+thickness/2,y,far),project(x-thickness/2,y,far)],color);
+    }
+    function bridgeRails(bridges) {
+        for(const b of bridges){
+            const wooden=b.type==='wood',lit=b.type==='lantern',c=PALETTES[b.theme],step=wooden?3.5:4.7;
+            const rail=wooden?'#795c48':lit?'#547c8b':'#dbcdaf',shadowColor=wooden?'#523f36':lit?'#344d6a':'#8f9289',highlight=wooden?'#d7ae7b':lit?'#8eb6b2':'#f1e7c9';
+            for(const side of [-1,1]){
+                const x=side*4.02;
+                // Rail beams are beyond the usable lanes, including on mobile.
+                const p0=project(x,.85,b.near);
+                polygon([project(x,.22,b.near),project(x,.39,b.near),project(x,.39,b.far),project(x,.22,b.far)],shadowColor);
+                polygon([project(x,.77,b.near),project(x,.98,b.near),project(x,.98,b.far),project(x,.77,b.far)],rail);
+                beam(x,.99,b,highlight,.21);
+                if(!wooden)polygon([project(x,.44,b.near),project(x,.56,b.near),project(x,.56,b.far),project(x,.44,b.far)],highlight);
+                const first=Math.floor((run.distance+b.near-b.start)/step);
+                const last=Math.ceil((run.distance+b.far-b.start)/step);
+                for(let n=last;n>=first;n--){
+                    const at=b.start+n*step,z=at-run.distance;
+                    if(at< b.start-.001||at>b.end+.001||z<b.near-.01||z>b.far+.01)continue;
+                    const thick=wooden?.24:lit?.19:.36;
+                    box(x,0,z,thick,1.14,thick,[rail,shadowColor,highlight]);
+                    if(wooden){
+                        const end=Math.min(b.far,z+step);
+                        if(end>z+.05){
+                            const points=[];
+                            for(let i=0;i<=6;i++){
+                                const f=i/6,q=project(x,.69-Math.sin(f*Math.PI)*.17,z+(end-z)*f);
+                                points.push([q.x,q.y]);
+                            }
+                            stroke(points,'#f2d2a0',Math.max(.6,p0.s*.027));
+                        }
+                    }else if(lit&&n%2===0)drawLamp(x,z,c,true);
+                    else if(!lit){
+                        box(x,1.13,z,.44,.11,.44,[highlight,shadowColor,'#f4edda']);
+                        frontRect(x,.76,z-.19,.20,.10,.018,'#b19b7e');
+                    }
+                }
+                // Entry piers distinguish each architecture, without an
+                // overhead collision or any reduction of lane width.
+                for(const at of [b.start,b.end]){
+                    const z=at-run.distance;
+                    if(z<-7.5||z>MAX_DISTANCE)continue;
+                    box(x,0,z,.58,wooden?1.65:1.55,.62,[rail,shadowColor,highlight]);
+                    box(x,wooden?1.64:1.54,z,.74,.15,.78,[highlight,shadowColor,highlight]);
+                    if(lit)drawLamp(x,z,c,true);
+                    else if(wooden){
+                        const top=project(x,1.83,z),s=top.s;
+                        polygon([{x:top.x-s*.24,y:top.y},{x:top.x,y:top.y-s*.34},{x:top.x+s*.24,y:top.y}],shadowColor);
+                    } else {
+                        const top=project(x,1.74,z),s=top.s;
+                        ellipse(top.x,top.y,s*.22,s*.20,highlight);
+                    }
+                }
+            }
+        }
+    }
+    function drawRoad(c,bridges) {
         ctx.fillStyle=c.ground;ctx.fillRect(0,horizon,width,height-horizon);
         // Broad subtle bands and small grassy tufts travel with the ground,
         // beyond the shoulder so they can never be mistaken for hazards.
@@ -400,14 +572,17 @@
         }
         flatRect(-4.75,-3.52,-8,MAX_DISTANCE,.01,c.verge);
         flatRect(3.52,4.75,-8,MAX_DISTANCE,.01,c.verge);
+        drawWater(bridges);
         flatRect(-3.75,3.75,-8,MAX_DISTANCE,0,c.road);
-        flatRect(-3.75,-3.48,-8,MAX_DISTANCE,.02,c.edge);
-        flatRect(3.48,3.75,-8,MAX_DISTANCE,.02,c.edge);
+        drawDeck(bridges);
+        flatRect(-3.75,-3.48,-8,MAX_DISTANCE,.04,c.edge);
+        flatRect(3.48,3.75,-8,MAX_DISTANCE,.04,c.edge);
         flatRect(-1.11,1.11,-8,MAX_DISTANCE,.01,'#ffffff08');
         for(let z=MAX_DISTANCE-run.distance%8;z>-8;z-=8) {
             for(const x of [-1.125,1.125])
                 flatRect(x-.04,x+.04,Math.max(-8,z-3),z,.035,'#e1e5d6');
             for(const x of [-4.25,4.25]) {
+                if(bridgeAt(run.distance+z)||bridgeAt(run.distance+z-1.6))continue;
                 // Short tiles along each verge emphasize travel in perspective.
                 flatRect(x-.20,x+.20,Math.max(-8,z-1.6),z,.025,'#fdf2d45c');
             }
@@ -510,7 +685,7 @@
         const spacing=14, start=Math.floor((run.distance+MAX_DISTANCE)/spacing), end=Math.floor((run.distance-6)/spacing);
         for(let slot=start;slot>=end;slot--){
             const at=slot*spacing,z=at-run.distance;
-            if(z<-6||z>MAX_DISTANCE)continue;
+            if(z<-6||z>MAX_DISTANCE||bridgeAt(at-4)||bridgeAt(at)||bridgeAt(at+3))continue;
             const color=PALETTES[routeInfo(Math.max(0,at)).index], theme=routeInfo(Math.max(0,at)).index;
             for(const side of [-1,1]){
                 const seed=2*slot+(side>0?1:0),kind=Math.floor(hash(seed+117)*10);
@@ -524,19 +699,237 @@
         }
     }
     function drawScenery() {
-        const c=palette();drawSky(c);drawRoad(c);roadside();
+        const c=palette(),bridges=visibleBridges();drawSky(c);drawRoad(c,bridges);roadside();bridgeRails(bridges);
     }
-    function drawArrow(p,kind) {
-        const color='#17273b';const s=Math.min(p.s*.45,22);
-        if(s<3.2)return;
-        if(kind==='hurdle'){
-            stroke([[p.x-s*.64,p.y+s*.2],[p.x,p.y-s*.4],[p.x+s*.64,p.y+s*.2]],color,Math.max(1.3,s*.21));
-        }else if(kind==='gate'){
-            stroke([[p.x-s*.64,p.y-s*.2],[p.x,p.y+s*.4],[p.x+s*.64,p.y-s*.2]],color,Math.max(1.3,s*.21));
-        }else{
-            stroke([[p.x-s*.4,p.y-s*.4],[p.x+s*.4,p.y+s*.4]],color,Math.max(1.3,s*.20));
-            stroke([[p.x+s*.4,p.y-s*.4],[p.x-s*.4,p.y+s*.4]],color,Math.max(1.3,s*.20));
+    // Vehicles are original perspective meshes with tires, layered bodywork,
+    // glazed cabins, lights and cargo. No photos, sprite downloads or fonts.
+    const VEHICLE_PAINT=[
+        ['#df665b','#a84149','#f5a281','#ffe2d1'],
+        ['#409b9f','#286c7e','#8cd5cd','#ddf3e7'],
+        ['#e8ae4e','#af7336','#ffdb83','#fff0c7'],
+        ['#6488bd','#40568b','#a0bfed','#e3edf8'],
+        ['#a67bb4','#714e89','#e1b4df','#f7d8ec']
+    ];
+    const vehColor=(item)=>VEHICLE_PAINT[Math.floor(hash(Math.floor(item.distance*11)+item.lane*503)*VEHICLE_PAINT.length)];
+    function rearShape(x,z,points,color,outline) {
+        polygon(points.map(([dx,y])=>project(x+dx,y,z)),color,outline,outline ? .32 : 1);
+    }
+    function frontRect(x,y,z,w,h,r,color) {
+        const p=project(x,y,z),s=p.s;
+        rrect(p.x-w*s/2,p.y-h*s/2,w*s,h*s,r*s,color);
+    }
+    function frontLine(x,z,points,color,thickness=.035) {
+        const p=project(x,0,z);
+        stroke(points.map(([dx,y])=>{const q=project(x+dx,y,z);return [q.x,q.y];}),color,Math.max(.7,p.s*thickness));
+    }
+    function wheel(x,z,radius,wide=.28) {
+        const p=project(x,radius,z),s=p.s;
+        ellipse(p.x,p.y,s*wide,s*radius,'#192a36');
+        ellipse(p.x,p.y,s*wide*.76,s*radius*.80,'#3a4855');
+        ellipse(p.x,p.y,s*wide*.43,s*radius*.50,'#8997a2');
+        ellipse(p.x,p.y,s*wide*.19,s*radius*.22,'#d4d7cf');
+        const q=project(x,radius*.14,z);
+        stroke([[q.x-wide*s*.47,q.y],[q.x+wide*s*.47,q.y]],'#23323c',Math.max(1,s*.041));
+    }
+    function wheels(x,z,w,d,r,wide=.21,rearR=r) {
+        for(const depth of [d*.29,-d*.35]){
+            const radius=depth<0?rearR:r;
+            for(const side of [-1,1]) wheel(x+side*(w*.5-wide*.53),z+depth,radius,wide);
         }
+    }
+    function shell(x,zn,zf,profile,frontProfile,paint) {
+        // Rear face follows the visible outer contour; roof and the side
+        // facing the viewing axis are actual projected facets.
+        const rear=profile.map(([dx,y])=>project(x+dx,y,zn));
+        const far=frontProfile.map(([dx,y])=>project(x+dx,y,zf));
+        const n=rear.length, top=Math.floor(n/2)-1;
+        for(let i=0;i<n-1;i++){
+            const upper=i>=top-1&&i<=top+1;
+            const face=x>=0?i<top:i>top;
+            if(upper||face)polygon([rear[i],far[i],far[i+1],rear[i+1]],upper?paint[2]:paint[1],'#24374955',.55);
+        }
+        polygon(rear,paint[0],'#263b4e99',.65);
+    }
+    function tailLights(x,y,zn,w,height=.14) {
+        for(const side of [-1,1]){
+            frontRect(x+side*w*.32,y,zn,w*.22,height,.04,'#7d3446');
+            frontRect(x+side*w*.32,y+.018,zn-.01,w*.17,height*.63,.025,'#ffb39e');
+            frontRect(x+side*w*.39,y-.012,zn-.015,w*.062,height*.37,.016,'#fff0bd');
+        }
+    }
+    function plate(x,y,z,w=.44) {
+        frontRect(x,y,z,w,.16,.035,'#263847');
+        frontRect(x,y+.008,z-.02,w*.81,.095,.025,'#e4e6d3');
+        frontLine(x,z-.03,[[-w*.23,y],[w*.22,y]],'#89958d',.02);
+    }
+    function glass(x,zn,coords) {
+        rearShape(x,zn,coords,'#203d56','#2e4d66');
+        // One transparent diagonal reflection; narrow enough that windows
+        // remain dark and clearly distinguishable from the body paint.
+        const [l,b]=coords[0], [r,t]=coords[2];
+        rearShape(x,zn-.012,[[l+.08,b+.035],[l+.23,b+.035],[r-.06,t-.03],[r-.19,t-.03]],'#a4d6e75b');
+    }
+    function drawCar(item,x,z,hazard) {
+        const w=hazard.width,d=hazard.depth,h=hazard.top,paint=vehColor(item),zn=z-d/2,zf=z+d/2;
+        wheels(x,z,w*.96,d,.34,.22);
+        const p=[[-w*.44,.34],[-w*.50,.61],[-w*.48,h*.56],[-w*.33,h], [w*.33,h],[w*.48,h*.56],[w*.50,.61],[w*.44,.34]];
+        const f=[[-w*.43,.34],[-w*.49,.61],[-w*.46,h*.48],[-w*.26,h*.86],[w*.26,h*.86],[w*.46,h*.48],[w*.49,.61],[w*.43,.34]];
+        shell(x,zn+.08,zf-.05,p,f,paint);
+        glass(x,zn+.065,[[-w*.36,h*.60],[w*.36,h*.60],[w*.26,h*.93],[-w*.26,h*.93]]);
+        frontLine(x,zn+.04,[[-w*.23,h*.75],[w*.20,h*.75]],'#688a9e',.021);
+        frontLine(x,zn+.04,[[-w*.34,h*.54],[w*.34,h*.54]],paint[1],.044);
+        tailLights(x,h*.36,zn+.04,w,.20);
+        frontRect(x,.41,zn,.83*w,.20,.06,'#2d4050');
+        frontRect(x,.40,zn-.025,.68*w,.06,.025,'#c4cbd0');
+        plate(x,.69,zn-.03,.46);
+        // Visible sill and door handle along the closest side.
+        const side=x>0?-1:1;
+        const a=project(x+side*w*.48,h*.54,zn+.35), b=project(x+side*w*.47,h*.50,zf-.65);
+        stroke([[a.x,a.y],[b.x,b.y]],paint[3],Math.max(.6,a.s*.035));
+        const m=project(x+side*w*.49,h*.46,z+.28);
+        stroke([[m.x-m.s*.10,m.y],[m.x+m.s*.10,m.y]],'#32485b',Math.max(.5,m.s*.041));
+    }
+    function drawVan(item,x,z,hazard) {
+        const w=hazard.width,d=hazard.depth,h=hazard.top,paint=vehColor(item),zn=z-d/2,zf=z+d/2;
+        wheels(x,z,w,d,.38,.235);
+        const p=[[-w*.45,.45],[-w*.5,.68],[-w*.5,h-.24],[-w*.40,h], [w*.40,h],[w*.5,h-.24],[w*.5,.68],[w*.45,.45]];
+        const f=[[-w*.45,.44],[-w*.49,.68],[-w*.46,h*.68],[-w*.36,h*.94],[w*.36,h*.94],[w*.46,h*.68],[w*.49,.68],[w*.45,.44]];
+        shell(x,zn+.07,zf,p,f,paint);
+        for(const side of [-1,1]){
+            const dx=side*w*.235,ww=w*.36;
+            glass(x+dx,zn+.04,[[-ww*.46,h*.51],[ww*.46,h*.51],[ww*.46,h*.88],[-ww*.46,h*.88]]);
+            frontRect(x+side*w*.43,.79,zn+.03,w*.095,.34,.035,'#903a49');
+            frontRect(x+side*w*.43,.84,zn+.01,w*.06,.17,.025,'#ff988f');
+        }
+        frontLine(x,zn+.02,[[0,.61],[0,h-.13]],paint[1],.035);
+        frontLine(x,zn+.01,[[-w*.12,h*.43],[w*.12,h*.43]],'#263b4c',.06);
+        frontRect(x,.44,zn,w*.88,.23,.06,'#273b50');
+        plate(x,.70,zn-.025,.48);
+        frontLine(x,zn+.025,[[-w*.37,h*.37],[w*.37,h*.37]],paint[3],.035);
+    }
+    function drawTruck(item,x,z,hazard) {
+        const w=hazard.width,d=hazard.depth,h=hazard.top,paint=vehColor(item),zn=z-d/2,zf=z+d/2;
+        wheels(x,z,w,d,.41,.25,.46);
+        // The small cab is just ahead of the cargo body, visible on side lanes.
+        const cabP=[[-w*.41,.55],[-w*.49,.78],[-w*.47,2.50],[-w*.34,2.76],[w*.34,2.76],[w*.47,2.50],[w*.49,.78],[w*.41,.55]];
+        shell(x,z+.65,zf,cabP,cabP,paint);
+        const side=x>0?-1:1;
+        const sx=x+side*w*.47;
+        polygon([project(sx,1.62,z+.83),project(sx,1.62,zf-.28),project(sx,2.48,zf-.38),project(sx,2.48,z+1.0)],'#203d56','#6c93aa',.6);
+        box(x+side*w*.52,1.75,zf-.35,.15,.28,.19,['#354b62','#21364a','#8197a1']);
+        const bodyP=[[-w*.43,.84],[-w*.50,1.05],[-w*.50,h-.14],[-w*.43,h],[w*.43,h],[w*.50,h-.14],[w*.50,1.05],[w*.43,.84]];
+        const cargo=['#ece4d3','#b7c1c5','#f8f3e6','#d4e5e3'];
+        shell(x,zn+.05,z+1.0,bodyP,bodyP,cargo);
+        const frontZ=zn+.015;
+        // Two articulated doors, hinges, colored corner reflectors.
+        for(const dx of [-w*.23,w*.23]){
+            frontRect(x+dx,2.11,frontZ,w*.40,2.23,.06,'#c0c6c2');
+            frontRect(x+dx,2.11,frontZ-.02,w*.36,2.11,.05,'#e0dfd1');
+            frontRect(x+dx,1.38,frontZ-.034,w*.29,.22,.025,paint[0]);
+            frontLine(x+dx,frontZ-.04,[[-.03,1.12],[-.03,3.10]],'#738493',.035);
+            for(const y of [1.22,2.96])frontRect(x+dx*2,y,frontZ-.045,.10,.19,.018,'#738493');
+        }
+        frontRect(x,.53,zn,w*.91,.22,.035,'#304655');
+        tailLights(x,.72,zn-.02,w,.16);
+        plate(x,.55,zn-.03,.46);
+        for(const side2 of [-1,1]){
+            frontRect(x+side2*w*.42,3.16,frontZ-.05,.10,.13,.025,'#f3bf67');
+            frontLine(x+side2*w*.43,frontZ-.03,[[0,.94],[side2*.07,1.12]],paint[0],.06);
+        }
+        const sideNear=project(x+side*w*.5,1.08,zn+.12), sideFar=project(x+side*w*.5,1.08,z+.9);
+        stroke([[sideNear.x,sideNear.y],[sideFar.x,sideFar.y]],paint[0],Math.max(.7,sideNear.s*.065));
+    }
+    function drawTractor(item,x,z,hazard) {
+        const w=hazard.width,d=hazard.depth,h=hazard.top,zn=z-d/2,zf=z+d/2;
+        const paint=hash(Math.floor(item.distance*7))<.5?['#de994d','#a97638','#ffcb75','#fff3c1']:['#73a057','#437d55','#afcf7b','#e3efaf'];
+        // Front little wheels and large, grooved rear tires.
+        for(const side of [-1,1])wheel(x+side*w*.35,zf-.42,.40,.22);
+        box(x,.52,z+.80,w*.58,.76,d*.45,paint);
+        box(x-(x>=0?1:-1)*w*.12,1.24,z+.59,.15,.98,.18,['#425361','#263b49','#9ba3a2']);
+        const p=[[-w*.28,.69],[-w*.30,.89],[-w*.31,h-.19],[-w*.25,h],[w*.25,h],[w*.31,h-.19],[w*.30,.89],[w*.28,.69]];
+        shell(x,zn+.65,z+.37,p,p,paint);
+        glass(x,zn+.60,[[-w*.24,1.62],[w*.24,1.62],[w*.24,h-.27],[-w*.24,h-.27]]);
+        frontLine(x,zn+.56,[[0,1.65],[0,h-.28]],'#b5c8b7',.026);
+        for(const side of [-1,1]){
+            const tx=x+side*w*.36,tz=zn+.48,p0=project(tx,.71,tz),s=p0.s;
+            wheel(tx,tz,.69,.27);
+            // Coarse tire tread gives the tractor a distinctive silhouette.
+            for(let i=0;i<5;i++){
+                const y=p0.y+(-.46+i*.23)*s;
+                stroke([[p0.x-s*.22,y-s*.04],[p0.x+s*.19,y+s*.075]],'#66716d',Math.max(.6,s*.038));
+            }
+            const f=project(tx,1.40,tz-.04);
+            ellipse(f.x,f.y,s*.325,s*.18,paint[0]);
+            frontRect(tx,.92,tz-.025,.19,.15,.027,'#faad68');
+        }
+        frontRect(x,.74,zn+.36,w*.54,.20,.06,'#344e5b');
+        frontRect(x,.64,zn+.27,.25,.17,.05,'#77917e');
+        frontRect(x,h-.16,zn+.49,.28,.13,.025,'#fbd47c');
+    }
+    function drawCart(item,x,z,hazard) {
+        const w=hazard.width,d=hazard.depth,h=hazard.top,zn=z-d/2;
+        wheels(x,z,w,d,.25,.17);
+        const p=[[-w*.47,.28],[-w*.50,.38],[-w*.46,.69],[-w*.32,.75],[w*.32,.75],[w*.46,.69],[w*.50,.38],[w*.47,.28]];
+        shell(x,zn+.02,z+d/2,p,p,['#af754a','#754d40','#e1af6a']);
+        for(let i=0;i<3;i++){
+            const q=project(x+(i-1)*w*.25,h-.085,z+.03),s=q.s;
+            ellipse(q.x,q.y,s*.24,s*.16,'#e5bf69');
+            ellipse(q.x-s*.04,q.y-s*.045,s*.16,s*.085,'#f7d88e');
+        }
+        for(const y of [.40,.61])frontLine(x,zn-.015,[[-w*.41,y],[w*.41,y]],'#e4b774',.035);
+        for(const side of [-1,1])frontRect(x+side*w*.33,.47,zn-.03,.08,.28,.018,'#79543f');
+        frontRect(x,.35,zn-.04,.25,.12,.02,'#df8a51');
+    }
+    function drawGate(x,z,hazard) {
+        const w=hazard.width,h=hazard.top-hazard.bottom,zn=z-hazard.depth/2;
+        for(const side of [-1,1]){
+            const sx=x+side*w*.45;
+            const p=project(sx,.05,z),s=p.s;
+            ellipse(p.x,p.y,s*.21,s*.08,'#23384a');
+            rearShape(sx,zn,[[-.16,.06],[-.07,1.33],[.07,1.33],[.16,.06]],'#d6924f','#854c43');
+            frontRect(sx,.80,zn-.03,.21,.17,.02,'#f5e1ba');
+        }
+        box(x,hazard.bottom,z,w,h,hazard.depth,['#f6c45f','#c88c42','#fff2ba']);
+        for(let i=-2;i<=2;i++){
+            const dx=i*w*.17;
+            rearShape(x,zn-.015,[[dx-.15,hazard.bottom+.04],[dx-.04,hazard.bottom+.04],[dx+.14,hazard.top-.04],[dx+.03,hazard.top-.04]],'#b86643');
+        }
+        const q=project(x-w*.43,hazard.top+.06,zn),s=q.s;
+        ellipse(q.x,q.y,s*.082,s*.085,'#ee9460');
+    }
+    function drawCue(item,x,z,hazard) {
+        if(z<0||z>38)return;
+        const p=project(x,hazard.top+.24,z-hazard.depth*.24),s=Math.max(2.5,Math.min(11,p.s*.26));
+        ellipse(p.x,p.y,s*1.0,s*.92,'#183b4ed9');
+        ellipse(p.x,p.y,s*.83,s*.74,'#fff3cf');
+        const ink='#243d50',t=Math.max(1.15,s*.16);
+        if(hazard.cue==='up'){
+            stroke([[p.x-s*.43,p.y+s*.20],[p.x,p.y-s*.32],[p.x+s*.43,p.y+s*.20]],ink,t);
+        }else if(hazard.cue==='down'){
+            stroke([[p.x-s*.43,p.y-s*.20],[p.x,p.y+s*.32],[p.x+s*.43,p.y-s*.20]],ink,t);
+        }else{
+            stroke([[p.x-s*.52,p.y],[p.x+s*.52,p.y]],ink,t);
+            stroke([[p.x-s*.2,p.y-s*.25],[p.x-s*.52,p.y],[p.x-s*.2,p.y+s*.25]],ink,t);
+            stroke([[p.x+s*.2,p.y-s*.25],[p.x+s*.52,p.y],[p.x+s*.2,p.y+s*.25]],ink,t);
+        }
+    }
+    function drawTraffic(item,x,z,hazard) {
+        // Ground shadow and a narrow amber outline mark only this lane.
+        const nz=z-hazard.depth/2,fz=z+hazard.depth/2;
+        flatRect(x-hazard.width*.57,x+hazard.width*.57,nz-.18,fz+.1,.025,'#14283d52');
+        if(z>1&&z<22){
+            const w=hazard.width/2+.09;
+            flatRect(x-w,x+w,nz-.85,nz+.12,.045,'#ffcb7957');
+            flatRect(x-w,x-w+.10,nz-.85,fz,.045,'#ffdd9b');
+            flatRect(x+w-.10,x+w,nz-.85,fz,.045,'#ffdd9b');
+        }
+        if(item.kind==='car')drawCar(item,x,z,hazard);
+        else if(item.kind==='truck')drawTruck(item,x,z,hazard);
+        else if(item.kind==='tractor')drawTractor(item,x,z,hazard);
+        else if(item.kind==='van')drawVan(item,x,z,hazard);
+        else if(item.kind==='cart')drawCart(item,x,z,hazard);
+        else drawGate(x,z,hazard);
+        drawCue(item,x,z,hazard);
     }
     function drawBonus(p,kind) {
         ctx.save();ctx.translate(p.x,p.y);ctx.scale(p.s,p.s);
@@ -564,31 +957,7 @@
     }
     function drawEntity(item) {
         const x=laneX(item.lane),z=item.distance-run.distance,hazard=OBSTACLES[item.kind];
-        if(hazard) {
-            shadow(x,z,1.01,'#17243a67');
-            // Near obstacles get a steady painted warning strip in their own
-            // lane. It highlights the route without changing collision geometry.
-            if(z>1&&z<19) {
-                flatRect(x-.91,x+.91,z-1.45,z+.68,.045,'#ffc7794a');
-                flatRect(x-.91,x-.78,z-1.45,z+.68,.045,'#ffd37e');
-                flatRect(x+.78,x+.91,z-1.45,z+.68,.045,'#ffd37e');
-            }
-            const h=hazard.top-hazard.bottom;
-            if(item.kind==='gate'){
-                box(x-.8,0,z,.22,1.28,.45,['#9673bb','#58466f','#e7c7f1']);
-                box(x+.8,0,z,.22,1.28,.45,['#9673bb','#58466f','#e7c7f1']);
-            }
-            const colors=item.kind==='hurdle'?['#f5ae45','#ac6a39','#ffe2a1']:
-                item.kind==='gate'?['#b494e1','#715b9c','#dccaf6']:['#e66569','#a23f52','#ffc5ae'];
-            box(x,hazard.bottom,z,1.65,h,.65,colors);
-            const p=project(x,hazard.bottom+h*.52,z-.36),s=p.s;
-            // Keep the hazard symbol readable even on small mobile screens.
-            ellipse(p.x,p.y,s*.44,s*.36,'#fff3d0');
-            drawArrow(p,item.kind);
-            const stripe=project(x,hazard.bottom+h*.12,z-.37);
-            stroke([[stripe.x-s*.68,stripe.y],[stripe.x+s*.68,stripe.y]],'#fff4bdab',Math.max(1,s*.065));
-            return;
-        }
+        if(hazard){drawTraffic(item,x,z,hazard);return;}
         const air=item.kind==='skyCoin';
         const bob=motion?Math.sin(run.elapsed*4+item.distance*.21)*.085:0;
         const y=(air?6.0:.67)+bob,p=project(x,y,z),size=p.s*.34;
@@ -677,7 +1046,7 @@
         }
     }
     function receiveEvents() {
-        const bonusText={shoes:'Высокий прыжок!',pizza:'Летим за звёздными монетами!',fries:'Три защиты от препятствий',absorbed:'Щит спас Скандика!',landing:'Готовимся к мягкой посадке'};
+        const bonusText={shoes:'Высокий прыжок на 4 с!',pizza:'Полёт на 3 с!',fries:'Щит: один удар или 5 с',absorbed:'Щит израсходован!',landing:'Мягкая посадка','shield-expired':'Время щита истекло'};
         for(const e of run.drainEvents()){
             if(e.kind==='coin'||e.kind==='skyCoin') {
                 burst(7,'#ffdd83');
@@ -687,6 +1056,10 @@
                 noticeUntil=run.elapsed+2.7;
                 if(motion)popup={message:'Новый этап!',at:run.elapsed,color:'#fff2c0',life:1.5};
                 burst(17,'#fae09c',1.25);
+            }else if(e.kind==='bridge-enter'||e.kind==='bridge-exit'){
+                notice=e.kind==='bridge-enter'?'На мосту — '+e.name:'Мост пройден: '+e.name;
+                noticeUntil=run.elapsed+2.6;
+                if(motion&&e.kind==='bridge-exit')popup={message:'Мост пройден!',at:run.elapsed,color:'#fff2bd',life:1.3};
             }else if(bonusText[e.kind]){
                 notice=bonusText[e.kind];noticeUntil=run.elapsed+2.6;
                 if(motion)popup={message:bonusText[e.kind],at:run.elapsed,color:'#c8faff',life:1.2};
@@ -769,7 +1142,7 @@
     function finish() {
         stopLoop(); record(true);hud(true);state='ended';stats.end();setControls(false);
         title.textContent='Забег завершён';
-        const tips={hurdle:'Барьеры можно перепрыгивать.',gate:'Под воротами нужно проскользить.',block:'Красные блоки нужно обходить.'};
+        const tips=Object.fromEntries(Object.entries(OBSTACLES).map(([key,value])=>[key,value.hint]));
         message.textContent='Очки: '+run.score+' · Монеты: '+run.coins+' · Дистанция: '+Math.floor(run.distance)+' м · Рекорд: '+best+'. '+(tips[run.lastHit]||'Попробуй ещё раз!');
         startButton.textContent='Играть снова';restartButton.hidden=true;overlay.hidden=false;
         startButton.focus({preventScroll:true});

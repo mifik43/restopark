@@ -4,11 +4,16 @@ from threading import Thread
 import os
 from flask import Flask, render_template, request, jsonify
 from werkzeug.serving import make_server
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
 app=Flask(__name__,template_folder=str(ROOT/'templates'),static_folder=str(ROOT/'static'))
 events=[]
+@app.after_request
+def strict_csp(response):
+    response.headers['Content-Security-Policy']=("default-src 'none'; script-src 'self'; style-src 'self'; "
+        "img-src 'self'; connect-src 'self'; worker-src 'none'; frame-ancestors 'none'; form-action 'none'")
+    return response
 @app.get('/games')
 def games_page():
     return 'Games'
@@ -37,7 +42,8 @@ try:
             errors=[];blocked=[]
             page.on('pageerror',lambda error: errors.append(str(error)))
             page.route('**/*',lambda route: route.continue_() if route.request.url.startswith(url.rsplit('/',1)[0]) else (blocked.append(route.request.url),route.abort()))
-            page.add_init_script('Math.random=()=>.9')
+            page.add_init_script("Math.random=()=>.9;window.cspViolations=[];"
+                "addEventListener('securitypolicyviolation',e=>cspViolations.push(e.violatedDirective))")
             page.goto(url)
             assert page.locator('#gameOverlay').is_visible()
             assert page.locator('#scoreSpan').inner_text()=='0'
@@ -49,7 +55,7 @@ try:
             page.wait_for_timeout(120)
             assert len(events)==count
             page.locator('[data-game-start]').click()
-            page.wait_for_function("document.getElementById('scoreSpan').textContent !== '0'")
+            expect(page.locator('#scoreSpan')).not_to_have_text('0')
             for action in ('left','right','jump','slide'):
                 if mobile: page.locator(f'[data-action="{action}"]').tap()
                 else: page.keyboard.press({'left':'ArrowLeft','right':'ArrowRight','jump':'ArrowUp','slide':'ArrowDown'}[action])
@@ -59,13 +65,13 @@ try:
             page.wait_for_timeout(200)
             assert page.locator('#scoreSpan').inner_text()==score
             page.locator('[data-game-start]').click()
-            page.wait_for_function("document.getElementById('scoreSpan').textContent !== " + repr(score))
+            expect(page.locator('#scoreSpan')).not_to_have_text(score)
             page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))")
             assert page.locator('#overlayTitle').inner_text()=='Пауза'
             with page.expect_response('**/api/game/start') as response:
                 page.locator('#restartButton').click()
             assert response.value.ok
-            page.wait_for_function("document.getElementById('scoreSpan').textContent !== '0'")
+            expect(page.locator('#scoreSpan')).not_to_have_text('0')
             # New start did not clear the local accumulated record.
             assert int(page.locator('#bestSpan').inner_text())>=int(score)
             assert not page.locator('#gameOverlay').is_visible()
@@ -74,6 +80,7 @@ try:
             assert response.value.ok
             assert not errors,errors
             assert not blocked,blocked
+            assert page.evaluate('cspViolations')==[]
             assert events[count][0]=='start' and events[count][1]=='game-3d',events
             context.close()
             print('runner desktop' if not mobile else 'runner mobile', 'PASS')
@@ -84,7 +91,8 @@ try:
         page=context.new_page();errors=[];blocked=[]
         page.on('pageerror',lambda error: errors.append(str(error)))
         page.route('**/*',lambda route: route.continue_() if route.request.url.startswith(url.rsplit('/',1)[0]) else (blocked.append(route.request.url),route.abort()))
-        page.add_init_script('Math.random=()=>.9')
+        page.add_init_script("Math.random=()=>.9;window.cspViolations=[];"
+                "addEventListener('securitypolicyviolation',e=>cspViolations.push(e.violatedDirective))")
         page.clock.install()
         page.goto(url)
         assert page.locator('#routeName').inner_text()=='Солнечная деревня'
@@ -95,7 +103,12 @@ try:
         canvas=page.locator('#runnerCanvas')
         day=canvas.evaluate('(c)=>c.toDataURL()')
         assert page.locator('#routeProgress').evaluate('(p)=>p.value')>0
-        page.clock.run_for(9600)
+        page.clock.run_for(4900)
+        assert 'Ивовый мост' in page.locator('#routeDetails').inner_text()
+        assert 'мост' in page.locator('#worldEvent').inner_text()
+        bridge=canvas.evaluate('(c)=>c.toDataURL()')
+        assert bridge!=day
+        page.clock.run_for(4700)
         assert page.locator('#routeName').inner_text()=='Медовый лес'
         forest=canvas.evaluate('(c)=>c.toDataURL()')
         assert forest!=day
@@ -110,6 +123,9 @@ try:
         page.clock.run_for(10100)
         assert page.locator('#routeName').inner_text()=='Долина фонариков'
         assert canvas.evaluate('(c)=>c.toDataURL()') not in (day,forest)
+        page.clock.run_for(3150)
+        assert 'Мост фонариков' in page.locator('#routeDetails').inner_text()
+        assert canvas.evaluate('(c)=>c.toDataURL()') not in (day,forest,bridge)
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
         controls_box=page.locator('.controls').bounding_box()
         assert controls_box['y']+controls_box['height']<=568
@@ -119,7 +135,39 @@ try:
         assert events[count][0]=='start' and events[count][1]=='game-3d'
         assert not errors,errors
         assert not blocked,blocked
+        assert page.evaluate('cspViolations')==[]
         context.close()
+        # A real parked car occupies the center lane. No bonus or hero
+        # armor comes free; standing still ends the run, but steering avoids it.
+        context=browser.new_context(viewport={'width':360,'height':640},has_touch=True,is_mobile=True)
+        page=context.new_page();errors=[]
+        page.on('pageerror',lambda error: errors.append(str(error)))
+        page.add_init_script('Math.random=()=>.4')
+        page.clock.install();page.goto(url)
+        assert page.locator('style').count()==0
+        assert page.locator('link[href$="runner.css"]').count()==1
+        with page.expect_response('**/api/game/start') as response:
+            page.locator('#startButton').tap()
+        assert response.value.ok
+        page.clock.run_for(1050)
+        assert not page.locator('#gameOverlay').is_visible()
+        with page.expect_response('**/api/game/end') as response:
+            page.clock.run_for(1050)
+        assert response.value.ok
+        assert page.locator('#overlayTitle').inner_text()=='Забег завершён'
+        assert 'Обходи машины' in page.locator('#overlayMessage').inner_text()
+        with page.expect_response('**/api/game/start') as response:
+            page.locator('#startButton').tap()
+        assert response.value.ok
+        page.locator('[data-action="left"]').tap()
+        page.clock.run_for(2400)
+        assert not page.locator('#gameOverlay').is_visible()
+        with page.expect_response('**/api/game/end') as response:
+            page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+        assert response.value.ok
+        assert not errors,errors
+        context.close()
+        print('runner real vehicle collision and lane avoidance, strict external CSS PASS')
         # A smaller mobile viewport keeps all four touch inputs reachable.
         context=browser.new_context(viewport={'width':280,'height':568},has_touch=True,is_mobile=True)
         page=context.new_page();page.goto(url)
@@ -130,12 +178,12 @@ try:
         errors=[];page.on('pageerror',lambda error: errors.append(str(error)))
         page.route('**/api/game/**',lambda route:route.abort())
         page.locator('#startButton').tap()
-        page.wait_for_function("document.getElementById('scoreSpan').textContent !== '0'")
+        expect(page.locator('#scoreSpan')).not_to_have_text('0')
         assert not page.locator('#gameOverlay').is_visible()
         assert not errors,errors
         context.close()
         print('runner route preview, reduced motion, narrow touch layout, checkpoint feedback and offline telemetry PASS')
         browser.close()
-    assert [row[0] for row in events]==['start','end','start','end']*2+['start','end'],events
+    assert [row[0] for row in events]==['start','end','start','end']*3+['start','end'],events
 finally:
     server.shutdown();thread.join(timeout=2)

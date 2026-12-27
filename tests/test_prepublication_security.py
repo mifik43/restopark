@@ -60,7 +60,7 @@ def test_public_game_telemetry_needs_cookie_and_is_bounded(monkeypatch):
     refused=guest.post('/api/game/start',json={'game':'snake'})
     assert refused.status_code==429 and 'Retry-After' in refused.headers
     with app.app_context():
-        assert GameSession.query.count()==30 and PublicRateLimit.query.count()==3
+        assert GameSession.query.count()==30 and PublicRateLimit.query.count()==4
         assert max(x.attempts for x in PublicRateLimit.query)<=31
 
 

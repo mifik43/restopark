@@ -79,11 +79,13 @@ def atomic_increment(table,key,bucket,limit):
     return db.session.execute(stmt).scalar_one()<=limit
 
 
-def public_allowed(kind,global_limit,ip_limit,scope_limit=None,scope=None):
+def public_allowed(kind,global_limit,ip_limit,scope_limit=None,scope=None,*,daily_global_limit=None):
     """Fixed-minute limits on anonymous writes, shared across workers.
 
     The global and network checks come first, and rejected callers cannot
-    create unlimited fresh scope rows. Commit before the actual handler.
+    create unlimited fresh scope rows. Optional UTC-day quota limits total
+    anonymous records, even across changing IPs, cookies and minute windows.
+    Commit before the actual handler.
     """
     now=int(time.time())
     bucket=now//60
@@ -98,9 +100,19 @@ def public_allowed(kind,global_limit,ip_limit,scope_limit=None,scope=None):
             if not atomic_increment(table,hash_rate_key(kind+'\0'+key),bucket,limit):
                 allowed=False
                 break
-        PublicRateLimit.query.filter(PublicRateLimit.bucket<bucket-2).delete(synchronize_session=False)
+        # Positive buckets are minutes; negative buckets encode UTC days.
+        # Keep daily limits independent from minute cleanup, with bounded
+        # retention. Only admitted minute requests reserve the daily quota.
+        day=now//86400
+        day_bucket=-(day+1)
+        retry=60-now%60
+        if allowed and daily_global_limit is not None:
+            allowed=atomic_increment(table,hash_rate_key(kind+'\0global-day'),day_bucket,daily_global_limit)
+            if not allowed:retry=86400-now%86400
+        PublicRateLimit.query.filter(PublicRateLimit.bucket>=0,PublicRateLimit.bucket<bucket-2).delete(synchronize_session=False)
+        PublicRateLimit.query.filter(PublicRateLimit.bucket<0,PublicRateLimit.bucket>day_bucket+2).delete(synchronize_session=False)
         db.session.commit()
-        return allowed,60-now%60
+        return allowed,retry
     except OperationalError:
         db.session.rollback()
         # A failed limiter must never silently admit an unlimited write.
