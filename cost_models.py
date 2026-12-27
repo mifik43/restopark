@@ -16,6 +16,7 @@ class StockCostLayer(db.Model):
     # Receipt origin is copied along transfer chains, never synthesized for
     # historical layers created before batch tracking.
     receipt_movement_id=db.Column(db.Integer,db.ForeignKey('stock_movements.id',name='fk_stock_cost_layer_receipt'),index=True)
+    production_movement_id=db.Column(db.Integer,db.ForeignKey('stock_movements.id',name='fk_stock_cost_layer_production'),index=True)
     batch_code=db.Column(db.String(80))
     manufactured_on=db.Column(db.Date)
     expires_on=db.Column(db.Date)
@@ -28,8 +29,9 @@ class StockCostLayer(db.Model):
     __table_args__=(
         db.Index('ix_stock_cost_layers_fifo','warehouse_id','product_id','id'),
         db.Index('ix_stock_cost_layers_expiry','warehouse_id','product_id','expires_on','id'),
-        db.CheckConstraint('(manufactured_on IS NULL OR expires_on IS NULL OR manufactured_on <= expires_on) AND ((manufactured_on IS NULL AND expires_on IS NULL) OR batch_code IS NOT NULL) AND (batch_code IS NULL OR receipt_movement_id IS NOT NULL)',name='ck_cost_layer_batch_dates'),
-        db.CheckConstraint("(origin='opening' AND source_movement_id IS NULL AND source_layer_id IS NULL) OR (origin IN ('receipt','inventory') AND source_movement_id IS NOT NULL AND source_layer_id IS NULL) OR (origin='transfer' AND source_movement_id IS NOT NULL AND source_layer_id IS NOT NULL)",name='ck_cost_layer_origin'),
+        db.CheckConstraint('(manufactured_on IS NULL OR expires_on IS NULL OR manufactured_on <= expires_on) AND ((manufactured_on IS NULL AND expires_on IS NULL) OR batch_code IS NOT NULL) AND (batch_code IS NULL OR receipt_movement_id IS NOT NULL OR production_movement_id IS NOT NULL) AND (receipt_movement_id IS NULL OR production_movement_id IS NULL)',name='ck_cost_layer_batch_dates'),
+        db.CheckConstraint("(origin='opening' AND source_movement_id IS NULL AND source_layer_id IS NULL) OR (origin IN ('receipt','inventory','production') AND source_movement_id IS NOT NULL AND source_layer_id IS NULL) OR (origin='transfer' AND source_movement_id IS NOT NULL AND source_layer_id IS NOT NULL)",name='ck_cost_layer_origin'),
+        db.CheckConstraint("(origin<>'production' OR (production_movement_id IS NOT NULL AND production_movement_id=source_movement_id AND batch_code IS NOT NULL AND manufactured_on IS NOT NULL AND expires_on IS NOT NULL)) AND (production_movement_id IS NULL OR origin IN ('production','transfer'))",name='ck_cost_layer_production_root'),
         db.CheckConstraint('original_quantity_base BETWEEN 1 AND 1000000000000 AND remaining_quantity_base BETWEEN 0 AND original_quantity_base AND revision>=0',name='ck_cost_layer_quantity'),
         db.CheckConstraint('original_cost_kopecks IS NULL OR (original_cost_kopecks BETWEEN 0 AND 9007199254740991 AND remaining_cost_kopecks IS NOT NULL AND remaining_cost_kopecks<=original_cost_kopecks)',name='ck_cost_layer_original'),
         db.CheckConstraint('remaining_cost_kopecks IS NULL OR (remaining_cost_kopecks BETWEEN 0 AND 9007199254740991 AND (remaining_quantity_base>0 OR remaining_cost_kopecks=0))',name='ck_cost_layer_remaining'),

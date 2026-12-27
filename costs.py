@@ -82,7 +82,7 @@ def layer_dict(layer,warehouse,product):
     return dict(id=layer.id,warehouse_id=warehouse.id,warehouse_name=warehouse.name,product_id=product.id,sku=product.sku,name=product.name,base_unit=product.base_unit,
         origin=layer.origin,original_quantity=display(product.base_unit,layer.original_quantity_base),remaining_quantity=display(product.base_unit,layer.remaining_quantity_base),
         original_cost_kopecks=layer.original_cost_kopecks,remaining_cost_kopecks=layer.remaining_cost_kopecks,revision=layer.revision,created_at=utc_iso(layer.created_at),
-        source_movement_id=layer.source_movement_id,source_layer_id=layer.source_layer_id,receipt_movement_id=layer.receipt_movement_id,
+        source_movement_id=layer.source_movement_id,source_layer_id=layer.source_layer_id,receipt_movement_id=layer.receipt_movement_id,production_movement_id=layer.production_movement_id,
         batch_code=layer.batch_code,expires_on=layer.expires_on.isoformat() if layer.expires_on else None)
 
 

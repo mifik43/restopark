@@ -27,7 +27,7 @@ def lot_query():
     return db.session.query(StockCostLayer,StockWarehouse,StockProduct,doc).join(
         StockWarehouse,StockWarehouse.id==StockCostLayer.warehouse_id).join(
         StockProduct,StockProduct.id==StockCostLayer.product_id).outerjoin(
-        receipt,receipt.id==StockCostLayer.receipt_movement_id).outerjoin(doc,doc.id==receipt.document_id)
+        receipt,receipt.id==func.coalesce(StockCostLayer.receipt_movement_id,StockCostLayer.production_movement_id)).outerjoin(doc,doc.id==receipt.document_id)
 
 
 def lot_dict(layer,warehouse,product,receipt,today,days):
@@ -41,8 +41,10 @@ def lot_dict(layer,warehouse,product,receipt,today,days):
         original_quantity=display(product.base_unit,layer.original_quantity_base),
         remaining_quantity=display(product.base_unit,layer.remaining_quantity_base),
         origin=layer.origin,arrived_at=utc_iso(layer.created_at),source_layer_id=layer.source_layer_id,
-        receipt_movement_id=layer.receipt_movement_id,receipt_document_id=receipt.id if receipt else None,
-        receipt_number=receipt.number if receipt else None,supplier_name=receipt.supplier_name if receipt else None)
+        receipt_movement_id=layer.receipt_movement_id,receipt_document_id=receipt.id if receipt and layer.receipt_movement_id else None,
+        production_movement_id=layer.production_movement_id,production_document_id=receipt.id if receipt and layer.production_movement_id else None,
+        production_number=receipt.number if receipt and layer.production_movement_id else None,
+        receipt_number=receipt.number if receipt and layer.receipt_movement_id else None,supplier_name=receipt.supplier_name if receipt and layer.receipt_movement_id else None)
 
 
 @bp.get('/api/stock/batches')
@@ -92,7 +94,7 @@ def trace(ident):
     today=business_date();days=7
     # Trace the explicit original receipt identity and each movement allocation;
     # no fabricated origin for layers created before this migration.
-    related_query=lot_query().filter(StockCostLayer.receipt_movement_id==layer.receipt_movement_id) if layer.receipt_movement_id else lot_query().filter(
+    related_query=lot_query().filter(StockCostLayer.production_movement_id==layer.production_movement_id) if layer.production_movement_id else lot_query().filter(StockCostLayer.receipt_movement_id==layer.receipt_movement_id) if layer.receipt_movement_id else lot_query().filter(
         (StockCostLayer.source_layer_id==layer.id)|(StockCostLayer.id==layer.source_layer_id)|(StockCostLayer.id==layer.id))
     related=related_query.order_by(StockCostLayer.id).limit(LIMIT+1).all()
     try:before=optional_id('before_id')

@@ -52,6 +52,8 @@ jobs:
             /costs.py
             /cost_engine.py
             /cost_models.py
+            /production_models.py
+            /production.py
             /requirements.txt
             /tests/
             /templates/
@@ -94,6 +96,7 @@ jobs:
           python tests/browser_recipes_smoke.py
           python tests/browser_costs_smoke.py
           python tests/browser_batches_smoke.py
+          python tests/browser_production_smoke.py
           python tests/browser_arcade_smoke.py
           python tests/browser_classic_games_smoke.py
           python tests/browser_puzzles_smoke.py

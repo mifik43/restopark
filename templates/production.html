@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}"><title>RESTOPARK · Производство</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}">
+</head><body data-role="{{ current_staff().role }}" data-staff-id="{{ current_staff().id }}">
+<header><div class="brand">RESTOPARK · СКЛАД</div><h1>Производство полуфабрикатов</h1>
+<nav aria-label="Рабочие разделы"><a href="/stock">← Склад</a><a href="/recipes">Техкарты блюд</a>{% if current_staff().role in ('admin','manager') %}<a href="/costs">Себестоимость</a><a href="/pos">Залы и счета</a>{% endif %}<span>{{ current_staff().username }}</span></nav></header>
+<main>
+<p class="notice">Состав утверждается на один замес. При выпуске указывается фактический расход и выход, а не только норматив. Сырьё списывается по ближайшему сроку годности, полуфабрикат получает собственную партию и рассчитанную стоимость. Проведённый документ неизменяем.</p>
+<p id="error" role="alert" class="error"></p><p id="message" role="status"></p><div id="pending" class="warning" hidden></div>
+<div class="grid">
+<article>
+  <div class="toolbar"><h2>Технологические карты</h2><button id="refresh" type="button">Обновить</button></div>
+  <label>Выходной товар<select id="productSelect"><option value="">Выберите товар из склада</option></select></label>
+  <p class="small">Сперва создайте полуфабрикат в справочнике товаров склада, указав его базовую единицу. Состав и нормы сохраняются в версии.</p>
+  <div id="versions"></div><button id="moreCards" type="button" hidden>Более ранние версии</button>
+  {% if current_staff().role in ('admin','manager') %}<button id="newCard" type="button" class="primary" disabled>Новая версия техкарты</button>{% endif %}
+  <div id="cardDetail"></div>
+  {% if current_staff().role in ('admin','manager') %}
+  <form id="cardForm" hidden>
+    <h3>Утверждение новой версии</h3>
+    <label>Нормативный выход за замес <span id="outputUnit"></span><input id="standardOutput" required inputmode="decimal" maxlength="24"></label>
+    <label>Технология приготовления<textarea id="instructions" maxlength="4000" rows="3"></textarea></label>
+    <h3>Состав на один замес</h3><div id="cardIngredients"></div>
+    <button id="addIngredient" type="button">+ Ингредиент</button>
+    <label>Причина утверждения<textarea id="cardReason" required maxlength="200" rows="2"></textarea></label>
+    <p class="small">После подтверждения старая версия снимается с действия, но остаётся в истории.</p>
+    <div class="toolbar"><button type="submit" class="primary">Утвердить версию</button><button type="button" id="cancelCard">Отмена</button></div>
+  </form>
+  {% endif %}
+</article>
+<article>
+  <h2>Выпуск партии</h2>
+  {% if current_staff().role in ('admin','manager') %}
+  <form id="runForm" hidden>
+    <p id="runCard" class="notice"></p>
+    <div class="two"><label>Склад сырья<select id="source" required></select></label><label>Склад выпуска<select id="destination" required></select></label></div>
+    <label>Количество нормативных замесов<input id="batchCount" type="number" min="1" max="1000" step="1" value="1" required></label>
+    <p id="standardYield" class="small"></p>
+    <label>Фактический выход <span id="yieldUnit"></span><input id="actualOutput" inputmode="decimal" required maxlength="24"></label>
+    <label>Годен до (включительно)<input id="expiry" required type="date"></label>
+    <p id="businessDate" class="small"></p>
+    <h3>Фактический расход сырья</h3><p class="small">Нормы можно подставить, затем изменить на реально отмеренное количество.</p>
+    <button id="useNorms" type="button">Подставить нормы</button><div id="actualIngredients"></div>
+    <label>Основание / комментарий<textarea id="runReason" required maxlength="200" rows="2"></textarea></label>
+    <p class="warning">Проведение одновременно списывает ингредиенты и создаёт партию выпуска. Если есть сырьё с неизвестной стоимостью, полная себестоимость выпуска останется неизвестной. Срок указывается по вашей технологии.</p>
+    <button type="submit" class="primary">Провести выпуск</button>
+  </form>
+  <p id="runEmpty" class="small">Выберите действующую техкарту. Для проведённого выпуска потребуется фактическое количество каждого ингредиента.</p>
+  {% else %}<p class="small">Утверждение техкарт и проведение выпуска доступны менеджеру или администратору. Журнал и состав доступны для просмотра.</p>{% endif %}
+</article>
+</div>
+<article><div class="toolbar"><h2>Журнал выпусков</h2><button id="reloadRuns" type="button">Обновить журнал</button></div>
+<div class="scroll"><table><thead><tr><th>Дата / документ</th><th>Полуфабрикат</th><th>Партия, срок</th><th>Выход план / факт</th><th>Себестоимость</th><th>Действие</th></tr></thead><tbody id="runs"></tbody></table></div><button id="moreRuns" type="button" hidden>Более ранние выпуски</button><section id="runDetail" aria-live="polite"></section></article>
+</main><script defer src="{{ url_for('static',filename='js/production.js') }}"></script></body></html>

@@ -81,8 +81,8 @@ class StockDocument(db.Model):
     voided_by_name=db.Column(db.String(80))
     lines=db.relationship('StockDocumentLine',order_by='StockDocumentLine.id',cascade='all, delete-orphan',lazy='selectin')
     __table_args__=(db.CheckConstraint('revision >= 0',name='ck_stock_doc_revision'),
-        db.CheckConstraint("origin='manual' OR (origin='recipe' AND doc_type='writeoff' AND status='posted')",name='ck_stock_document_origin'),
-        db.CheckConstraint("(doc_type='receipt' AND from_warehouse_id IS NULL AND to_warehouse_id IS NOT NULL AND supplier_id IS NOT NULL) OR (doc_type='transfer' AND from_warehouse_id IS NOT NULL AND to_warehouse_id IS NOT NULL AND from_warehouse_id<>to_warehouse_id AND supplier_id IS NULL) OR (doc_type='writeoff' AND from_warehouse_id IS NOT NULL AND to_warehouse_id IS NULL AND supplier_id IS NULL) OR (doc_type='inventory' AND from_warehouse_id IS NULL AND to_warehouse_id IS NOT NULL AND supplier_id IS NULL)",name='ck_stock_document_type'),
+        db.CheckConstraint("(origin='manual' AND doc_type<>'production') OR (origin='recipe' AND doc_type='writeoff' AND status='posted') OR (origin='production' AND doc_type='production' AND status='posted')",name='ck_stock_document_origin'),
+        db.CheckConstraint("(doc_type='receipt' AND from_warehouse_id IS NULL AND to_warehouse_id IS NOT NULL AND supplier_id IS NOT NULL) OR (doc_type='transfer' AND from_warehouse_id IS NOT NULL AND to_warehouse_id IS NOT NULL AND from_warehouse_id<>to_warehouse_id AND supplier_id IS NULL) OR (doc_type='writeoff' AND from_warehouse_id IS NOT NULL AND to_warehouse_id IS NULL AND supplier_id IS NULL) OR (doc_type='inventory' AND from_warehouse_id IS NULL AND to_warehouse_id IS NOT NULL AND supplier_id IS NULL) OR (doc_type='production' AND from_warehouse_id IS NOT NULL AND to_warehouse_id IS NOT NULL AND supplier_id IS NULL)",name='ck_stock_document_type'),
         db.CheckConstraint("(status='draft' AND posted_at IS NULL AND posted_by_id IS NULL AND posted_by_name IS NULL AND voided_at IS NULL AND voided_by_id IS NULL AND voided_by_name IS NULL) OR (status='posted' AND posted_at IS NOT NULL AND posted_by_id IS NOT NULL AND posted_by_name IS NOT NULL AND voided_at IS NULL AND voided_by_id IS NULL AND voided_by_name IS NULL) OR (status='void' AND posted_at IS NULL AND posted_by_id IS NULL AND posted_by_name IS NULL AND voided_at IS NOT NULL AND voided_by_id IS NOT NULL AND voided_by_name IS NOT NULL)",name='ck_stock_document_status'))
 
 
@@ -139,8 +139,8 @@ class StockMovement(db.Model):
     actor_id=db.Column(db.Integer,db.ForeignKey('staff_users.id'),nullable=False)
     __table_args__=(db.UniqueConstraint('line_id','warehouse_id',name='uq_stock_movement_line_warehouse'),
         db.CheckConstraint('delta_base <> 0 AND delta_base BETWEEN -1000000000000 AND 1000000000000 AND balance_after BETWEEN 0 AND 1000000000000',name='ck_stock_movement_limits'),
-        db.CheckConstraint("base_unit IN ('kg','l','pcs') AND document_type IN ('receipt','transfer','writeoff','inventory')",name='ck_stock_movement_type'),
-        db.CheckConstraint("origin='manual' OR (origin='recipe' AND document_type='writeoff')",name='ck_stock_movement_origin'),
+        db.CheckConstraint("base_unit IN ('kg','l','pcs') AND document_type IN ('receipt','transfer','writeoff','inventory','production')",name='ck_stock_movement_type'),
+        db.CheckConstraint("(origin='manual' AND document_type<>'production') OR (origin='recipe' AND document_type='writeoff') OR (origin='production' AND document_type='production')",name='ck_stock_movement_origin'),
         db.CheckConstraint("(known_cost_kopecks IS NULL AND unpriced_quantity_base IS NULL AND cost_kopecks IS NULL) OR (known_cost_kopecks IS NOT NULL AND known_cost_kopecks BETWEEN 0 AND 9007199254740991 AND unpriced_quantity_base IS NOT NULL AND unpriced_quantity_base BETWEEN 0 AND abs(delta_base) AND ((unpriced_quantity_base=0 AND cost_kopecks IS NOT NULL AND cost_kopecks=known_cost_kopecks) OR (unpriced_quantity_base>0 AND cost_kopecks IS NULL)))",name='ck_stock_movement_cost'))
 
 

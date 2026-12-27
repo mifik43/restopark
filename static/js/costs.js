@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const headers={'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]').content};
 const storageKey='restopark-costs-pending-v1-'+document.body.dataset.staffId;
 let catalog={warehouses:[],products:[]},balances=[],balanceSummary={},layers=[],valuations=[],layerCursor=null,valueCursor=null,report=null,pending=null,busy=false,tab='report';
-const unit={kg:'кг',l:'л',pcs:'шт'},origins={opening:'Начальный остаток',receipt:'Приход',inventory:'Инвентаризация',transfer:'Перемещение'};
+const unit={kg:'кг',l:'л',pcs:'шт'},origins={opening:'Начальный остаток',receipt:'Приход',inventory:'Инвентаризация',transfer:'Перемещение',production:'Производство'};
 const money=k=>k==null?'Неизвестно':new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'}).format(k/100);
 const pct=n=>n==null?'Неизвестно':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n)+'%';
 const date=t=>t?new Date(t).toLocaleString('ru-RU'):'—';
