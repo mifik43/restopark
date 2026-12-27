@@ -72,6 +72,10 @@ jobs:
         env:
           RESTO_TEST_POSTGRES_URI: postgresql+psycopg2://ci_test:ci_test_only@127.0.0.1:5432/resto_test_db
         run: python -m pytest -q tests
+      - name: JavaScript game engine regressions
+        run: |
+          node tests/test_classic_game_engines.js
+          node --test tests/test_runner_logic.js
       - name: Install Chromium for browser regressions
         run: |
           pip install playwright
@@ -87,3 +91,9 @@ jobs:
           python tests/browser_recipes_smoke.py
           python tests/browser_costs_smoke.py
           python tests/browser_batches_smoke.py
+          python tests/browser_arcade_smoke.py
+          python tests/browser_classic_games_smoke.py
+          python tests/browser_puzzles_smoke.py
+          python tests/browser_match_maze_smoke.py
+          python tests/browser_racing_smoke.py
+          python tests/browser_runner_smoke.py

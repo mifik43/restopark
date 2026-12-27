@@ -1,0 +1,114 @@
+:root {
+    color-scheme: dark;
+    --bg: #0c151d;
+    --panel: #172530;
+    --surface: #0d1b25;
+    --line: #39505f;
+    --accent: #80dfac;
+    --accent-dark: #143b2a;
+    --text: #f0f7fa;
+    --muted: #b6c8d2;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+    min-height: 100vh;
+    margin: 0;
+    background: radial-gradient(ellipse at top, #213943, var(--bg) 62%);
+    color: var(--text);
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+.arcade-shell {
+    max-width: 760px;
+    margin: auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    padding: clamp(12px, 3vw, 24px);
+    box-shadow: 0 16px 70px #0005;
+}
+.arcade-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.arcade-header p, .arcade-instructions { color: var(--muted); line-height: 1.5; margin: 4px 0; font-size: .88rem; }
+.arcade-header h1 { margin: 0; font-size: clamp(1.45rem, 5vw, 2rem); }
+.arcade-back {
+    color: var(--text);
+    text-decoration: none;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 10px 12px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    font-weight: 650;
+}
+.score-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(65px, 1fr));
+    gap: 6px;
+    margin: 16px 0 12px;
+}
+.score-box {
+    text-align: center;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 8px 4px;
+    min-width: 0;
+}
+.score-box span { display: block; color: var(--muted); font-size: .72rem; }
+.score-box strong { display: block; font-size: clamp(1.1rem, 5vw, 1.6rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.game-toolbar { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: center; gap: 8px; margin: 10px 0 12px; }
+.game-toolbar label { display: flex; gap: 5px; align-items: center; color: var(--muted); font-size: .86rem; }
+button, select {
+    font: inherit;
+    border-radius: 12px;
+    min-height: 44px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text);
+    padding: 9px 13px;
+}
+button { cursor: pointer; touch-action: manipulation; font-weight: 700; }
+button:hover:not(:disabled), .arcade-back:hover { background: #2b4353; }
+button.primary { background: var(--accent); color: #0a261a; border-color: var(--accent); }
+button.primary:hover:not(:disabled) { background: #a4f6c7; }
+button:disabled { opacity: .48; cursor: default; }
+button:focus-visible, select:focus-visible, a:focus-visible, canvas:focus-visible { outline: 3px solid #ffdc80; outline-offset: 3px; }
+.game-status { text-align: center; min-height: 1.5em; margin: 8px 0 12px; color: var(--accent); font-weight: 600; }
+.play-area { display: grid; justify-items: center; gap: 8px; }
+.board {
+    display: block;
+    width: 100%;
+    max-width: 400px;
+    height: auto;
+    border: 2px solid #496574;
+    background: #071017;
+    border-radius: 12px;
+    margin: 0 auto;
+    outline-offset: 3px;
+}
+.snake-board { touch-action: none; }
+.tetris-layout { display: flex; justify-content: center; align-items: flex-start; gap: 8px; width: 100%; }
+.tetris-board { flex: 1 1 300px; width: min(100%, 300px); max-width: min(300px, calc((100svh - 220px) / 2)); min-width: min(145px, 68%); margin: 0; }
+.preview-panel { flex: 0 1 100px; max-width: 28%; text-align: center; padding: 8px 4px; background: var(--surface); border-radius: 12px; border: 1px solid var(--line); color: var(--muted); font-size: .72rem; }
+.preview-panel canvas { display: block; width: 100%; height: auto; margin: 0 auto 4px; }
+.control-pad { display: grid; gap: 7px; width: 100%; max-width: 370px; margin: 7px auto; }
+.control-pad button { min-width: 0; min-height: 48px; background: #223b4a; padding: 8px 4px; font-size: 1.05rem; }
+.control-pad small { display: block; font-size: .67rem; font-weight: 500; color: var(--muted); }
+.control-pad.snake { grid-template-columns: repeat(3, 1fr); max-width: 260px; }
+.control-pad .up { grid-column: 2; }
+.control-pad .left { grid-column: 1; grid-row: 2; }
+.control-pad .down { grid-column: 2; grid-row: 2; }
+.control-pad .right { grid-column: 3; grid-row: 2; }
+.control-pad.tetris { grid-template-columns: repeat(5, 1fr); }
+.arcade-instructions { text-align: center; max-width: 600px; margin: 6px auto 0; }
+@media (min-width: 700px) {
+    .arcade-shell { margin: 16px auto; }
+    .tetris-board { max-width: 300px; }
+}
+@media (max-width: 380px) {
+    .arcade-header p { font-size: .8rem; }
+    .control-pad.tetris { gap: 4px; }
+    .control-pad.tetris button { font-size: .9rem; }
+    .score-box span { font-size: .67rem; }
+}

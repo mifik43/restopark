@@ -2,114 +2,46 @@
 {% block title %}Статистика игр{% endblock %}
 {% block content %}
 <h2>Статистика игр</h2>
-
-<div class="row mb-4">
-    <div class="col-md-6">
-        <canvas id="sessionsCountChart"></canvas>
-    </div>
-    <div class="col-md-6">
-        <canvas id="totalTimeChart"></canvas>
-    </div>
-</div>
-
-<h4>Последние игровые сессии</h4>
-{% if sessions %}
-<table class="table table-striped">
-    <thead>
-        <tr>
-            <th>Игра</th>
-            <th>Начало</th>
-            <th>Конец</th>
-            <th>Длительность (сек)</th>
-        </tr>
-    </thead>
+<p class="text-muted">Обезличенные игровые сессии. Время считается от начала до полученного завершения и может включать паузу. Незавершённые сессии не входят в расчёт длительности.</p>
+{% if summary %}
+<div class="table-responsive mb-4">
+  <table class="table table-striped align-middle">
+    <caption class="caption-top">Завершённые сессии за всё время</caption>
+    <thead><tr><th>Игра</th><th>Сессий</th><th>Суммарно, мин</th><th>В среднем, сек</th></tr></thead>
     <tbody>
-        {% for s in sessions %}
-        <tr>
-            <td>{{ s.game_id }}</td>
-            <td>{{ s.start_time.strftime('%d.%m.%Y %H:%M') }}</td>
-            <td>{{ s.end_time.strftime('%d.%m.%Y %H:%M') if s.end_time else '—' }}</td>
-            <td>
-                {% if s.end_time %}
-                    {{ (s.end_time - s.start_time).seconds }}
-                {% else %}
-                    Не завершена
-                {% endif %}
-            </td>
-        </tr>
-        {% endfor %}
+      {% for id, row in summary|dictsort %}
+      <tr>
+        <td>{{ games[id][1] if id in games else id }}<br>
+          <meter min="0" max="{{ summary.values()|map(attribute='count')|max }}" value="{{ row.count }}" aria-label="Завершённых сессий: {{ row.count }}"></meter>
+        </td>
+        <td>{{ row.count }}</td><td>{{ '%.1f'|format(row.total_seconds / 60) }}</td><td>{{ row.avg_seconds }}</td>
+      </tr>
+      {% endfor %}
     </tbody>
-</table>
-{% else %}
-<div class="alert alert-info">Пока нет данных. Игры начнут отправлять статистику после того, как в них будут добавлены вызовы API <code>/api/game/start</code> и <code>/api/game/end</code>.</div>
+  </table>
+</div>
 {% endif %}
-{% endblock %}
-
-{% block scripts %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<script>
-    fetch('/api/stats/games')
-        .then(res => res.json())
-        .then(data => {
-            const games = Object.keys(data);
-            if (games.length === 0) {
-                console.log('Нет данных для графиков');
-                return;
-            }
-            const counts = games.map(g => data[g].count);
-            const totalTimes = games.map(g => data[g].total_seconds);
-            const avgTimes = games.map(g => data[g].avg_seconds);
-
-            // График количества запусков
-            const ctx1 = document.getElementById('sessionsCountChart').getContext('2d');
-            new Chart(ctx1, {
-                type: 'bar',
-                data: {
-                    labels: games,
-                    datasets: [{
-                        label: 'Количество запусков',
-                        data: counts,
-                        backgroundColor: 'rgba(75, 192, 192, 0.6)',
-                        borderColor: 'rgba(75, 192, 192, 1)',
-                        borderWidth: 1
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    plugins: {
-                        title: { display: true, text: 'Запуски игр' }
-                    },
-                    scales: {
-                        y: { beginAtZero: true, title: { display: true, text: 'Количество' } }
-                    }
-                }
-            });
-
-            // График суммарного времени
-            const ctx2 = document.getElementById('totalTimeChart').getContext('2d');
-            new Chart(ctx2, {
-                type: 'bar',
-                data: {
-                    labels: games,
-                    datasets: [{
-                        label: 'Суммарное время (сек)',
-                        data: totalTimes,
-                        backgroundColor: 'rgba(153, 102, 255, 0.6)',
-                        borderColor: 'rgba(153, 102, 255, 1)',
-                        borderWidth: 1
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    plugins: {
-                        title: { display: true, text: 'Время игры (суммарно)' }
-                    },
-                    scales: {
-                        y: { beginAtZero: true, title: { display: true, text: 'Секунды' } }
-                    }
-                }
-            });
-        })
-        .catch(err => console.error('Ошибка загрузки статистики:', err));
-</script>
+<h4>Последние 100 игровых сессий</h4>
+{% if sessions %}
+<div class="table-responsive">
+<table class="table table-striped">
+  <thead><tr><th>Игра</th><th>Начало (UTC)</th><th>Конец (UTC)</th><th>Длительность (сек)</th></tr></thead>
+  <tbody>
+    {% for s in sessions %}
+    {% set id = aliases.get(s.game_id,s.game_id) %}
+    <tr>
+      <td>{{ games[id][1] if id in games else id }}</td>
+      <td>{{ s.start_time.strftime('%d.%m.%Y %H:%M') if s.start_time else '—' }}</td>
+      <td>{{ s.end_time.strftime('%d.%m.%Y %H:%M') if s.end_time else '—' }}</td>
+      <td>{% if s.end_time and s.start_time and s.end_time >= s.start_time %}
+        {{ (s.end_time - s.start_time).total_seconds()|int }}
+        {% elif s.end_time %}Некорректные данные{% else %}Не завершена{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<div class="alert alert-info">Пока нет игровых сессий. Данные появятся после начала игры посетителем.</div>
+{% endif %}
 {% endblock %}

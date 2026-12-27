@@ -1,712 +1,364 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Три в ряд ✨ Плавная версия</title>
-    <style>
-        * {
-            user-select: none;
-            -webkit-tap-highlight-color: transparent;
-            touch-action: manipulation;
-        }
-        body {
-            background: linear-gradient(145deg, #1e2a2f 0%, #0f1a1f 100%);
-            min-height: 100vh;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            font-family: 'Segoe UI', system-ui, sans-serif;
-            margin: 0;
-            padding: 16px;
-        }
-        .game-container {
-            background: rgba(0, 0, 0, 0.4);
-            backdrop-filter: blur(6px);
-            border-radius: 60px;
-            padding: 16px 20px 24px 20px;
-            box-shadow: 0 20px 35px rgba(0,0,0,0.5);
-            max-width: 500px;
-            width: 100%;
-        }
-        .game-panel {
-            background: linear-gradient(135deg, #2a3a2c, #1c2a1f);
-            border-radius: 48px;
-            padding: 18px;
-        }
-        canvas {
-            display: block;
-            margin: 0 auto;
-            border-radius: 28px;
-            box-shadow: 0 12px 28px rgba(0,0,0,0.5);
-            background: #1f2b23;
-            width: 100%;
-            height: auto;
-            aspect-ratio: 1/1;
-            touch-action: none;
-        }
-        .info-bar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 10px;
-            margin-bottom: 18px;
-            flex-wrap: wrap;
-        }
-        .score-box {
-            background: linear-gradient(145deg, #1f2c21, #121d13);
-            padding: 6px 24px;
-            border-radius: 80px;
-            text-align: center;
-        }
-        .score-label {
-            font-size: 0.8rem;
-            color: #f9e2a1;
-            text-transform: uppercase;
-        }
-        .score-value {
-            font-size: 2.5rem;
-            font-weight: 800;
-            color: #ffeaac;
-            line-height: 1;
-            text-shadow: 0 3px 0 #7a551a;
-        }
-        .controls {
-            display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-        .btn {
-            background: radial-gradient(circle at 30% 10%, #ffb347, #ff7e05);
-            border: none;
-            font-weight: bold;
-            font-size: 1rem;
-            padding: 8px 18px;
-            border-radius: 60px;
-            color: white;
-            text-shadow: 0 1px 2px rgba(0,0,0,0.4);
-            box-shadow: 0 6px 0 #a34000;
-            transition: 0.07s;
-            cursor: pointer;
-            white-space: nowrap;
-            text-decoration: none;
-        }
-        .btn:active { transform: translateY(3px); box-shadow: 0 3px 0 #a34000; }
-        .restart-btn { background: radial-gradient(circle at 30% 10%, #6e906b, #42633b); box-shadow: 0 6px 0 #2b4a25; }
-        .pause-btn { background: radial-gradient(circle at 30% 10%, #7c6e5e, #5c4e3e); box-shadow: 0 6px 0 #3a3028; }
-        .exit-btn { background: radial-gradient(circle at 30% 10%, #4a5a3a, #2e3a22); box-shadow: 0 6px 0 #1f2a14; }
-        .sound-btn { background: radial-gradient(circle at 30% 10%, #5c6e7e, #3a4e5e); box-shadow: 0 6px 0 #2a3a4a; }
-        .status {
-            text-align: center;
-            margin-top: 16px;
-            background: #1f2b20cc;
-            padding: 8px 12px;
-            border-radius: 50px;
-            color: #fff3cf;
-            font-size: 0.85rem;
-        }
-        h2 {
-            margin: 0 0 6px 0;
-            font-size: 1.5rem;
-            text-align: center;
-            color: #ffefbf;
-            text-shadow: 0 2px 2px black;
-        }
-        footer {
-            font-size: 0.7rem;
-            text-align: center;
-            margin-top: 14px;
-            color: #cde2c0;
-        }
-        @media (max-width: 500px) {
-            .btn { font-size: 0.9rem; padding: 6px 12px; }
-            .score-value { font-size: 2rem; }
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Три в ряд · RestoPark</title>
+<style>
+    * { box-sizing: border-box; }
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; color: #f3f5e9; background: #101c20; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 14px; background: radial-gradient(ellipse at top, #324d43, #101c20 70%); }
+    main { width: min(100%, 500px); padding: clamp(12px, 3vw, 22px); border: 1px solid #67816e; background: #1b3029; border-radius: 24px; box-shadow: 0 16px 40px #07100e99; }
+    header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+    h1 { font-size: clamp(1.4rem, 5vw, 1.9rem); margin: 0; color: #ffeda5; }
+    .sub { margin: 4px 0 12px; color: #b9cfbe; font-size: .85rem; }
+    .link, button { font: inherit; color: #fff; cursor: pointer; border: 1px solid #748f7c; border-radius: 11px; background: #345548; text-decoration: none; font-weight: 650; min-height: 44px; }
+    .link { display: grid; place-items: center; padding: 6px 12px; white-space: nowrap; }
+    button:focus-visible, .link:focus-visible { outline: 3px solid #fff3ac; outline-offset: 3px; }
+    button:disabled { opacity: .52; cursor: default; }
+    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 14px; }
+    .metric { padding: 8px 4px; background: #10251e; border-radius: 12px; text-align: center; min-width: 0; }
+    .metric span { display: block; color: #b9cfbe; font-size: .72rem; }
+    .metric strong { display: block; color: #ffe6a3; font-size: clamp(1.1rem, 5vw, 1.6rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    #board { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(3px, 1vw, 7px); padding: 8px; background: #10251e; border: 1px solid #527061; border-radius: 15px; touch-action: none; user-select: none; }
+    .cell { width: 100%; aspect-ratio: 1; min-height: 0; display: grid; place-items: center; border: 1px solid #476252; border-radius: 10px; background: #253e32; padding: 4px; font-size: clamp(1.25rem, 6vw, 2.45rem); line-height: 1; position: relative; }
+    .gem { width: 75%; aspect-ratio: 1; display: grid; place-items: center; font-size: .75em; font-weight: 900; box-shadow: inset 0 2px 6px #ffffff66, 0 4px 8px #08120e80; color: #112125; border: 2px solid #ffffff88; transition: transform .12s; }
+    .gem.v0 { background: #ed8272; border-radius: 50%; }
+    .gem.v1 { background: #71d995; border-radius: 24%; }
+    .gem.v2 { background: #77bdff; border-radius: 18%; transform: rotate(45deg) scale(.8); }
+    .gem.v2 > span { transform: rotate(-45deg); }
+    .gem.v3 { background: #ffdc72; border-radius: 45% 45% 22% 22%; }
+    .gem.v4 { background: #c8a4ff; border-radius: 50% 20%; }
+    .gem.bonus { width: 90%; background: #514d3a; color: #fff4b5; border-radius: 50%; }
+    .gem.super { background: #9c6436; }
+    .cell.selected { border-color: #fff7bc; box-shadow: inset 0 0 0 2px #fff7bc; }
+    .cell.hint { border-color: #8fe6fb; box-shadow: inset 0 0 0 2px #8fe6fb; }
+    .cell.burst .gem { opacity: .4; transform: scale(.65); }
+    .cell.invalid { border-color: #ff9a8b; }
+    .cell.fall .gem { animation: settle .12s ease-out; }
+    @keyframes settle { from { opacity: .3; translate: 0 -8px; } to { opacity: 1; translate: 0 0; } }
+    .cell:focus-visible { z-index: 1; }
+    #board[aria-busy="true"] { cursor: progress; }
+    #board.paused .gem { opacity: .2; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+    .actions > button { flex: 1 1 95px; padding: 7px 10px; }
+    .status { min-height: 42px; margin: 0; padding: 10px; text-align: center; color: #ffedb9; background: #10251e; border-radius: 12px; font-size: .9rem; }
+    footer { margin-top: 12px; color: #c5d6c6; font-size: .82rem; line-height: 1.5; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
 </head>
 <body>
-<div class="game-container">
-    <div class="game-panel">
-        <h2>💎 ТРИ В РЯД 💎</h2>
-        <div class="info-bar">
-            <div class="score-box">
-                <div class="score-label">СЧЁТ</div>
-                <div class="score-value" id="scoreDisplay">0</div>
-            </div>
-            <div class="controls">
-                <button class="btn restart-btn" id="resetGameBtn">🔄</button>
-                <button class="btn pause-btn" id="pauseBtn">⏸</button>
-                <button class="btn sound-btn" id="soundToggleBtn">🔊 ВКЛ</button>
-                <a href="/games" class="btn exit-btn">🚪 ВЫХОД</a>
-            </div>
-        </div>
-        <canvas id="gameCanvas" width="360" height="360"></canvas>
-        <div class="status" id="statusMsg">✨ Нажми на самоцвет и соседний ✨</div>
-        <footer>🔹 4 в ряд → 💣 &nbsp;&nbsp;🔹 5+ → 💥<br>✨ Нажми на бомбу, чтобы взорвать</footer>
+<main>
+    <header>
+        <div><h1>💎 Три в ряд</h1><p class="sub">Собирай драгоценности, открывай комбинации</p></div>
+        <a href="/games" class="link">← Игры</a>
+    </header>
+    <div class="metrics">
+        <div class="metric"><span>Счёт</span><strong id="scoreDisplay">0</strong></div>
+        <div class="metric"><span>Рекорд</span><strong id="bestDisplay">0</strong></div>
+        <div class="metric"><span>Ходы</span><strong id="movesDisplay">0</strong></div>
     </div>
-</div>
-
+    <div id="board" role="group" aria-label="Поле три в ряд, 6 на 6" aria-describedby="gameHelp" aria-busy="false"></div>
+    <div class="actions">
+        <button id="hintBtn" type="button">💡 Подсказка</button>
+        <button id="pauseBtn" type="button" aria-pressed="false">⏸ Пауза</button>
+        <button id="resetGameBtn" type="button">↻ Новая игра</button>
+    </div>
+    <p class="status" id="statusMsg" role="status" aria-live="polite"></p>
+    <footer id="gameHelp">Коснись двух соседних камней или проведи пальцем. Собирай линии из 3 и более одинаковых самоцветов: 4 дают 💣 (взрыв 3×3), 5+ — 💥 (всё поле). Для взрыва выбери бонус. На клавиатуре: стрелки, Enter или пробел.</footer>
+</main>
+<script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
 <script>
-    (function(){
-        // ---------- КОНФИГУРАЦИЯ ----------
-        const ROWS = 6, COLS = 6;
-        const TILE_SIZE = 60;
-        const TYPES = 5;
-        const SWAP_DURATION = 220;
-        const FALL_DURATION = 280;
-        const EXPLOSION_DURATION = 350;
+(() => {
+    'use strict';
+    const N = 6, TYPES = 5, CELLS = N * N;
+    const boardEl = document.getElementById('board'), status = document.getElementById('statusMsg');
+    const scoreEl = document.getElementById('scoreDisplay'), bestEl = document.getElementById('bestDisplay'),
+        movesEl = document.getElementById('movesDisplay'), pauseBtn = document.getElementById('pauseBtn'),
+        hintBtn = document.getElementById('hintBtn');
+    const stats = window.RestoGameStats?.create('3match');
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const names = ['Красный круг', 'Зелёный квадрат', 'Синий ромб', 'Золотой камень', 'Фиолетовый камень'];
+    const symbols = ['●', '■', '◆', '▲', '✿'];
+    let board = [], score = 0, moves = 0, selected = null, focus = 0, hint = [], marked = [], falling = [], busy = false,
+        paused = false, started = false, generation = 0, best = 0, gesture = null, suppressClick = null;
+    try { best = Math.max(0, parseInt(localStorage.getItem('resto-3match-best'), 10) || 0); } catch (_) {}
+    bestEl.textContent = best;
 
-        const CELL_NORMAL = 'normal', CELL_BOMB = 'bomb', CELL_SUPER = 'super';
-
-        let board = [];
-        let currentScore = 0;
-        let selectedRow = null, selectedCol = null;
-        let processingMove = false;
-        let isPaused = false;
-        
-        // Статистика
-        let gameSessionId = null;
-
-        // Звук (заглушка)
-        let audioEnabled = true;
-        let backgroundMusic = null; // можно создать Audio('/static/sounds/match3.mp3')
-
-        // Анимация
-        let animFrame = null;
-        let activeSwap = null;
-        let activeFalls = [];
-        let activeExplosions = [];
-        let resolveAnimation = null;
-
-        const canvas = document.getElementById('gameCanvas');
-        const ctx = canvas.getContext('2d');
-        const scoreSpan = document.getElementById('scoreDisplay');
-        const statusDiv = document.getElementById('statusMsg');
-        const pauseBtn = document.getElementById('pauseBtn');
-        const soundBtn = document.getElementById('soundToggleBtn');
-
-        const GEM_COLORS = ['#E86A5A', '#5DCC8C', '#66AFFF', '#FFD966', '#C68BEF'];
-
-        // ---------- СТАТИСТИКА ----------
-        async function startGameSession(gameId) {
-            try {
-                const res = await fetch('/api/game/start', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ game_id: gameId })
-                });
-                const data = await res.json();
-                gameSessionId = data.session_id;
-            } catch (e) {
-                console.warn('Не удалось начать сессию:', e);
-            }
-        }
-
-        async function endGameSession() {
-            if (!gameSessionId) return;
-            try {
-                await fetch('/api/game/end', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ session_id: gameSessionId })
-                });
-                gameSessionId = null;
-            } catch (e) {
-                console.warn('Не удалось завершить сессию:', e);
-            }
-        }
-
-        // ---------- УТИЛИТЫ ----------
-        function getRandomGem() {
-            return { type: CELL_NORMAL, value: Math.floor(Math.random() * TYPES) };
-        }
-
-        function copyBoard(src) {
-            return src.map(row => row.map(cell => ({ ...cell })));
-        }
-
-        function swapCells(grid, r1,c1, r2,c2) {
-            [grid[r1][c1], grid[r2][c2]] = [grid[r2][c2], grid[r1][c1]];
-        }
-
-        function findAllLines(grid) {
-            const lines = [];
-            for (let r=0; r<ROWS; r++) {
-                for (let c=0; c<COLS-2; c++) {
-                    const val = grid[r][c].value;
-                    if (grid[r][c].type !== CELL_NORMAL) continue;
-                    let len = 1;
-                    while (c+len < COLS && grid[r][c+len].type === CELL_NORMAL && grid[r][c+len].value === val) len++;
-                    if (len >= 3) {
-                        const cells = [];
-                        for (let i=0; i<len; i++) cells.push({r, c: c+i});
-                        lines.push({ cells, length: len, orientation: 'horizontal' });
-                        c += len-1;
-                    }
-                }
-            }
-            for (let c=0; c<COLS; c++) {
-                for (let r=0; r<ROWS-2; r++) {
-                    const val = grid[r][c].value;
-                    if (grid[r][c].type !== CELL_NORMAL) continue;
-                    let len = 1;
-                    while (r+len < ROWS && grid[r+len][c].type === CELL_NORMAL && grid[r+len][c].value === val) len++;
-                    if (len >= 3) {
-                        const cells = [];
-                        for (let i=0; i<len; i++) cells.push({r: r+i, c});
-                        lines.push({ cells, length: len, orientation: 'vertical' });
-                        r += len-1;
-                    }
-                }
-            }
-            return lines;
-        }
-
-        function hasAnyMove(grid) {
-            for (let r=0; r<ROWS; r++) {
-                for (let c=0; c<COLS; c++) {
-                    if (c+1 < COLS) {
-                        const test = copyBoard(grid);
-                        swapCells(test, r,c, r,c+1);
-                        if (findAllLines(test).length > 0) return true;
-                    }
-                    if (r+1 < ROWS) {
-                        const test = copyBoard(grid);
-                        swapCells(test, r,c, r+1,c);
-                        if (findAllLines(test).length > 0) return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        function addPoints(pts) {
-            currentScore += pts;
-            scoreSpan.innerText = currentScore;
-        }
-
-        // ---------- ЗВУК ----------
-        function toggleSound() {
-            audioEnabled = !audioEnabled;
-            soundBtn.textContent = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
-            if (backgroundMusic) {
-                if (audioEnabled) backgroundMusic.play().catch(()=>{});
-                else backgroundMusic.pause();
-            }
-        }
-        soundBtn.addEventListener('click', toggleSound);
-
-        // ---------- АНИМАЦИЯ ----------
-        function startAnimLoop() {
-            if (animFrame) cancelAnimationFrame(animFrame);
-            function animate(now) {
-                if (!isPaused) {
-                    let active = false;
-                    if (activeSwap) {
-                        if (now - activeSwap.startTime >= SWAP_DURATION) activeSwap = null;
-                        else active = true;
-                    }
-                    if (activeFalls.length) {
-                        activeFalls = activeFalls.filter(f => now - f.startTime < FALL_DURATION);
-                        if (activeFalls.length) active = true;
-                    }
-                    if (activeExplosions.length) {
-                        activeExplosions = activeExplosions.filter(e => now - e.startTime < EXPLOSION_DURATION);
-                        if (activeExplosions.length) active = true;
-                    }
-                    drawBoard(now);
-                    if (active) animFrame = requestAnimationFrame(animate);
-                    else {
-                        animFrame = null;
-                        if (resolveAnimation) { resolveAnimation(); resolveAnimation = null; }
-                    }
-                } else {
-                    drawBoard(performance.now());
-                    animFrame = requestAnimationFrame(animate);
-                }
-            }
-            animFrame = requestAnimationFrame(animate);
-        }
-
-        function waitForAnimations() {
-            if (isPaused) return Promise.resolve();
-            return new Promise(resolve => {
-                if (!activeSwap && !activeFalls.length && !activeExplosions.length) resolve();
-                else resolveAnimation = resolve;
-                if (!animFrame) startAnimLoop();
-            });
-        }
-
-        // ---------- ОТРИСОВКА ----------
-        function drawBoard(now) {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            
-            const offsets = new Map();
-            for (let f of activeFalls) {
-                const t = Math.min(1, (now - f.startTime) / FALL_DURATION);
-                const ease = 1 - Math.pow(1 - t, 2.5);
-                const curX = f.startX + (f.endX - f.startX) * ease;
-                const curY = f.startY + (f.endY - f.startY) * ease;
-                offsets.set(`${f.row},${f.col}`, { x: curX - f.startX, y: curY - f.startY });
-            }
-
-            for (let r=0; r<ROWS; r++) {
-                for (let c=0; c<COLS; c++) {
-                    if (activeSwap && ((activeSwap.fromRow === r && activeSwap.fromCol === c) || 
-                                      (activeSwap.toRow === r && activeSwap.toCol === c))) continue;
-                    const cell = board[r][c];
-                    if (!cell) continue;
-                    let x = c * TILE_SIZE, y = r * TILE_SIZE;
-                    const off = offsets.get(`${r},${c}`);
-                    if (off) { x += off.x; y += off.y; }
-                    drawGem(x, y, cell, r === selectedRow && c === selectedCol);
-                }
-            }
-
-            if (activeSwap) {
-                const t = Math.min(1, (now - activeSwap.startTime) / SWAP_DURATION);
-                const ease = t < 0.5 ? 2*t*t : 1 - Math.pow(-2*t + 2, 2)/2;
-                const fromX = activeSwap.fromCol * TILE_SIZE, fromY = activeSwap.fromRow * TILE_SIZE;
-                const toX = activeSwap.toCol * TILE_SIZE, toY = activeSwap.toRow * TILE_SIZE;
-                const curX1 = fromX + (toX - fromX) * ease;
-                const curY1 = fromY + (toY - fromY) * ease;
-                const curX2 = toX + (fromX - toX) * ease;
-                const curY2 = toY + (fromY - toY) * ease;
-                drawGem(curX1, curY1, { type: CELL_NORMAL, value: activeSwap.fromValue }, false);
-                drawGem(curX2, curY2, { type: CELL_NORMAL, value: activeSwap.toValue }, false);
-            }
-
-            for (let exp of activeExplosions) {
-                const t = Math.min(1, (now - exp.startTime) / EXPLOSION_DURATION);
-                const radius = TILE_SIZE * 0.4 * (1 + t * 2.5);
-                const alpha = Math.max(0, 1 - t * 1.2);
-                const cx = exp.col * TILE_SIZE + TILE_SIZE/2;
-                const cy = exp.row * TILE_SIZE + TILE_SIZE/2;
-                ctx.save();
-                ctx.globalAlpha = alpha;
-                const grad = ctx.createRadialGradient(cx, cy, radius*0.3, cx, cy, radius);
-                grad.addColorStop(0, exp.isSuper ? '#FFD700' : '#FF8C00');
-                grad.addColorStop(1, exp.isSuper ? '#FF4500' : '#B22222');
-                ctx.fillStyle = grad;
-                ctx.beginPath();
-                ctx.arc(cx, cy, radius, 0, Math.PI*2);
-                ctx.fill();
-                ctx.restore();
-            }
-
-            if (isPaused) {
-                ctx.fillStyle = 'rgba(0,0,0,0.6)';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.font = 'bold 24px "Segoe UI"';
-                ctx.fillStyle = '#ffefbf';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText('⏸ ПАУЗА', canvas.width/2, canvas.height/2);
-            }
-        }
-
-        function drawGem(x, y, cell, isSelected) {
-            const cx = x + TILE_SIZE/2, cy = y + TILE_SIZE/2;
-            const radius = TILE_SIZE * 0.4;
-            
-            let baseColor = '#888';
-            if (cell.type === CELL_NORMAL) baseColor = GEM_COLORS[cell.value % GEM_COLORS.length];
-            else if (cell.type === CELL_BOMB) baseColor = '#2a2a2a';
-            else if (cell.type === CELL_SUPER) baseColor = '#FFB347';
-
-            ctx.shadowColor = isSelected ? '#FFE484' : 'rgba(0,0,0,0.5)';
-            ctx.shadowBlur = isSelected ? 15 : 8;
-            
-            ctx.beginPath();
-            ctx.arc(cx, cy, radius-2, 0, Math.PI*2);
-            ctx.fillStyle = baseColor;
-            ctx.fill();
-            
-            ctx.shadowBlur = 0;
-            ctx.beginPath();
-            ctx.arc(cx-4, cy-4, radius-8, 0, Math.PI*2);
-            ctx.fillStyle = 'rgba(255,255,240,0.35)';
-            ctx.fill();
-
-            ctx.strokeStyle = '#FFF1BD';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(cx, cy, radius-2, 0, Math.PI*2);
-            ctx.stroke();
-
-            if (cell.type === CELL_BOMB) {
-                ctx.font = `${Math.floor(radius*1.2)}px "Segoe UI"`;
-                ctx.fillStyle = '#FFD966';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText('💣', cx, cy+2);
-            } else if (cell.type === CELL_SUPER) {
-                ctx.font = `${Math.floor(radius*1.3)}px "Segoe UI"`;
-                ctx.fillStyle = '#FF4500';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText('💥', cx, cy+2);
-            }
-        }
-
-        // ---------- ГРАВИТАЦИЯ И ЗАПОЛНЕНИЕ ----------
-        async function applyGravityAndRefill(removedSet, skipExplode = false) {
-            if (removedSet.size === 0) return;
-            if (!skipExplode) {
-                const now = performance.now();
-                for (let coord of removedSet) {
-                    const [r,c] = coord.split(',').map(Number);
-                    activeExplosions.push({ row: r, col: c, startTime: now, isSuper: false });
-                }
-                startAnimLoop();
-                await waitForAnimations();
-            }
-
-            for (let coord of removedSet) {
-                const [r,c] = coord.split(',').map(Number);
-                board[r][c] = null;
-            }
-
-            const falls = [];
-            for (let c=0; c<COLS; c++) {
-                const column = [];
-                for (let r=0; r<ROWS; r++) if (board[r][c] !== null) column.push(board[r][c]);
-                const missing = ROWS - column.length;
-                const newTop = Array.from({length: missing}, getRandomGem);
-                const finalCol = [...newTop, ...column];
-                
-                for (let r=0; r<ROWS; r++) {
-                    const startY = (r < missing) ? -TILE_SIZE - (missing-r)*15 : (r - missing) * TILE_SIZE;
-                    falls.push({
-                        row: r, col: c,
-                        startX: c*TILE_SIZE, startY,
-                        endX: c*TILE_SIZE, endY: r*TILE_SIZE,
-                        startTime: performance.now() + (r < missing ? Math.random()*60 : 0),
-                        finalValue: finalCol[r]
-                    });
-                }
-            }
-
-            activeFalls = falls;
-            startAnimLoop();
-            await waitForAnimations();
-
-            for (let c=0; c<COLS; c++) {
-                const column = [];
-                for (let r=0; r<ROWS; r++) if (board[r][c] !== null) column.push(board[r][c]);
-                const missing = ROWS - column.length;
-                const finalCol = [...Array.from({length: missing}, getRandomGem), ...column];
-                for (let r=0; r<ROWS; r++) board[r][c] = finalCol[r];
-            }
-            drawBoard(performance.now());
-        }
-
-        // ---------- ВЗРЫВ БОМБ ----------
-        async function explodeBomb(row, col, chain=0) {
-            const toRemove = new Set();
-            const radius = 1 + chain;
-            toRemove.add(`${row},${col}`);
-            for (let dr=-radius; dr<=radius; dr++) {
-                for (let dc=-radius; dc<=radius; dc++) {
-                    if (Math.abs(dr)+Math.abs(dc) > radius+1) continue;
-                    const nr = row+dr, nc = col+dc;
-                    if (nr>=0 && nr<ROWS && nc>=0 && nc<COLS) toRemove.add(`${nr},${nc}`);
-                }
-            }
-            const otherBombs = [];
-            for (let coord of toRemove) {
-                const [r,c] = coord.split(',').map(Number);
-                const cell = board[r][c];
-                if (cell && (cell.type === CELL_BOMB || cell.type === CELL_SUPER) && !(r===row && c===col)) {
-                    otherBombs.push({r,c, type: cell.type});
-                }
-            }
-            addPoints(toRemove.size * 10);
-            await applyGravityAndRefill(toRemove);
-            for (let b of otherBombs) {
-                if (b.type === CELL_BOMB) await explodeBomb(b.r, b.c, chain+1);
-                else await superExplode(b.r, b.c);
-            }
-        }
-
-        async function superExplode(row, col) {
-            const all = new Set();
-            for (let r=0; r<ROWS; r++) for (let c=0; c<COLS; c++) all.add(`${r},${c}`);
-            addPoints(all.size * 15);
-            const now = performance.now();
-            for (let coord of all) {
-                const [r,c] = coord.split(',').map(Number);
-                activeExplosions.push({ row: r, col: c, startTime: now, isSuper: true });
-            }
-            startAnimLoop();
-            await waitForAnimations();
-            for (let coord of all) {
-                const [r,c] = coord.split(',').map(Number);
-                board[r][c] = null;
-            }
-            await applyGravityAndRefill(all, true);
-        }
-
-        // ---------- ОБРАБОТКА СОВПАДЕНИЙ ----------
-        async function processMatches() {
-            let changed = true;
-            while (changed) {
-                changed = false;
-                const lines = findAllLines(board);
-                if (lines.length === 0) break;
-                changed = true;
-                const toRemove = new Set();
-                const bonuses = [];
-                for (let line of lines) {
-                    const len = line.length;
-                    if (len >= 5) {
-                        const mid = line.cells[Math.floor((len-1)/2)];
-                        bonuses.push({ row: mid.r, col: mid.c, type: CELL_SUPER });
-                        for (let cell of line.cells) if (!(cell.r===mid.r && cell.c===mid.c)) toRemove.add(`${cell.r},${cell.c}`);
-                        addPoints(len * 12);
-                    } else if (len === 4) {
-                        const mid = line.cells[Math.floor((len-1)/2)];
-                        bonuses.push({ row: mid.r, col: mid.c, type: CELL_BOMB, value: board[mid.r][mid.c].value });
-                        for (let cell of line.cells) if (!(cell.r===mid.r && cell.c===mid.c)) toRemove.add(`${cell.r},${cell.c}`);
-                        addPoints(len * 10);
-                    } else {
-                        for (let cell of line.cells) toRemove.add(`${cell.r},${cell.c}`);
-                        addPoints(len * 8);
-                    }
-                }
-                if (toRemove.size > 0) await applyGravityAndRefill(toRemove);
-                for (let b of bonuses) {
-                    if (board[b.row][b.col] && board[b.row][b.col].type === CELL_NORMAL) {
-                        board[b.row][b.col] = { type: b.type, value: b.value ?? 0 };
-                    }
+    const tiles = Array.from({length: CELLS}, (_, i) => {
+        const button = document.createElement('button');
+        button.type = 'button'; button.className = 'cell'; button.dataset.index = i;
+        button.tabIndex = i === 0 ? 0 : -1;
+        const gem = document.createElement('span');
+        gem.className = 'gem'; gem.setAttribute('aria-hidden', 'true');
+        const label = document.createElement('span'); gem.append(label); button.append(gem);
+        button.addEventListener('focus', () => setFocus(i, false));
+        button.addEventListener('click', event => {
+            if (suppressClick && event.detail !== 0 && suppressClick.index === i && performance.now() < suppressClick.until) { suppressClick = null; return; }
+            choose(i);
+        });
+        boardEl.append(button);
+        return {button, gem, label};
+    });
+    function setFocus(i, activate = true) {
+        focus = i;
+        tiles.forEach((t, n) => t.button.tabIndex = n === i ? 0 : -1);
+        if (activate) tiles[i].button.focus({preventScroll: true});
+    }
+    function cellName(v) { return v === 5 ? 'Бомба' : v === 6 ? 'Супербомба' : names[v] || 'Пусто'; }
+    function render() {
+        tiles.forEach(({button, gem, label}, i) => {
+            const v = board[i];
+            gem.className = 'gem ' + (v === 5 ? 'bonus bomb' : v === 6 ? 'bonus super' : 'v' + v);
+            gem.hidden = v == null;
+            label.textContent = v === 5 ? '💣' : v === 6 ? '💥' : symbols[v] || '';
+            button.classList.toggle('selected', selected === i);
+            button.classList.toggle('hint', hint.includes(i));
+            button.classList.toggle('burst', marked.includes(i));
+            button.classList.toggle('fall', falling.includes(i));
+            button.setAttribute('aria-pressed', String(selected === i));
+            button.setAttribute('aria-label', `Строка ${Math.floor(i/N)+1}, столбец ${i%N+1}: ${cellName(v)}`);
+            button.dataset.value = v == null ? '' : v;
+        });
+        boardEl.setAttribute('aria-busy', String(busy)); boardEl.classList.toggle('paused', paused);
+        pauseBtn.textContent = paused ? '▶ Продолжить' : '⏸ Пауза';
+        pauseBtn.setAttribute('aria-pressed', String(paused)); pauseBtn.disabled = busy; hintBtn.disabled = paused || busy;
+        scoreEl.textContent = score; movesEl.textContent = moves; bestEl.textContent = best;
+    }
+    function random(list) { return list[Math.floor(Math.random() * list.length)]; }
+    function normal(v) { return Number.isInteger(v) && 0 <= v && v < TYPES; }
+    function lines(grid) {
+        const found = [];
+        for (const step of [1, N]) {
+            for (let outer = 0; outer < N; outer++) {
+                const base = step === 1 ? outer * N : outer;
+                for (let p = 0; p < N;) {
+                    const value = grid[base+p*step];
+                    let end = p+1;
+                    while (normal(value) && end < N && grid[base+end*step] === value) end++;
+                    if (normal(value) && end-p >= 3) found.push(Array.from({length:end-p}, (_, j) => base+(p+j)*step));
+                    p = end;
                 }
             }
         }
-
-        // ---------- ОБМЕН С АНИМАЦИЕЙ ----------
-        async function trySwap(r1,c1,r2,c2) {
-            if (processingMove || isPaused) return false;
-            if (Math.abs(r1-r2) + Math.abs(c1-c2) !== 1) return false;
-            const test = copyBoard(board);
-            swapCells(test, r1,c1, r2,c2);
-            if (findAllLines(test).length === 0) {
-                statusDiv.innerHTML = '❌ Так не получится';
-                setTimeout(() => updateStatus(), 1000);
-                return false;
+        return found;
+    }
+    function adjacent(a, b) { return Math.abs(Math.floor(a/N)-Math.floor(b/N))+Math.abs(a%N-b%N) === 1; }
+    function swap(grid, a, b) { [grid[a], grid[b]] = [grid[b], grid[a]]; }
+    function findMove(grid) {
+        const bonus = grid.findIndex(v => v === 5 || v === 6);
+        if (bonus !== -1) return [bonus];
+        for (let a = 0; a < CELLS; a++) {
+            for (const b of [a+1, a+N]) {
+                if (b >= CELLS || !adjacent(a,b) || grid[a] === grid[b]) continue;
+                const test = grid.slice(); swap(test,a,b);
+                if (lines(test).length) return [a,b];
             }
-            processingMove = true;
-            activeSwap = {
-                fromRow: r1, fromCol: c1, toRow: r2, toCol: c2,
-                fromValue: board[r1][c1].value, toValue: board[r2][c2].value,
-                startTime: performance.now()
-            };
-            startAnimLoop();
-            await waitForAnimations();
-            swapCells(board, r1,c1, r2,c2);
-            await processMatches();
-            processingMove = false;
-            updateStatus();
-            return true;
         }
-
-        async function activateBonus(row, col) {
-            if (processingMove || isPaused) return false;
-            const cell = board[row][col];
-            if (!cell) return false;
-            processingMove = true;
-            if (cell.type === CELL_BOMB) await explodeBomb(row, col);
-            else if (cell.type === CELL_SUPER) await superExplode(row, col);
-            else { processingMove = false; return false; }
-            processingMove = false;
-            updateStatus();
-            return true;
+        return [];
+    }
+    function freshBoard() {
+        for (let attempt = 0; attempt < 60; attempt++) {
+            const grid = [];
+            for (let i=0; i<CELLS; i++) {
+                const excluded = [];
+                if (i%N >= 2 && grid[i-1] === grid[i-2]) excluded.push(grid[i-1]);
+                if (i >= 2*N && grid[i-N] === grid[i-2*N]) excluded.push(grid[i-N]);
+                grid.push(random([0,1,2,3,4].filter(v => !excluded.includes(v))));
+            }
+            if (findMove(grid).length) return grid;
         }
-
-        function updateStatus() {
-            if (!hasAnyMove(board)) statusDiv.innerHTML = '⚠️ Ходов нет — нажмите 🔄';
-            else statusDiv.innerHTML = '💎 Выбирай камни и меняй местами!';
+        // Deterministic playable fallback: swap the middle 1 with the 0 just below it.
+        const grid = Array.from({length:CELLS}, (_, i) => (Math.floor(i/N)+i%N)%TYPES);
+        grid[0] = 0; grid[1] = 1; grid[2] = 0; grid[N+1] = 0;
+        return grid;
+    }
+    function say(text) { status.textContent = text; }
+    function updateScore(points) {
+        score += points;
+        if (score > best) {
+            best = score;
+            try { localStorage.setItem('resto-3match-best', String(best)); } catch (_) {}
         }
-
-        // ---------- ИНИЦИАЛИЗАЦИЯ ----------
-        function initBoard() {
-            board = Array.from({length: ROWS}, () => Array.from({length: COLS}, getRandomGem));
-            let lines;
-            while ((lines = findAllLines(board)).length > 0) {
-                for (let line of lines) {
-                    for (let cell of line.cells) board[cell.r][cell.c] = getRandomGem();
+    }
+    function beginPlay() { if (!started) { started = true; stats?.start(); } }
+    function wait(ms) { return new Promise(resolve => setTimeout(resolve, reduced ? Math.min(ms, 20) : ms)); }
+    async function showRemoval(removed, bonuses, round) {
+        marked = [...removed]; falling = []; render();
+        await wait(145);
+        if (round !== generation) return false;
+        // Bonuses replace their actual matched gem before the one and only gravity/refill pass.
+        for (const i of removed) board[i] = null;
+        for (const [i,v] of bonuses) board[i] = v;
+        for (let c=0; c<N; c++) {
+            const kept = [];
+            for (let r=0; r<N; r++) if (board[r*N+c] != null) kept.push({value:board[r*N+c],row:r});
+            const missing = N-kept.length;
+            for (let r=0; r<N; r++) {
+                const prev = r<missing ? null : kept[r-missing];
+                board[r*N+c] = prev ? prev.value : random([0,1,2,3,4]);
+                if (!prev || prev.row !== r) falling.push(r*N+c);
+            }
+        }
+        marked = []; render();
+        await wait(120);
+        return round === generation;
+    }
+    async function resolveMatches(round, preference = []) {
+        let combos = 0;
+        while (round === generation) {
+            const matched = lines(board).sort((a,b) => b.length-a.length);
+            if (!matched.length) break;
+            // Group intersecting lines to award each gem once. Each group yields at most one bonus.
+            const groups = [];
+            for (const line of matched) {
+                const intersect = groups.filter(g => line.some(i => g.cells.has(i)));
+                const combined = {cells:new Set(line), length:line.length, preferredLine:line};
+                for (const g of intersect) {
+                    for (const i of g.cells) combined.cells.add(i);
+                    if (g.length > combined.length) { combined.length=g.length; combined.preferredLine=g.preferredLine; }
+                    groups.splice(groups.indexOf(g),1);
+                }
+                groups.push(combined);
+            }
+            const remove = new Set(), bonuses = new Map();
+            for (const group of groups) {
+                for (const i of group.cells) remove.add(i);
+                if (group.length >= 4) {
+                    const eligible = group.preferredLine;
+                    const i = preference.find(p => eligible.includes(p)) ?? eligible[Math.floor((eligible.length-1)/2)];
+                    bonuses.set(i, group.length >= 5 ? 6 : 5);
                 }
             }
+            for (const i of bonuses.keys()) remove.delete(i);
+            combos++;
+            updateScore((remove.size + bonuses.size) * 10 * Math.min(combos,5));
+            if (combos > 1) say(`Комбо ×${combos}!`);
+            if (!await showRemoval(remove, bonuses, round)) return null;
+            preference = [];
+            // Prevent pathological endless cascades (including repeated random values).
+            if (combos >= 32) { board = freshBoard(); break; }
         }
-
-        function newGame() {
-            if (processingMove) return;
-            endGameSession();  // завершаем предыдущую сессию, если была
-            processingMove = true;
-            initBoard();
-            currentScore = 0;
-            scoreSpan.innerText = '0';
-            selectedRow = selectedCol = null;
-            drawBoard(performance.now());
-            processingMove = false;
-            updateStatus();
-            startGameSession('3match');
+        return round === generation ? combos : null;
+    }
+    function finishTurn(round, message) {
+        if (round !== generation) return;
+        busy = false; marked = []; falling = [];
+        if (!findMove(board).length) {
+            board = freshBoard(); say('Ходов не осталось — новое поле, счёт сохранён!');
+        } else say(message);
+        render();
+    }
+    async function trySwap(a,b) {
+        if (busy || paused || !adjacent(a,b)) return;
+        const round = generation;
+        selected = null; hint = [];
+        if (!normal(board[a]) || !normal(board[b])) {
+            await activateBonus(!normal(board[b]) ? b : a); return;
         }
-
-        // ---------- ОБРАБОТКА КАСАНИЙ ----------
-        function handleTap(e) {
-            e.preventDefault();
-            if (processingMove || isPaused) return;
-            const rect = canvas.getBoundingClientRect();
-            const scale = canvas.width / rect.width;
-            const x = (e.touches?.[0]?.clientX ?? e.clientX) - rect.left;
-            const y = (e.touches?.[0]?.clientY ?? e.clientY) - rect.top;
-            const col = Math.floor(x * scale / TILE_SIZE);
-            const row = Math.floor(y * scale / TILE_SIZE);
-            if (row<0||row>=ROWS||col<0||col>=COLS) return;
-
-            const cell = board[row][col];
-            if (selectedRow === null) {
-                if (cell && (cell.type === CELL_BOMB || cell.type === CELL_SUPER)) {
-                    activateBonus(row, col);
-                    return;
-                }
-                selectedRow = row; selectedCol = col;
-                drawBoard(performance.now());
-                statusDiv.innerHTML = `Выбрано (${row+1},${col+1})`;
-                return;
-            }
-
-            const sRow = selectedRow, sCol = selectedCol;
-            selectedRow = selectedCol = null;
-            drawBoard(performance.now());
-
-            if (sRow === row && sCol === col) {
-                statusDiv.innerHTML = 'Выбор снят';
-                return;
-            }
-            trySwap(sRow, sCol, row, col);
+        const test = board.slice(); swap(test,a,b);
+        if (!lines(test).length) {
+            busy = true;
+            tiles[a].button.classList.add('invalid'); tiles[b].button.classList.add('invalid'); render();
+            say('Эта пара не образует линию из трёх.');
+            await wait(180);
+            if (round !== generation) return;
+            tiles[a].button.classList.remove('invalid'); tiles[b].button.classList.remove('invalid'); busy = false; render();
+            return;
         }
-
-        function togglePause() {
-            if (processingMove) return;
-            isPaused = !isPaused;
-            pauseBtn.textContent = isPaused ? '▶' : '⏸';
-            statusDiv.innerHTML = isPaused ? '⏸ ПАУЗА' : '💎 Игра продолжается';
-            drawBoard(performance.now());
+        beginPlay(); moves++; busy = true; board = test; say('Отличный ход!'); render();
+        await wait(110);
+        if (round !== generation) return;
+        const combo = await resolveMatches(round, [b,a]);
+        if (combo !== null) finishTurn(round, combo > 1 ? `Комбо ×${combo} — продолжай!` : 'Отлично! Следующий ход.');
+    }
+    async function activateBonus(i) {
+        if (busy || paused || ![5,6].includes(board[i])) return;
+        const round = generation;
+        beginPlay(); moves++; busy = true; selected = null; hint = [];
+        const removed = new Set(), queue = [i], visited = new Set();
+        // Follow the chain on the original board. Refilling before the chain ended used to
+        // explode unrelated gems that fell into the old bonus coordinates.
+        while (queue.length) {
+            const idx = queue.shift();
+            if (visited.has(idx)) continue;
+            visited.add(idx);
+            const area = board[idx] === 6 ? Array.from({length:CELLS}, (_, k) => k)
+                : Array.from({length:CELLS},(_,k)=>k).filter(k=>Math.abs(k%N-idx%N)<=1 && Math.abs(Math.floor(k/N)-Math.floor(idx/N))<=1);
+            for (const k of area) { removed.add(k); if ([5,6].includes(board[k]) && !visited.has(k)) queue.push(k); }
         }
-
-        // ---------- ЗАПУСК ----------
-        canvas.addEventListener('touchstart', handleTap, {passive: false});
-        canvas.addEventListener('mousedown', handleTap);
-        document.getElementById('resetGameBtn').addEventListener('click', newGame);
-        pauseBtn.addEventListener('click', togglePause);
-
-        // Завершаем сессию при уходе со страницы
-        window.addEventListener('beforeunload', () => endGameSession());
-
-        newGame();
-        startAnimLoop();
-    })();
+        updateScore(removed.size*15);
+        say(visited.size > 1 ? `Цепная реакция: ${visited.size} бонуса!` : 'Бонус активирован!');
+        if (!await showRemoval(removed,new Map(),round)) return;
+        const combo = await resolveMatches(round);
+        if (combo !== null) finishTurn(round, combo > 1 ? `Комбо ×${combo} после взрыва!` : 'Бонус активирован. Продолжай!');
+    }
+    function choose(i) {
+        if (busy || paused) return;
+        setFocus(i,false); hint=[];
+        if ([5,6].includes(board[i])) { activateBonus(i); return; }
+        if (selected === null || !adjacent(selected,i)) {
+            selected = selected === i ? null : i;
+            render(); say(selected === null ? 'Выбор снят.' : 'Теперь выбери соседний камень.');
+            return;
+        }
+        const from = selected; trySwap(from,i);
+    }
+    function reset() {
+        generation++; stats?.end(); started = false; busy = false; paused = false;
+        selected = null; hint = []; marked = []; falling = []; gesture = null; suppressClick = null;
+        for (const t of tiles) t.button.classList.remove('invalid');
+        score = 0; moves = 0; board = freshBoard();
+        render(); say('Собери три одинаковых камня в ряд.');
+    }
+    boardEl.addEventListener('keydown', e => {
+        const i = Number(e.target.dataset.index);
+        if (!Number.isInteger(i)) return;
+        let next;
+        switch (e.key) {
+            case 'ArrowLeft': next = i%N>0 ? i-1 : i; break;
+            case 'ArrowRight': next = i%N<N-1 ? i+1 : i; break;
+            case 'ArrowUp': next = i>=N ? i-N : i; break;
+            case 'ArrowDown': next = i<CELLS-N ? i+N : i; break;
+            default: return;
+        }
+        e.preventDefault(); setFocus(next);
+    });
+    boardEl.addEventListener('pointerdown', e => {
+        if (busy || paused || !e.isPrimary || e.button !== 0) return;
+        const cell = e.target.closest('.cell'); if (!cell) return;
+        gesture = {pointer:e.pointerId, index:Number(cell.dataset.index), x:e.clientX, y:e.clientY};
+        // Pointer capture keeps swipe usable even outside the stone or its DOM children.
+        cell.setPointerCapture?.(e.pointerId);
+    });
+    boardEl.addEventListener('pointerup', e => {
+        if (!gesture || gesture.pointer !== e.pointerId) return;
+        const g=gesture; gesture=null;
+        const dx=e.clientX-g.x, dy=e.clientY-g.y;
+        if (Math.max(Math.abs(dx),Math.abs(dy)) < 18) return;
+        suppressClick={index:g.index,until:performance.now()+400};
+        if (busy || paused) return;
+        let target;
+        if (Math.abs(dx) >= Math.abs(dy)) target = g.index + (dx>0 ? 1 : -1);
+        else target = g.index + (dy>0 ? N : -N);
+        if (target>=0 && target<CELLS && adjacent(g.index,target)) {
+            setFocus(target,false); trySwap(g.index,target);
+        }
+    });
+    boardEl.addEventListener('pointercancel', () => { gesture = null; });
+    hintBtn.addEventListener('click', () => {
+        if (busy || paused) return;
+        selected = null; hint = findMove(board); render();
+        say(hint.length === 1 ? 'Нажми на выделенный бонус.' : 'Поменяй два выделенных камня.');
+    });
+    pauseBtn.addEventListener('click', () => {
+        if (busy) return;
+        paused = !paused; selected = null; hint = []; gesture = null; render();
+        say(paused ? 'Игра на паузе.' : 'Продолжай!');
+    });
+    document.getElementById('resetGameBtn').addEventListener('click', reset);
+    reset();
+})();
 </script>
 </body>
 </html>

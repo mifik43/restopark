@@ -100,9 +100,33 @@ def menu_page():
     return render_template('menu.html', menu_tree=menu_tree, table_context=guest_table_context(),
                            allow_unassigned_orders=bool(app.config.get('ALLOW_UNASSIGNED_GUEST_ORDERS')))
 
+# The public arcade and analytics share one allowlist; keep historical game3d
+# identifiers so old sessions remain part of the same report.
+GAME_CATALOG = {
+    'game3d': ('game_3d', 'Трудная дорога Скандика', '🏃', 'Реакция', 'Беги по трём полосам, собирай монеты и избегай препятствий.'),
+    'racing': ('racing', 'Гонки', '🏎️', 'Реакция', 'Уклоняйся от соперников и поставь свой рекорд.'),
+    '3match': ('match3', 'Три в ряд', '💎', 'Головоломка', 'Меняй соседние самоцветы, собирай цепочки и бонусы.'),
+    'saper': ('saper', 'Мухоловка', '🪤', 'Логика', 'Открывай безопасные клетки, помечай ловушки.'),
+    'snake': ('snake', 'Змейка', '🐍', 'Реакция', 'Собирай яблоки и не врезайся в хвост.'),
+    'tetris': ('tetris', 'Тетрис', '🧩', 'Логика', 'Вращай фигуры и заполняй горизонтальные линии.'),
+    'sudoku': ('sudoku', 'Судоку', '🔢', 'Логика', 'Реши головоломку из цифр от 1 до 9.'),
+    'maze': ('maze', 'Лабиринт', '🌀', 'Головоломка', 'Проведи шарик к выходу по извилистым дорожкам.'),
+}
+GAME_ALIASES = {'game-3d': 'game3d'}
+
+def game_page(template):
+    # Establish the signed guest cookie before any concurrent telemetry calls.
+    guest_scope()
+    response = app.make_response(render_template(template))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
 @app.route('/games')
 def games_page():
-    return render_template('games.html')
+    guest_scope()
+    response = app.make_response(render_template('games.html', games=GAME_CATALOG))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 @app.route('/cartoons')
 def cartoons_page():
@@ -116,35 +140,35 @@ def kitchen_page():
 # ---------- Игры ----------
 @app.route('/game-3d')
 def game_3d():
-    return render_template('game-3d.html')
+    return game_page('game-3d.html')
 
 @app.route('/racing')
 def racing():
-    return render_template('racing.html')
+    return game_page('racing.html')
 
 @app.route('/3match')
 def match3():
-    return render_template('3match.html')
+    return game_page('3match.html')
 
 @app.route('/saper')
 def saper():
-    return render_template('saper.html')
+    return game_page('saper.html')
 
 @app.route('/snake')
 def snake():
-    return render_template('snake.html')
+    return game_page('snake.html')
 
 @app.route('/tetris')
 def tetris():
-    return render_template('tetris.html')
+    return game_page('tetris.html')
 
 @app.route('/sudoku')
 def sudoku():
-    return render_template('sudoku.html')
+    return game_page('sudoku.html')
 
 @app.route('/maze')
 def maze():
-    return render_template('maze.html')
+    return game_page('maze.html')
 
 # ---------- Камеры ----------
 @app.route('/cameras')
@@ -656,7 +680,7 @@ def admin_record_cash(id):
 @reports_required
 def admin_stats():
     sessions = GameSession.query.order_by(GameSession.start_time.desc()).limit(100).all()
-    return render_template('admin/stats.html', sessions=sessions)
+    return render_template('admin/stats.html', sessions=sessions, summary=game_stats_summary(), games=GAME_CATALOG, aliases=GAME_ALIASES)
 
 
 # Anonymous games remain playable without login. Only JSON requests are accepted;
@@ -664,9 +688,15 @@ def admin_stats():
 @app.route('/api/game/start', methods=['POST'])
 @csrf.exempt
 def api_game_start():
+    request.max_content_length = 1024
+    if request.headers.get('Sec-Fetch-Site') == 'cross-site':
+        return order_error('Запрос с другого сайта', 403)
     data = json_object()
-    game_id = data.get('game_id',data.get('game'))
-    if not isinstance(game_id,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,50}',game_id):
+    game_id = data.get('game_id', data.get('game'))
+    if not isinstance(game_id, str):
+        return order_error('Некорректная игра')
+    game_id = GAME_ALIASES.get(game_id, game_id)
+    if game_id not in GAME_CATALOG:
         return order_error('Некорректная игра')
     s = GameSession(game_id=game_id, start_time=datetime.now(timezone.utc).replace(tzinfo=None), guest_scope=guest_scope())
     db.session.add(s); db.session.commit()
@@ -676,12 +706,21 @@ def api_game_start():
 @app.route('/api/game/end', methods=['POST'])
 @csrf.exempt
 def api_game_end():
+    request.max_content_length = 1024
+    if request.headers.get('Sec-Fetch-Site') == 'cross-site':
+        return order_error('Запрос с другого сайта', 403)
     sid = json_object().get('session_id')
-    if type(sid) is not int or not 1<=sid<=2147483647: return order_error('Некорректная сессия')
-    s = db.session.get(GameSession,sid)
-    if not s or s.guest_scope != guest_scope(): return order_error('Сессия не найдена',404)
-    if not s.end_time:
-        s.end_time = datetime.now(timezone.utc).replace(tzinfo=None); db.session.commit()
+    if type(sid) is not int or not 1<=sid<=2147483647:
+        return order_error('Некорректная сессия')
+    scope = guest_scope()
+    owned = GameSession.query.filter_by(id=sid, guest_scope=scope)
+    if not owned.with_entities(GameSession.id).first():
+        return order_error('Сессия не найдена',404)
+    # Concurrent pagehide / restart requests must not rewrite a recorded finish.
+    owned.filter(GameSession.end_time.is_(None)).update({
+        GameSession.end_time: datetime.now(timezone.utc).replace(tzinfo=None)
+    }, synchronize_session=False)
+    db.session.commit()
     return jsonify(status='ok')
 
 
@@ -730,15 +769,31 @@ def api_sales_data():
         avg_cooking_time=sum(elapsed)/len(elapsed) if elapsed else 0)
 
 
+def game_stats_summary():
+    if db.engine.dialect.name == 'postgresql':
+        duration = extract('epoch', GameSession.end_time-GameSession.start_time)
+    else:
+        duration = (func.julianday(GameSession.end_time)-func.julianday(GameSession.start_time))*86400
+    # Ignore invalid historical timestamps rather than showing negative durations.
+    rows = db.session.query(GameSession.game_id, func.count(GameSession.id), func.sum(duration)).filter(
+        GameSession.start_time.is_not(None), GameSession.end_time >= GameSession.start_time
+    ).group_by(GameSession.game_id).all()
+    totals = {}
+    for name, count, total in rows:
+        key = GAME_ALIASES.get(name, name)
+        row = totals.setdefault(key, {'count': 0, 'total_seconds': 0.0})
+        row['count'] += count
+        row['total_seconds'] += float(total or 0)
+    for row in totals.values():
+        row['avg_seconds'] = round(row['total_seconds']/row['count'], 2)
+        row['total_seconds'] = round(row['total_seconds'], 2)
+    return totals
+
+
 @app.route('/api/stats/games')
 @reports_required
 def api_stats_games():
-    if db.engine.dialect.name=='postgresql':
-        duration=extract('epoch',GameSession.end_time-GameSession.start_time)
-    else:
-        duration=(func.julianday(GameSession.end_time)-func.julianday(GameSession.start_time))*86400
-    rows=db.session.query(GameSession.game_id,func.count(GameSession.id),func.sum(duration)).filter(GameSession.end_time.is_not(None)).group_by(GameSession.game_id).all()
-    return jsonify({name:{'count':count,'total_seconds':round(float(total or 0),2),'avg_seconds':round(float(total or 0)/count,2)} for name,count,total in rows})
+    return jsonify(game_stats_summary())
 
 
 @app.route('/kitchen-admin')

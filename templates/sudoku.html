@@ -1,415 +1,296 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>🧩 Судоку</title>
-    <style>
-        body {
-            margin: 0;
-            min-height: 100vh;
-            background: #1a1a2e;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            font-family: 'Segoe UI', sans-serif;
-            touch-action: none;
-        }
-        .game-container {
-            background: #16213e;
-            padding: 20px;
-            border-radius: 30px;
-            box-shadow: 0 10px 0 #0f3460;
-            text-align: center;
-        }
-        canvas {
-            background: #0a0a1a;
-            border: 3px solid #e94560;
-            border-radius: 10px;
-            width: 100%;
-            max-width: 450px;
-            height: auto;
-            touch-action: none;
-        }
-        .game-panel {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            background: rgba(0, 0, 0, 0.65);
-            backdrop-filter: blur(8px);
-            border-radius: 60px;
-            padding: 8px 16px;
-            margin-bottom: 15px;
-            color: white;
-            border: 1px solid rgba(255, 215, 0, 0.3);
-            flex-wrap: wrap;
-            gap: 10px;
-        }
-        .info {
-            display: flex;
-            gap: 12px;
-        }
-        .score-box {
-            background: #0b1215;
-            border-radius: 40px;
-            padding: 6px 14px;
-            text-align: center;
-            box-shadow: inset 0 1px 2px rgba(0,0,0,0.5);
-            min-width: 80px;
-        }
-        .score-label {
-            font-size: 11px;
-            letter-spacing: 1px;
-            font-weight: 600;
-            color: #ffd966;
-            text-transform: uppercase;
-        }
-        .score-value {
-            font-size: 20px;
-            font-weight: 800;
-            color: #f5f9ff;
-            line-height: 1;
-            text-shadow: 0 2px 3px black;
-        }
-        .buttons-group {
-            display: flex;
-            gap: 12px;
-            flex-shrink: 0;
-        }
-        .btn {
-            background: radial-gradient(circle at 30% 10%, #ffb347, #ff7e05);
-            border: none;
-            font-weight: bold;
-            font-size: 1.1rem;
-            font-family: inherit;
-            padding: 8px 18px;
-            border-radius: 60px;
-            color: white;
-            text-shadow: 0 1px 2px rgba(0,0,0,0.4);
-            box-shadow: 0 6px 0 #a34000;
-            transition: 0.07s linear;
-            cursor: pointer;
-            touch-action: manipulation;
-            letter-spacing: 1px;
-            white-space: nowrap;
-            text-decoration: none;
-            display: inline-block;
-            text-align: center;
-        }
-        .btn:active { transform: translateY(3px); box-shadow: 0 3px 0 #a34000; }
-        .restart-btn { background: radial-gradient(circle at 30% 10%, #6e906b, #42633b); box-shadow: 0 6px 0 #2b4a25; }
-        .exit-btn { background: radial-gradient(circle at 30% 10%, #4a5a3a, #2e3a22); box-shadow: 0 6px 0 #1f2a14; }
-        .sound-btn { background: radial-gradient(circle at 30% 10%, #5c6e7e, #3a4e5e); box-shadow: 0 6px 0 #2a3a4a; }
-        .num-panel {
-            display: flex;
-            justify-content: center;
-            gap: 8px;
-            margin-top: 15px;
-            flex-wrap: wrap;
-        }
-        .num-btn {
-            width: 44px;
-            height: 44px;
-            font-size: 20px;
-            font-weight: bold;
-            border-radius: 50%;
-            border: 2px solid #ffc107;
-            background: #1a1a2e;
-            color: #ffc107;
-            cursor: pointer;
-        }
-        .num-btn:active { background: #ffc107; color: #000; }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Судоку · RestoPark</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; color: #eef4fa; background: #101927; }
+    body { margin: 0; min-height: 100vh; padding: 14px; background: radial-gradient(ellipse at top, #263d5a, #101927 72%); }
+    main { max-width: 560px; margin: auto; padding: clamp(12px, 3vw, 24px); background: #1b293c; border: 1px solid #3c526a; border-radius: 22px; box-shadow: 0 16px 40px #090f1999; }
+    header, .toolbar, .stats, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    header { justify-content: space-between; }
+    h1 { margin: 0; font-size: clamp(1.35rem, 5vw, 2rem); }
+    p { margin: 8px 0; line-height: 1.4; color: #c3d3e2; font-size: .9rem; }
+    button, select, a { font: inherit; }
+    .btn { padding: .6rem .8rem; min-height: 42px; border: 1px solid #5b7894; border-radius: 12px; color: #f0f7ff; background: #2b425b; cursor: pointer; text-decoration: none; font-weight: 650; }
+    .btn:hover { background: #3a5877; }
+    .btn[aria-pressed=true] { border-color: #ffce76; color: #ffde9e; background: #4a4230; }
+    .btn:disabled { opacity: .48; cursor: not-allowed; }
+    button:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid #ffce76; outline-offset: 3px; z-index: 1; }
+    .toolbar { justify-content: space-between; margin: 12px 0; }
+    .toolbar label { display: flex; align-items: center; gap: 6px; font-size: .85rem; }
+    .stats { margin-bottom: 12px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .score-box { background: #111d2b; border-radius: 12px; text-align: center; padding: 8px 3px; min-width: 0; }
+    .score-label { display: block; font-size: .72rem; color: #c3d3e2; }
+    .score-value { display: block; font-size: clamp(.95rem, 3.8vw, 1.3rem); color: #ffce76; font-variant-numeric: tabular-nums; font-weight: 750; }
+    #board { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); border: 2px solid #8da7c3; border-radius: 8px; overflow: hidden; background: #57718d; gap: 1px; }
+    .cell { padding: 0; width: 100%; aspect-ratio: 1; border: 0; min-width: 0; min-height: 0; color: #80e0ff; background: #182b41; font-size: clamp(1rem, 4vw, 1.7rem); font-weight: 700; position: relative; display: grid; place-items: center; cursor: pointer; touch-action: manipulation; }
+    .cell.given { color: #f0f6fd; background: #24394e; }
+    .cell.peer { background: #2d4863; }
+    .cell.selected { background: #3e6489; box-shadow: inset 0 0 0 2px #ffce76; z-index: 1; }
+    .cell.same { color: #ffcf77; }
+    .cell.conflict { color: #ffc1bd; background: #74383f; text-decoration: underline; }
+    .cell.box-right { border-right: 2px solid #94adc5; }
+    .cell.box-bottom { border-bottom: 2px solid #94adc5; }
+    .notes { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); width: 95%; height: 95%; font-size: clamp(.45rem, 2vw, .74rem); color: #c2d7ee; line-height: 1; }
+    .notes span { display: grid; place-items: center; }
+    #board.paused .cell { color: transparent; text-decoration: none; background: #263b51; box-shadow: none; }
+    #board.paused .notes { visibility: hidden; }
+    .numbers { display: grid; gap: 6px; grid-template-columns: repeat(9, minmax(0, 1fr)); margin: 12px 0 8px; }
+    .num-btn { min-width: 0; min-height: 44px; padding: 2px; border: 1px solid #5d82a6; border-radius: 10px; background: #122335; color: #ffce76; font-weight: 750; font-size: clamp(.95rem, 4vw, 1.35rem); cursor: pointer; touch-action: manipulation; }
+    .num-btn:hover { background: #385676; }
+    .num-btn:disabled { opacity: .45; cursor: not-allowed; }
+    .actions .btn { font-size: .88rem; flex: 1 1 auto; }
+    #status { min-height: 2.8em; margin: 12px 0 0; padding: 8px 12px; border-radius: 10px; background: #111d2b; color: #d7e6f4; font-weight: 650; }
+    #status.win { color: #b6f7ce; border: 1px solid #64a983; }
+    @media (max-width: 370px) { body { padding: 6px; } main { padding: 10px; } .numbers { gap: 3px; } }
+  </style>
 </head>
 <body>
-<div class="game-container">
-    <div class="game-panel">
-        <div class="info">
-            <div class="score-box">
-                <div class="score-label">⏱ Время</div>
-                <div class="score-value" id="timerDisplay">0:00</div>
-            </div>
-            <div class="score-box">
-                <div class="score-label">✅ Заполнено</div>
-                <div class="score-value" id="cellsFilled">0/81</div>
-            </div>
-        </div>
-        <div class="buttons-group">
-            <button class="btn restart-btn" id="restartBtn">🔄</button>
-            <button class="btn sound-btn" id="soundToggleBtn">🔊 ВКЛ</button>
-            <a href="/games" class="btn exit-btn">🚪 ВЫХОД</a>
-        </div>
-    </div>
-    <canvas id="gameCanvas" width="450" height="450"></canvas>
-    <div class="num-panel">
-        <button class="num-btn" onclick="setNumber(1)">1</button>
-        <button class="num-btn" onclick="setNumber(2)">2</button>
-        <button class="num-btn" onclick="setNumber(3)">3</button>
-        <button class="num-btn" onclick="setNumber(4)">4</button>
-        <button class="num-btn" onclick="setNumber(5)">5</button>
-        <button class="num-btn" onclick="setNumber(6)">6</button>
-        <button class="num-btn" onclick="setNumber(7)">7</button>
-        <button class="num-btn" onclick="setNumber(8)">8</button>
-        <button class="num-btn" onclick="setNumber(9)">9</button>
-        <button class="num-btn" style="background:#333; color:#fff;" onclick="clearCell()">⌫</button>
-    </div>
-</div>
-
+<main class="game-container">
+  <header><h1>🧩 Судоку</h1><a href="{{ url_for('games_page') }}" class="btn">← Игры</a></header>
+  <p>Заполни строки, столбцы и блоки 3×3 числами от 1 до 9 без повторов.</p>
+  <div class="toolbar">
+    <label for="difficulty">Сложность
+      <select id="difficulty" class="btn">
+        <option value="easy">Лёгкая</option><option value="medium" selected>Средняя</option><option value="hard">Сложная</option>
+      </select>
+    </label>
+    <button class="btn" id="restartBtn" type="button">Новая игра</button>
+    <button class="btn" id="pauseBtn" type="button" aria-pressed="false">Пауза</button>
+  </div>
+  <div class="stats">
+    <div class="score-box"><span class="score-label">Время</span><strong class="score-value" id="timerDisplay">0:00</strong></div>
+    <div class="score-box"><span class="score-label">Заполнено</span><strong class="score-value" id="cellsFilled">0/81</strong></div>
+    <div class="score-box"><span class="score-label">Лучшее</span><strong class="score-value" id="bestDisplay">—</strong></div>
+  </div>
+  <div id="board" aria-label="Поле судоку, девять на девять"></div>
+  <div class="numbers" id="numbers" aria-label="Цифры для ввода"></div>
+  <div class="actions">
+    <button type="button" class="btn" id="notesBtn" aria-pressed="false">✎ Заметки</button>
+    <button type="button" class="btn" id="clearBtn">⌫ Стереть</button>
+    <button type="button" class="btn" id="undoBtn">↶ Отменить</button>
+    <button type="button" class="btn" id="hintBtn">💡 Подсказка (3)</button>
+  </div>
+  <div id="status" role="status" aria-live="polite">Выбери пустую клетку и введи цифру.</div>
+  <p>Клавиатура: стрелки — выбор, 1–9 — ввод, Delete — стереть, N — заметки.</p>
+</main>
+<script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
 <script>
-    // ---------- СУДОКУ ----------
-    const canvas = document.getElementById('gameCanvas');
-    const ctx = canvas.getContext('2d');
-    const timerSpan = document.getElementById('timerDisplay');
-    const cellsSpan = document.getElementById('cellsFilled');
+(() => {
+  'use strict';
+  const SIZE = 81, ALL = 0x3fe;
+  const difficulty = document.getElementById('difficulty');
+  const boardEl = document.getElementById('board'), timerDisplay = document.getElementById('timerDisplay');
+  const status = document.getElementById('status'), pauseBtn = document.getElementById('pauseBtn');
+  const hintBtn = document.getElementById('hintBtn'), undoBtn = document.getElementById('undoBtn');
+  const notesBtn = document.getElementById('notesBtn'), clearBtn = document.getElementById('clearBtn');
+  const cells = [], numberButtons = [];
+  const clues = { easy: 43, medium: 36, hard: 30 };
+  let answer = [], givens = [], values = [], notes = [], undo = [], selected = 0;
+  let active = false, paused = false, noteMode = false, hints = 3, assisted = false;
+  let startedAt = null, elapsed = 0, hiddenPaused = false, playing = false;
+  const stats = window.RestoGameStats?.create('sudoku') ?? {start(){}, end(){}, resume(){}};
 
-    const GRID = 9;
-    const CELL_SIZE = canvas.width / GRID;
-    let board = [];        // полное решение
-    let puzzle = [];       // начальная головоломка (с нулями)
-    let solution = [];     // текущее состояние игрока
-    let selectedRow = -1, selectedCol = -1;
-    let gameActive = false;
-    let timerInterval, seconds = 0;
-
-    // Статистика
-    let gameSessionId = null;
-    let audioEnabled = true;
-    const soundBtn = document.getElementById('soundToggleBtn');
-
-    // ---------- Генерация судоку ----------
-    function generateSudoku() {
-        // Создаём пустую доску и заполняем рекурсивно
-        const board = Array.from({length: GRID}, () => Array(GRID).fill(0));
-        fillBoard(board);
-        const puzzle = board.map(row => [...row]);
-        // Убираем ячейки (оставляем ~36-45 подсказок)
-        let clues = 40;
-        while (clues < 81) {
-            const r = Math.floor(Math.random() * GRID);
-            const c = Math.floor(Math.random() * GRID);
-            if (puzzle[r][c] !== 0) {
-                puzzle[r][c] = 0;
-                clues++;
-            }
-        }
-        return { board, puzzle };
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
     }
-
-    function fillBoard(board) {
-        const numbers = [1,2,3,4,5,6,7,8,9];
-        for (let r = 0; r < GRID; r++) {
-            for (let c = 0; c < GRID; c++) {
-                if (board[r][c] === 0) {
-                    shuffle(numbers);
-                    for (let n of numbers) {
-                        if (isValid(board, r, c, n)) {
-                            board[r][c] = n;
-                            if (fillBoard(board)) return true;
-                            board[r][c] = 0;
-                        }
-                    }
-                    return false;
-                }
-            }
-        }
-        return true;
+    return a;
+  }
+  const row = i => Math.floor(i / 9), col = i => i % 9;
+  const box = i => Math.floor(row(i) / 3) * 3 + Math.floor(col(i) / 3);
+  const related = (a,b) => row(a) === row(b) || col(a) === col(b) || box(a) === box(b);
+  const peers = Array.from({length:SIZE}, (_,i) => Array.from({length:SIZE}, (_,j) => j).filter(j => i !== j && related(i,j)));
+  const bitCount = mask => { let n = 0; while (mask) { mask &= mask - 1; n++; } return n; };
+  function solutionCount(puzzle) {
+    // Minimum remaining values + bit masks; stop at two, so clues are removed only if unique.
+    const board = puzzle.slice(), r = Array(9).fill(0), c = Array(9).fill(0), b = Array(9).fill(0);
+    for (let i = 0; i < SIZE; i++) if (board[i]) {
+      const mask = 1 << board[i], ri = row(i), ci = col(i), bi = box(i);
+      if ((r[ri] | c[ci] | b[bi]) & mask) return 0;
+      r[ri] |= mask; c[ci] |= mask; b[bi] |= mask;
     }
-
-    function isValid(board, row, col, num) {
-        for (let x = 0; x < GRID; x++) {
-            if (board[row][x] === num) return false;
-        }
-        for (let x = 0; x < GRID; x++) {
-            if (board[x][col] === num) return false;
-        }
-        const boxRow = Math.floor(row / 3) * 3;
-        const boxCol = Math.floor(col / 3) * 3;
-        for (let r = boxRow; r < boxRow + 3; r++) {
-            for (let c = boxCol; c < boxCol + 3; c++) {
-                if (board[r][c] === num) return false;
-            }
-        }
-        return true;
+    let count = 0;
+    function search() {
+      if (count >= 2) return;
+      let best = -1, available = 0, smallest = 10;
+      for (let i = 0; i < SIZE; i++) if (!board[i]) {
+        const mask = ALL & ~(r[row(i)] | c[col(i)] | b[box(i)]), options = bitCount(mask);
+        if (!options) return;
+        if (options < smallest) { best = i; available = mask; smallest = options; if (options === 1) break; }
+      }
+      if (best === -1) { count++; return; }
+      const ri = row(best), ci = col(best), bi = box(best);
+      while (available && count < 2) {
+        const mask = available & -available; available &= available - 1;
+        board[best] = 31 - Math.clz32(mask);
+        r[ri] |= mask; c[ci] |= mask; b[bi] |= mask;
+        search();
+        r[ri] ^= mask; c[ci] ^= mask; b[bi] ^= mask; board[best] = 0;
+      }
     }
-
-    function shuffle(arr) {
-        for (let i = arr.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [arr[i], arr[j]] = [arr[j], arr[i]];
-        }
+    search(); return count;
+  }
+  function generate() {
+    // A shuffled valid Latin-pattern solution, transformed by digits, rows and columns.
+    const groups = () => shuffle([0,1,2]).flatMap(band => shuffle([0,1,2]).map(n => band * 3 + n));
+    const rows = groups(), cols = groups(), digits = shuffle([1,2,3,4,5,6,7,8,9]);
+    answer = rows.flatMap(r => cols.map(c => digits[(r * 3 + Math.floor(r / 3) + c) % 9]));
+    givens = answer.slice();
+    let remaining = SIZE, goal = clues[difficulty.value];
+    for (const i of shuffle(Array.from({length:SIZE}, (_,i) => i))) {
+      if (remaining <= goal) break;
+      const previous = givens[i]; givens[i] = 0;
+      if (solutionCount(givens) === 1) remaining--; else givens[i] = previous;
     }
-
-    // ---------- Отрисовка ----------
-    function draw() {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        // Сетка
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 1;
-        for (let i = 0; i <= GRID; i++) {
-            ctx.beginPath();
-            ctx.moveTo(i * CELL_SIZE, 0);
-            ctx.lineTo(i * CELL_SIZE, canvas.height);
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.moveTo(0, i * CELL_SIZE);
-            ctx.lineTo(canvas.width, i * CELL_SIZE);
-            ctx.stroke();
+  }
+  function displayTime(ms) {
+    const s = Math.floor(ms / 1000);
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+  function nowElapsed() { return elapsed + (startedAt === null ? 0 : performance.now() - startedAt); }
+  function stopTimer() { elapsed = nowElapsed(); startedAt = null; updateTimer(); }
+  function updateTimer() { timerDisplay.textContent = displayTime(nowElapsed()); }
+  function startTimer() { if (playing && active && !paused && !document.hidden && startedAt === null) startedAt = performance.now(); }
+  const bestKey = () => 'restopark.sudoku.best.' + difficulty.value;
+  function readBest() {
+    try { const n = Number(localStorage.getItem(bestKey())); return Number.isFinite(n) && n > 0 ? n : null; }
+    catch (_) { return null; }
+  }
+  function updateBest() {
+    const best = readBest();
+    document.getElementById('bestDisplay').textContent = best === null ? '—' : displayTime(best);
+  }
+  function setStatus(message, win = false) { status.textContent = message; status.classList.toggle('win',win); }
+  function select(index, focus = false) {
+    if (!active || paused) return;
+    selected = index; render();
+    if (focus) cells[index].focus({preventScroll:true});
+  }
+  function render() {
+    const conflict = new Set();
+    values.forEach((v,i) => { if (v && peers[i].some(j => values[j] === v)) conflict.add(i); });
+    cells.forEach((button,i) => {
+      button.className = 'cell' + (col(i) === 2 || col(i) === 5 ? ' box-right' : '') + (row(i) === 2 || row(i) === 5 ? ' box-bottom' : '');
+      button.classList.toggle('given', Boolean(givens[i]));
+      button.classList.toggle('peer', related(i,selected));
+      button.classList.toggle('selected', i === selected);
+      button.classList.toggle('same', Boolean(values[i]) && values[i] === values[selected]);
+      button.classList.toggle('conflict', conflict.has(i));
+      button.replaceChildren();
+      if (values[i]) button.textContent = values[i];
+      else if (notes[i]) {
+        const area = document.createElement('span'); area.className = 'notes'; area.setAttribute('aria-hidden','true');
+        for (let digit = 1; digit <= 9; digit++) {
+          const n = document.createElement('span'); if (notes[i] & (1 << digit)) n.textContent = digit;
+          area.append(n);
         }
-        // Жирные линии для блоков 3x3
-        ctx.lineWidth = 3;
-        for (let i = 0; i <= GRID; i += 3) {
-            ctx.beginPath();
-            ctx.moveTo(i * CELL_SIZE, 0);
-            ctx.lineTo(i * CELL_SIZE, canvas.height);
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.moveTo(0, i * CELL_SIZE);
-            ctx.lineTo(canvas.width, i * CELL_SIZE);
-            ctx.stroke();
-        }
-
-        // Подсветка выбранной ячейки
-        if (selectedRow >= 0 && selectedCol >= 0) {
-            ctx.fillStyle = 'rgba(233, 69, 96, 0.3)';
-            ctx.fillRect(selectedCol * CELL_SIZE, selectedRow * CELL_SIZE, CELL_SIZE, CELL_SIZE);
-        }
-
-        // Цифры
-        ctx.font = `bold ${CELL_SIZE*0.6}px "Segoe UI"`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        for (let r = 0; r < GRID; r++) {
-            for (let c = 0; c < GRID; c++) {
-                const val = solution[r][c];
-                if (val === 0) continue;
-                const isInitial = puzzle[r][c] !== 0;
-                ctx.fillStyle = isInitial ? '#ffffff' : '#4fc3f7';
-                ctx.fillText(val, c * CELL_SIZE + CELL_SIZE/2, r * CELL_SIZE + CELL_SIZE/2);
-            }
-        }
-    }
-
-    // ---------- Статистика ----------
-    async function startSession() {
-        try {
-            const res = await fetch('/api/game/start', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ game_id: 'sudoku' })
-            });
-            const data = await res.json();
-            gameSessionId = data.session_id;
-        } catch(e) {}
-    }
-    async function endSession() {
-        if (!gameSessionId) return;
-        try {
-            await fetch('/api/game/end', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ session_id: gameSessionId })
-            });
-            gameSessionId = null;
-        } catch(e) {}
-    }
-
-    // ---------- Звук ----------
-    soundBtn.addEventListener('click', () => {
-        audioEnabled = !audioEnabled;
-        soundBtn.textContent = audioEnabled ? '🔊 ВКЛ' : '🔈 ВЫКЛ';
+        button.append(area);
+      }
+      const noteText = Array.from({length:9},(_,j) => j+1).filter(digit => notes[i] & (1 << digit)).join(', ');
+      button.setAttribute('aria-label', paused ? 'Поле скрыто' : `Строка ${row(i)+1}, столбец ${col(i)+1}: ${values[i] || (noteText ? 'заметки ' + noteText : 'пусто')}${givens[i] ? ', исходная' : ''}${conflict.has(i) ? ', повтор' : ''}`);
+      button.tabIndex = i === selected ? 0 : -1;
+      button.setAttribute('aria-pressed',String(i===selected));
     });
-
-    // ---------- Управление ----------
-    function setNumber(num) {
-        if (!gameActive || selectedRow < 0 || selectedCol < 0) return;
-        if (puzzle[selectedRow][selectedCol] !== 0) return; // нельзя менять исходные
-        solution[selectedRow][selectedCol] = num;
-        draw();
-        updateStats();
-        checkWin();
+    boardEl.classList.toggle('paused',paused);
+    document.getElementById('cellsFilled').textContent = values.filter(Boolean).length + '/81';
+    const editable = active && !paused && !givens[selected];
+    numberButtons.forEach(b => b.disabled = !editable);
+    clearBtn.disabled = !editable;
+    notesBtn.disabled = !active || paused;
+    hintBtn.disabled = !editable || hints === 0;
+    hintBtn.textContent = '💡 Подсказка (' + hints + ')';
+    undoBtn.disabled = !active || paused || undo.length === 0;
+    pauseBtn.disabled = !active;
+    pauseBtn.textContent = paused ? 'Продолжить' : 'Пауза';
+    pauseBtn.setAttribute('aria-pressed',String(paused));
+    notesBtn.setAttribute('aria-pressed',String(noteMode));
+    return conflict.size;
+  }
+  function recordMove() { undo.push({values:values.slice(),notes:notes.slice(),selected}); if (undo.length > 200) undo.shift(); }
+  function edit(digit, hint = false) {
+    if (!active || paused || givens[selected]) return;
+    if (hint && hints <= 0) return;
+    if (digit === 0 && !values[selected] && !notes[selected]) return;
+    if (!hint && !noteMode && digit && values[selected] === digit) return;
+    if (!hint && noteMode && digit && values[selected]) { setStatus('Сначала сотри цифру, чтобы добавить заметки.'); return; }
+    if (!playing) { playing = true; stats.start(); startTimer(); }
+    recordMove();
+    if (hint) { hints--; assisted = true; digit = answer[selected]; }
+    if (noteMode && digit && !hint) notes[selected] ^= 1 << digit;
+    else {
+      values[selected] = digit; notes[selected] = 0;
+      if (digit) for (const i of peers[selected]) notes[i] &= ~(1 << digit);
     }
-
-    function clearCell() {
-        if (!gameActive || selectedRow < 0 || selectedCol < 0) return;
-        if (puzzle[selectedRow][selectedCol] !== 0) return;
-        solution[selectedRow][selectedCol] = 0;
-        draw();
-        updateStats();
+    const conflicts = render();
+    if (values.every((v,i) => v === answer[i])) {
+      active = false; stopTimer(); render();
+      const best = readBest();
+      if (!assisted && (best === null || elapsed < best)) {
+        try { localStorage.setItem(bestKey(),String(Math.max(1,Math.floor(elapsed)))); } catch (_) {}
+      }
+      updateBest();
+      setStatus('🏆 Судоку решено за ' + displayTime(elapsed) + (assisted ? ' (с подсказками).' : '!'), true);
+      stats.end(); return;
     }
-
-    function updateStats() {
-        let filled = 0;
-        for (let r=0; r<GRID; r++) for (let c=0; c<GRID; c++) if (solution[r][c] !== 0) filled++;
-        cellsSpan.textContent = `${filled}/81`;
-    }
-
-    function checkWin() {
-        for (let r=0; r<GRID; r++) for (let c=0; c<GRID; c++) if (solution[r][c] !== board[r][c]) return;
-        // Победа
-        gameActive = false;
-        clearInterval(timerInterval);
-        endSession();
-        setTimeout(() => alert('Поздравляем! Судоку решено!'), 100);
-    }
-
-    canvas.addEventListener('click', (e) => {
-        const rect = canvas.getBoundingClientRect();
-        const scale = canvas.width / rect.width;
-        const x = (e.clientX - rect.left) * scale;
-        const y = (e.clientY - rect.top) * scale;
-        const col = Math.floor(x / CELL_SIZE);
-        const row = Math.floor(y / CELL_SIZE);
-        if (row >= 0 && row < GRID && col >= 0 && col < GRID) {
-            selectedRow = row;
-            selectedCol = col;
-            draw();
-        }
-    });
-
-    // Сенсорное управление (аналогично)
-    canvas.addEventListener('touchstart', (e) => {
+    setStatus(conflicts ? 'Повторяющиеся цифры выделены. Проверь строку, столбец или блок.' : (hint ? 'Подсказка добавлена. Рекорд учитывается только без подсказок.' : 'Продолжай заполнять поле.'));
+  }
+  function toggleNotes() { if (active && !paused) { noteMode = !noteMode; render(); setStatus(noteMode ? 'Режим заметок: можно отметить несколько вариантов.' : 'Режим ввода цифр.'); } }
+  function setPaused(next) {
+    if (!active || next === paused) return;
+    paused = next;
+    if (paused) stopTimer(); else startTimer();
+    render(); setStatus(paused ? 'Игра на паузе. Нажми «Продолжить».' : 'Игра продолжена.');
+  }
+  function reset() {
+    stats.end(); stopTimer(); elapsed = 0; playing = false; hiddenPaused = false; paused = false;
+    noteMode = false; active = true; hints = 3; assisted = false; undo = [];
+    generate(); values = givens.slice(); notes = Array(SIZE).fill(0);
+    selected = givens.findIndex(v => !v);
+    updateBest(); startTimer(); updateTimer(); render(); setStatus('Выбери пустую клетку и введи цифру.');
+  }
+  for (let i=0;i<SIZE;i++) {
+    const cell = document.createElement('button'); cell.type = 'button';
+    cell.addEventListener('click',() => select(i));
+    cell.addEventListener('keydown',e => {
+      const moves = { ArrowLeft:-1, ArrowRight:1, ArrowUp:-9, ArrowDown:9 };
+      if (e.key in moves) {
         e.preventDefault();
-        const touch = e.touches[0];
-        const rect = canvas.getBoundingClientRect();
-        const scale = canvas.width / rect.width;
-        const x = (touch.clientX - rect.left) * scale;
-        const y = (touch.clientY - rect.top) * scale;
-        const col = Math.floor(x / CELL_SIZE);
-        const row = Math.floor(y / CELL_SIZE);
-        if (row >= 0 && row < GRID && col >= 0 && col < GRID) {
-            selectedRow = row;
-            selectedCol = col;
-            draw();
-        }
+        const next = i + moves[e.key];
+        if (next >= 0 && next < SIZE && (Math.abs(moves[e.key]) !== 1 || row(i) === row(next))) select(next,true);
+      } else if (/^[1-9]$/.test(e.key)) { e.preventDefault(); edit(Number(e.key)); }
+      else if (['Backspace','Delete','0'].includes(e.key)) { e.preventDefault(); edit(0); }
+      else if (e.key.toLowerCase() === 'n') { e.preventDefault(); toggleNotes(); }
     });
-
-    function resetGame() {
-        endSession();
-        const data = generateSudoku();
-        board = data.board;
-        puzzle = data.puzzle;
-        solution = puzzle.map(row => [...row]);
-        selectedRow = -1; selectedCol = -1;
-        seconds = 0;
-        timerSpan.textContent = '0:00';
-        gameActive = true;
-        draw();
-        updateStats();
-        clearInterval(timerInterval);
-        timerInterval = setInterval(() => {
-            if (gameActive) {
-                seconds++;
-                const m = Math.floor(seconds/60);
-                const s = seconds % 60;
-                timerSpan.textContent = `${m}:${s.toString().padStart(2,'0')}`;
-            }
-        }, 1000);
-        startSession();
-    }
-
-    document.getElementById('restartBtn').addEventListener('click', resetGame);
-    window.addEventListener('beforeunload', () => endSession());
-    resetGame();
+    cells.push(cell); boardEl.append(cell);
+  }
+  for (let digit=1; digit<=9;digit++) {
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'num-btn'; button.textContent = digit; if (digit===1) button.dataset.gameStart = '';
+    button.addEventListener('click',() => edit(digit));
+    numberButtons.push(button); document.getElementById('numbers').append(button);
+  }
+  document.getElementById('restartBtn').addEventListener('click',reset);
+  difficulty.addEventListener('change',reset);
+  pauseBtn.addEventListener('click',() => { hiddenPaused = false; setPaused(!paused); });
+  notesBtn.addEventListener('click',toggleNotes);
+  clearBtn.addEventListener('click',() => edit(0));
+  hintBtn.addEventListener('click',() => edit(answer[selected],true));
+  undoBtn.addEventListener('click',() => {
+    if (!active || paused || !undo.length) return;
+    const previous = undo.pop(); values = previous.values; notes = previous.notes; selected = previous.selected;
+    render(); setStatus('Последний ход отменён.');
+  });
+  document.addEventListener('visibilitychange',() => {
+    if (document.hidden && active && !paused) { hiddenPaused = true; setPaused(true); }
+    else if (!document.hidden && hiddenPaused) { hiddenPaused = false; setPaused(false); }
+  });
+  setInterval(updateTimer,250);
+  reset();
+})();
 </script>
 </body>
 </html>

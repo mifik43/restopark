@@ -1,144 +1,67 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Список игр</title>
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-        }
-        body {
-            background: linear-gradient(135deg, #0a0f1a 0%, #1a1f2e 100%);
-            min-height: 100vh;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 20px;
-        }
-        .container {
-            max-width: 1000px;
-            width: 100%;
-            text-align: center;
-        }
-        h1 {
-            color: white;
-            margin-bottom: 50px;
-            font-size: 3.5rem;
-            text-shadow: 0 0 20px #3a6ea5;
-        }
-        .games-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-            gap: 30px;
-            margin-bottom: 40px;
-        }
-        .game-card {
-            background: #2d3748;
-            border-radius: 30px;
-            padding: 30px 20px;
-            box-shadow: 0 15px 0 #1a202c, 0 25px 30px rgba(0,0,0,0.5);
-            transition: transform 0.2s, box-shadow 0.2s;
-            cursor: pointer;
-            text-decoration: none;
-            color: white;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            border: 2px solid #4a5568;
-        }
-        .game-card:hover {
-            transform: translateY(-5px);
-            box-shadow: 0 20px 0 #1a202c, 0 30px 40px black;
-            border-color: #ffaa00;
-        }
-        .game-card:active {
-            transform: translateY(5px);
-            box-shadow: 0 10px 0 #1a202c, 0 20px 30px black;
-        }
-        .game-icon {
-            font-size: 80px;
-            margin-bottom: 20px;
-            filter: drop-shadow(5px 10px 5px #0f0f1a);
-        }
-        .game-title {
-            font-size: 32px;
-            font-weight: 800;
-            margin-bottom: 10px;
-            color: #ffd966;
-        }
-        .game-desc {
-            font-size: 18px;
-            color: #cbd5e0;
-        }
-        .back-home {
-            display: inline-block;
-            padding: 15px 40px;
-            background: #4a5568;
-            color: white;
-            text-decoration: none;
-            font-size: 24px;
-            font-weight: bold;
-            border-radius: 60px;
-            box-shadow: 0 8px 0 #2d3748;
-            transition: 0.1s;
-            border: 2px solid #718096;
-        }
-        .back-home:active {
-            transform: translateY(8px);
-            box-shadow: none;
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <title>Игровая комната · RestoPark</title>
+  <style>
+    :root{color-scheme:dark;--bg:#111827;--card:#1d293b;--stroke:#35455d;--text:#f4f6fb;--muted:#b4c3d6;--gold:#ffda8b}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 30% 0%,#283e4f 0,transparent 50%),var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+    main{max-width:1120px;margin:auto;padding:clamp(16px,4vw,48px)}
+    .top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+    .brand{font-weight:750;letter-spacing:.06em;color:var(--gold)}
+    a{color:inherit;text-decoration:none}
+    .nav{display:flex;gap:8px;flex-wrap:wrap}
+    .nav a,.play{border:1px solid var(--stroke);border-radius:11px;padding:10px 14px;min-height:44px;display:inline-flex;align-items:center}
+    .nav a:hover{background:#32465f}
+    .intro{padding:clamp(24px,6vw,64px) 0 24px}
+    .eyebrow{font-size:.8rem;text-transform:uppercase;letter-spacing:.14em;color:var(--gold);font-weight:700}
+    h1{font-size:clamp(2rem,6vw,3.8rem);line-height:1.04;margin:10px 0 14px;letter-spacing:-.04em}
+    .intro p{max-width:44ch;color:var(--muted);margin:0;font-size:1.09rem}
+    .section-heading{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:8px 0 16px}
+    h2{margin:0;font-size:1.25rem}.count{color:var(--muted);font-size:.9rem}
+    .games-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px}
+    .game-card{display:flex;flex-direction:column;min-width:0;gap:11px;min-height:238px;padding:20px;border-radius:20px;border:1px solid var(--stroke);background:linear-gradient(145deg,#28394f,var(--card));box-shadow:0 12px 30px #0002;transition:transform .18s,border-color .18s}
+    .game-card:hover{border-color:var(--gold);transform:translateY(-3px)}
+    a:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+    .meta{display:flex;align-items:center;justify-content:space-between;gap:10px}
+    .icon{display:grid;place-items:center;background:#11182780;border:1px solid #ffffff15;width:58px;height:58px;border-radius:16px;font-size:31px}
+    .tag{font-size:.75rem;color:#d4e4f5;padding:4px 9px;border-radius:999px;background:#ffffff0b}
+    h3{margin:2px 0 0;font-size:1.25rem;line-height:1.2}
+    .desc{color:var(--muted);margin:0;font-size:.95rem;flex:1}
+    .play{justify-content:space-between;border-color:#ffe8b542;color:var(--gold);font-weight:700}
+    footer{margin:28px 0 4px;color:var(--muted);font-size:.88rem;text-align:center}
+    @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+  </style>
 </head>
 <body>
-    <div class="container">
-        <h1>🎮 Выбери игру</h1>
-        <div class="games-grid">
-            <a href="/game-3d" class="game-card">
-                <div class="game-icon">🏃‍♂️</div>
-                <div class="game-title">Трудная дорога Скандика</div>
-                <div class="game-desc">3D-раннер, собирай монеты и убегай от препятствий</div>
-            </a>
-            <a href="/racing" class="game-card">
-                <div class="game-icon">🏎️</div>
-                <div class="game-title">Гонки</div>
-                <div class="game-desc">Гонки для небольших, но серьезных людей</div>
-            </a>
-            <a href="/3match" class="game-card">
-                <div class="game-icon">💎</div>
-                <div class="game-title">Три в ряд</div>
-                <div class="game-desc">Собирай самоцветы, создавай бомбы!</div>
-            </a>
-            <a href="/saper" class="game-card">
-                <div class="game-icon">🪤</div>
-                <div class="game-title">Мухоловка</div>
-                <div class="game-desc">Сапёр с тремя жизнями и отравленными клетками</div>
-            </a>
-            <a href="/snake" class="game-card">
-                <div class="game-icon">🐍</div>
-                <div class="game-title">Змейка</div>
-                <div class="game-desc">Классическая змейка. Ешь яблоки и расти!</div>
-            </a>
-            <a href="/tetris" class="game-card">
-                <div class="game-icon">🧩</div>
-                <div class="game-title">Тетрис</div>
-                <div class="game-desc">Собирай линии, управляя падающими фигурами</div>
-            </a>
-            <a href="/sudoku" class="game-card">
-                <div class="game-icon">🧩</div>
-                <div class="game-title">Судоку</div>
-                <div class="game-desc">Логическая головоломка. Заполни сетку цифрами!</div>
-            </a>
-            <a href="/maze" class="game-card">
-                <div class="game-icon">🌀</div>
-                <div class="game-title">Лабиринт</div>
-                <div class="game-desc">Проведи шарик через лабиринт, наклоняя устройство</div>
-            </a>
-        </div>
-        <a href="/" class="back-home">← На главную</a>
-    </div>
+<main>
+  <header class="top">
+    <a class="brand" href="{{ url_for('index') }}">RESTOPARK</a>
+    <nav class="nav" aria-label="Навигация">
+      <a href="{{ url_for('index') }}">← Главная</a>
+      <a href="{{ url_for('menu_page') }}">Меню</a>
+    </nav>
+  </header>
+  <div class="intro">
+    <span class="eyebrow">Пока готовится заказ</span>
+    <h1>Игровая комната</h1>
+    <p>Проверь реакцию, реши головоломку или поставь личный рекорд. Играй без регистрации.</p>
+  </div>
+  <div class="section-heading"><h2>Выбери игру</h2><span class="count">{{ games|length }} игр</span></div>
+  <div class="games-grid">
+    {% for id, game in games.items() %}
+    <a class="game-card" href="{{ url_for(game[0]) }}" aria-label="Играть: {{ game[1] }}">
+      <div class="meta"><span class="icon" aria-hidden="true">{{ game[2] }}</span><span class="tag">{{ game[3] }}</span></div>
+      <h3>{{ game[1] }}</h3>
+      <p class="desc">{{ game[4] }}</p>
+      <span class="play">Играть <span aria-hidden="true">→</span></span>
+    </a>
+    {% endfor %}
+  </div>
+  <footer>Игры не требуют покупки, ставок или платежей. Управление доступно на мобильных устройствах.</footer>
+</main>
 </body>
 </html>
