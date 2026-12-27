@@ -1,3 +1,4 @@
+import hmac
 import os
 from datetime import datetime
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for, flash
@@ -6,6 +7,8 @@ from werkzeug.utils import secure_filename
 from config import Config
 from models import db, Category, MenuItem, Order, OrderItem, GameSession
 
+if os.getenv('RESTOPARK_PRODUCTION','').lower() in ('1','true','yes'):
+    raise RuntimeError('Legacy branch: do not publish. Use the reviewed fix/restaurant-foundation branch.')
 app = Flask(__name__)
 app.config.from_object(Config)
 db.init_app(app)
@@ -161,7 +164,10 @@ def admin_login():
     if request.method == 'POST':
         username = request.form.get('username')
         password = request.form.get('password')
-        if username == app.config['ADMIN_USERNAME'] and password == app.config['ADMIN_PASSWORD']:
+        if (app.config.get('ADMIN_USERNAME') and app.config.get('ADMIN_PASSWORD') and len(app.config['ADMIN_PASSWORD']) >= 12
+            and username is not None and password is not None
+            and hmac.compare_digest(username.encode(), app.config['ADMIN_USERNAME'].encode())
+            and hmac.compare_digest(password.encode(), app.config['ADMIN_PASSWORD'].encode())):
             session['admin_logged_in'] = True
             return redirect(url_for('admin_dashboard'))
         flash('Неверные данные', 'danger')
@@ -376,4 +382,4 @@ def init_db():
     print("Database initialized.")
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(host=os.getenv('BIND_HOST','127.0.0.1'),port=int(os.getenv('PORT','5000')),debug=False)
