@@ -13,6 +13,12 @@ class StockCostLayer(db.Model):
     origin=db.Column(db.String(12),nullable=False)
     source_movement_id=db.Column(db.Integer,db.ForeignKey('stock_movements.id'),index=True)
     source_layer_id=db.Column(db.Integer,db.ForeignKey('stock_cost_layers.id'),index=True)
+    # Receipt origin is copied along transfer chains, never synthesized for
+    # historical layers created before batch tracking.
+    receipt_movement_id=db.Column(db.Integer,db.ForeignKey('stock_movements.id',name='fk_stock_cost_layer_receipt'),index=True)
+    batch_code=db.Column(db.String(80))
+    manufactured_on=db.Column(db.Date)
+    expires_on=db.Column(db.Date)
     original_quantity_base=db.Column(db.BigInteger,nullable=False)
     remaining_quantity_base=db.Column(db.BigInteger,nullable=False)
     original_cost_kopecks=db.Column(db.BigInteger)
@@ -21,6 +27,8 @@ class StockCostLayer(db.Model):
     created_at=db.Column(db.DateTime,nullable=False,default=now)
     __table_args__=(
         db.Index('ix_stock_cost_layers_fifo','warehouse_id','product_id','id'),
+        db.Index('ix_stock_cost_layers_expiry','warehouse_id','product_id','expires_on','id'),
+        db.CheckConstraint('(manufactured_on IS NULL OR expires_on IS NULL OR manufactured_on <= expires_on) AND ((manufactured_on IS NULL AND expires_on IS NULL) OR batch_code IS NOT NULL) AND (batch_code IS NULL OR receipt_movement_id IS NOT NULL)',name='ck_cost_layer_batch_dates'),
         db.CheckConstraint("(origin='opening' AND source_movement_id IS NULL AND source_layer_id IS NULL) OR (origin IN ('receipt','inventory') AND source_movement_id IS NOT NULL AND source_layer_id IS NULL) OR (origin='transfer' AND source_movement_id IS NOT NULL AND source_layer_id IS NOT NULL)",name='ck_cost_layer_origin'),
         db.CheckConstraint('original_quantity_base BETWEEN 1 AND 1000000000000 AND remaining_quantity_base BETWEEN 0 AND original_quantity_base AND revision>=0',name='ck_cost_layer_quantity'),
         db.CheckConstraint('original_cost_kopecks IS NULL OR (original_cost_kopecks BETWEEN 0 AND 9007199254740991 AND remaining_cost_kopecks IS NOT NULL AND remaining_cost_kopecks<=original_cost_kopecks)',name='ck_cost_layer_original'),

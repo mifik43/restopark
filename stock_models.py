@@ -17,6 +17,7 @@ class StockProduct(db.Model):
     name=db.Column(db.String(120),nullable=False)
     base_unit=db.Column(db.String(8),nullable=False)
     minimum_base=db.Column(db.BigInteger,nullable=False,default=0,server_default='0')
+    expiry_required=db.Column(db.Boolean,nullable=False,default=False,server_default=db.false())
     active=db.Column(db.Boolean,nullable=False,default=True)
     revision=db.Column(db.Integer,nullable=False,default=0,server_default='0')
     __table_args__=(db.CheckConstraint("base_unit IN ('kg','l','pcs')",name='ck_stock_product_unit'),
@@ -100,7 +101,15 @@ class StockDocumentLine(db.Model):
     expected_revision=db.Column(db.Integer)
     delta_base=db.Column(db.BigInteger)
     receipt_cost_kopecks=db.Column(db.BigInteger)
-    __table_args__=(db.UniqueConstraint('document_id','product_id',name='uq_stock_document_product'),
+    batch_code=db.Column(db.String(80))
+    manufactured_on=db.Column(db.Date)
+    expires_on=db.Column(db.Date)
+    # An explicit draft selection; the immutable actual allocation has its FK.
+    target_layer_id=db.Column(db.Integer)
+    target_layer_revision=db.Column(db.Integer)
+    __table_args__=(db.Index('uq_stock_document_product_batch','document_id','product_id',db.func.coalesce(batch_code,''),unique=True),
+        db.CheckConstraint('(manufactured_on IS NULL OR expires_on IS NULL OR manufactured_on <= expires_on) AND ((manufactured_on IS NULL AND expires_on IS NULL) OR batch_code IS NOT NULL)',name='ck_stock_line_batch_dates'),
+        db.CheckConstraint('(target_layer_id IS NULL AND target_layer_revision IS NULL) OR (target_layer_id IS NOT NULL AND target_layer_id > 0 AND target_layer_revision IS NOT NULL AND target_layer_revision >= 0 AND batch_code IS NULL AND manufactured_on IS NULL AND expires_on IS NULL)',name='ck_stock_line_batch_target'),
         db.CheckConstraint("base_unit IN ('kg','l','pcs') AND input_unit IN ('kg','g','l','ml','pcs')",name='ck_stock_line_unit'),
         db.CheckConstraint('quantity_base BETWEEN 0 AND 1000000000000 AND (expected_base IS NULL OR expected_base BETWEEN 0 AND 1000000000000) AND (expected_revision IS NULL OR expected_revision >= 0) AND (receipt_cost_kopecks IS NULL OR receipt_cost_kopecks BETWEEN 0 AND 1000000000000)',name='ck_stock_line_limits'),
         db.CheckConstraint('(expected_base IS NULL AND expected_revision IS NULL) OR (expected_base IS NOT NULL AND expected_revision IS NOT NULL)',name='ck_stock_line_baseline'),

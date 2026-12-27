@@ -23,6 +23,7 @@ class Config:
     # Production guest ordering is scoped to an active table visit.
     ALLOW_UNASSIGNED_GUEST_ORDERS = env_flag('ALLOW_UNASSIGNED_GUEST_ORDERS', False)
     PUBLIC_BASE_URL = os.getenv('PUBLIC_BASE_URL', '')
+    RESTAURANT_TIMEZONE = os.getenv('RESTAURANT_TIMEZONE', 'Europe/Moscow')
     # Optional one-time bootstrap, never a compiled-in username/password.
     ADMIN_USERNAME = os.getenv('ADMIN_USERNAME')
     ADMIN_PASSWORD = os.getenv('ADMIN_PASSWORD')

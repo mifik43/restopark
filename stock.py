@@ -10,14 +10,18 @@ import json
 import re
 import uuid
 from decimal import Decimal
+from datetime import date
 
 from flask import Blueprint, jsonify, render_template, request, send_file
+from sqlalchemy import case,func
 from sqlalchemy.exc import IntegrityError
 
 from models import db, utc_iso
 from pos import valid_id, text_value, now_utc
 from staff import current_staff, staff_required
 from cost_engine import CostError, apply_valuation, movement_cost_fields
+from cost_models import StockCostLayer, StockCostAllocation
+from batch_policy import business_date
 from stock_models import (StockProduct, StockWarehouse, StockSupplier, StockBalance,
     StockDocument, StockDocumentLine, StockMovement, StockOperation)
 
@@ -93,7 +97,7 @@ def receipt_cost(value):
 
 def product_dict(p):
     return dict(id=p.id,sku=p.sku,name=p.name,base_unit=p.base_unit,active=p.active,revision=p.revision,
-        minimum_quantity=display(p.base_unit,p.minimum_base),units=[dict(code=code,label=UNIT_LABELS[code]) for code in UNIT_FACTORS[p.base_unit]])
+        expiry_required=p.expiry_required,minimum_quantity=display(p.base_unit,p.minimum_base),units=[dict(code=code,label=UNIT_LABELS[code]) for code in UNIT_FACTORS[p.base_unit]])
 
 
 def master_dict(p):return dict(id=p.id,name=p.name,active=p.active,revision=p.revision)
@@ -127,7 +131,11 @@ def product_values(data):
     sku,key=text_value(data,'sku',40);name=printable(data.get('name'),120);base=data.get('base_unit')
     if not isinstance(base,str) or base not in UNIT_FACTORS:raise StockError('Выберите базовую единицу кг, л или шт.')
     minimum,_=quantity(base,base,data.get('minimum_quantity','0'),True)
-    return dict(sku=sku,sku_key=key,name=name,base_unit=base,minimum_base=minimum)
+    values=dict(sku=sku,sku_key=key,name=name,base_unit=base,minimum_base=minimum)
+    if 'expiry_required' in data:
+        if type(data['expiry_required']) is not bool:raise StockError('Укажите обязательность срока годности')
+        values['expiry_required']=data['expiry_required']
+    return values
 
 
 @bp.post('/api/stock/products')
@@ -226,13 +234,27 @@ def balance_rows(warehouse_id=None):
     products=StockProduct.query.filter_by(active=True).order_by(StockProduct.name,StockProduct.sku).all()
     if not warehouses or not products:return []
     existing={(b.warehouse_id,b.product_id):b for b in StockBalance.query.filter(StockBalance.warehouse_id.in_([w.id for w in warehouses])).all()}
+    today=business_date()
+    # Quantities are exact integer ticks and a discrepancy is not advertised
+    # as a usable zero. The older aggregate balance is retained separately.
+    layer_stats={(w,p):(int(total),int(expired),int(unknown)) for w,p,total,expired,unknown in
+        db.session.query(StockCostLayer.warehouse_id,StockCostLayer.product_id,
+            func.sum(StockCostLayer.remaining_quantity_base),
+            func.sum(case((StockCostLayer.expires_on<today,StockCostLayer.remaining_quantity_base),else_=0)),
+            func.sum(case((StockCostLayer.expires_on.is_(None),StockCostLayer.remaining_quantity_base),else_=0)))
+        .filter(StockCostLayer.warehouse_id.in_([w.id for w in warehouses]),StockCostLayer.remaining_quantity_base>0)
+        .group_by(StockCostLayer.warehouse_id,StockCostLayer.product_id)}
     result=[]
     for w in warehouses:
         for p in products:
             b=existing.get((w.id,p.id));q=b.quantity_base if b else 0
+            total,expired,unknown=layer_stats.get((w.id,p.id),(0,0,0))
+            usable_qty=q-expired-(unknown if p.expiry_required else 0) if total==q else None
             result.append(dict(warehouse_id=w.id,warehouse_name=w.name,product_id=p.id,sku=p.sku,name=p.name,
                 base_unit=p.base_unit,quantity=display(p.base_unit,q),revision=b.revision if b else 0,
-                minimum_quantity=display(p.base_unit,p.minimum_base),low_stock=bool(w.active and q<p.minimum_base)))
+                minimum_quantity=display(p.base_unit,p.minimum_base),low_stock=bool(w.active and (q<p.minimum_base or usable_qty is not None and usable_qty<p.minimum_base)),
+                usable_quantity=display(p.base_unit,usable_qty),expired_quantity=display(p.base_unit,expired),
+                unknown_expiry_quantity=display(p.base_unit,unknown),expiry_required=p.expiry_required,batches_consistent=total==q))
     return result
 
 
@@ -252,16 +274,18 @@ def safe_text(value):
 def balance_export():
     try:rows=balance_rows(optional_id('warehouse_id'))
     except StockError as exc:return error(str(exc),exc.status)
-    buf=io.StringIO();writer=csv.writer(buf);writer.writerow(['Склад','Артикул','Номенклатура','Ед.','Остаток','Минимум','Ниже минимума'])
+    buf=io.StringIO();writer=csv.writer(buf);writer.writerow(['Склад','Артикул','Номенклатура','Ед.','Остаток','Минимум','Ниже минимума','Пригодно','Просрочено','Без срока','Партии совпадают'])
     for row in rows:
-        writer.writerow([safe_text(row['warehouse_name']),safe_text(row['sku']),safe_text(row['name']),UNIT_LABELS[row['base_unit']],row['quantity'],row['minimum_quantity'],'Да' if row['low_stock'] else 'Нет'])
+        writer.writerow([safe_text(row['warehouse_name']),safe_text(row['sku']),safe_text(row['name']),UNIT_LABELS[row['base_unit']],row['quantity'],row['minimum_quantity'],'Да' if row['low_stock'] else 'Нет',row['usable_quantity'],row['expired_quantity'],row['unknown_expiry_quantity'],'Да' if row['batches_consistent'] else 'Нет'])
     return send_file(io.BytesIO(buf.getvalue().encode('utf-8-sig')),mimetype='text/csv',as_attachment=True,download_name='stock_balances.csv')
 
 
 def line_dict(line):
     return dict(id=line.id,product_id=line.product_id,sku=line.sku,name=line.name,base_unit=line.base_unit,unit=line.input_unit,
         quantity=line.input_quantity,quantity_base=display(line.base_unit,line.quantity_base),expected_quantity=display(line.base_unit,line.expected_base),
-        expected_revision=line.expected_revision,delta_quantity=display(line.base_unit,line.delta_base),receipt_cost_kopecks=line.receipt_cost_kopecks)
+        expected_revision=line.expected_revision,delta_quantity=display(line.base_unit,line.delta_base),receipt_cost_kopecks=line.receipt_cost_kopecks,
+        batch_code=line.batch_code,manufactured_on=line.manufactured_on.isoformat() if line.manufactured_on else None,
+        expires_on=line.expires_on.isoformat() if line.expires_on else None,target_layer_id=line.target_layer_id,target_layer_revision=line.target_layer_revision)
 
 
 def document_dict(doc,include_lines=False):
@@ -293,7 +317,46 @@ def documents():
 def document_detail(ident):
     doc=db.session.get(StockDocument,ident) if valid_id(ident) else None
     if not doc:return error('Документ не найден',404)
-    return jsonify(document=document_dict(doc,True),operations=[op.to_dict() for op in StockOperation.query.filter_by(document_id=ident).order_by(StockOperation.id.desc())],valuation_movements=[movement_dict(m) for m in StockMovement.query.filter_by(document_id=ident).order_by(StockMovement.id)])
+    allocations=db.session.query(StockCostAllocation,StockCostLayer,StockMovement).join(
+        StockCostLayer,StockCostLayer.id==StockCostAllocation.layer_id).join(StockMovement,StockMovement.id==StockCostAllocation.movement_id).filter(
+        StockMovement.document_id==ident).order_by(StockMovement.id,StockCostAllocation.id).limit(501).all()
+    arrivals=db.session.query(StockCostLayer,StockMovement).join(StockMovement,StockMovement.id==StockCostLayer.source_movement_id).filter(
+        StockMovement.document_id==ident).order_by(StockMovement.id,StockCostLayer.id).limit(501).all()
+    def lot_row(layer,movement,ticks,direction):
+        return dict(layer_id=layer.id,product=movement.name,warehouse=movement.warehouse_name,quantity=display(movement.base_unit,ticks),
+            unit=movement.base_unit,batch_code=layer.batch_code,expires_on=layer.expires_on.isoformat() if layer.expires_on else None,
+            direction=direction)
+    history=[lot_row(layer,movement,a.quantity_base,'out') for a,layer,movement in allocations[:500]]
+    history.extend(lot_row(layer,movement,layer.original_quantity_base,'in') for layer,movement in arrivals[:500])
+    return jsonify(batch_movements=history,batch_movements_truncated=len(allocations)>500 or len(arrivals)>500,
+        document=document_dict(doc,True),operations=[op.to_dict() for op in StockOperation.query.filter_by(document_id=ident).order_by(StockOperation.id.desc())],valuation_movements=[movement_dict(m) for m in StockMovement.query.filter_by(document_id=ident).order_by(StockMovement.id)])
+
+
+def lot_date(value):
+    if value is None or value=='':return None
+    if not isinstance(value,str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}',value):
+        raise StockError('Дата партии должна иметь формат ГГГГ-ММ-ДД')
+    try:return date.fromisoformat(value)
+    except ValueError as exc:raise StockError('Некорректная дата партии') from exc
+
+
+def validate_lot(product,kind,code,manufactured,expiry,today):
+    if kind=='receipt':
+        if product.expiry_required and (not code or expiry is None):
+            raise StockError(f'Для товара «{product.name}» обязательны номер партии и срок годности')
+        if (manufactured is not None and manufactured>today
+                or manufactured is not None and expiry is not None and manufactured>expiry):
+            raise StockError('Дата производства не может быть будущей или позже окончания срока годности')
+        if (manufactured is not None or expiry is not None) and not code:
+            raise StockError('Для дат укажите номер партии')
+
+
+def validate_target_layer(warehouse_id,product_id,ticks,ident,revision):
+    if ident is None:return
+    layer=db.session.get(StockCostLayer,ident,populate_existing=True)
+    if (layer is None or layer.warehouse_id!=warehouse_id or layer.product_id!=product_id
+            or layer.revision!=revision or layer.remaining_quantity_base<ticks):
+        raise StockError('Партия или её остаток изменились. Обновите список партий.',409)
 
 
 def parse_document(data):
@@ -310,21 +373,42 @@ def parse_document(data):
     reference=printable('' if data.get('reference') is None else data['reference'],120,False)
     lines=data.get('lines')
     if not isinstance(lines,list) or not 1<=len(lines)<=100:raise StockError('Документ должен содержать от 1 до 100 позиций')
-    result=[];seen=set()
+    result=[];seen=set();product_codes={}
     for line in lines:
-        if not isinstance(line,dict) or not valid_id(line.get('product_id')) or line['product_id'] in seen:
-            raise StockError('Позиции должны иметь уникальные товары')
-        seen.add(line['product_id']);unit=line.get('unit')
+        if not isinstance(line,dict) or not valid_id(line.get('product_id')):
+            raise StockError('Укажите товар')
+        pid=line['product_id'];unit=line.get('unit')
+        code=printable('' if line.get('batch_code') is None else line['batch_code'],80,False) or None
+        manufactured=lot_date(line.get('manufactured_on'));expiry=lot_date(line.get('expires_on'))
+        target_layer=line.get('target_layer_id');target_revision=line.get('target_layer_revision')
+        if kind!='receipt' and (code or manufactured or expiry):raise StockError('Реквизиты партии указываются только при приходе')
+        if target_layer is not None or target_revision is not None:
+            if kind!='writeoff' or not valid_id(target_layer) or not integer(target_revision):
+                raise StockError('Укажите конкретную партию и актуальную версию только при списании')
+        if (manufactured or expiry) and not code:raise StockError('Для дат укажите номер партии')
+        if manufactured and expiry and manufactured>expiry:raise StockError('Дата производства позже срока годности')
+        # Multiple lines of the same product are allowed at receipt only for
+        # explicitly different batches. Untagged duplicates remain invalid.
+        key=(pid,code.casefold() if code else None)
+        if key in seen or (pid in product_codes and (kind!='receipt' or not code or None in product_codes[pid])):
+            raise StockError('Повтор товара допустим только в приходе с разными номерами партий')
+        seen.add(key);product_codes.setdefault(pid,set()).add(key[1])
         if not isinstance(unit,str) or unit not in UNIT_LABELS:raise StockError('Выберите единицу измерения')
         _,value=decimal_string(line.get('quantity'))
         cost=receipt_cost(line.get('receipt_cost'))
         if kind!='receipt' and cost is not None:raise StockError('Стоимость строки указывается только в приходе')
         item=dict(product_id=line['product_id'],unit=unit,quantity=value,receipt_cost_kopecks=cost)
+        # Do not change the digest of a pre-upgrade idempotent request that
+        # did not carry any new metadata.
+        if code:item['batch_code']=code
+        if manufactured:item['manufactured_on']=manufactured.isoformat()
+        if expiry:item['expires_on']=expiry.isoformat()
+        if target_layer is not None:item.update(target_layer_id=target_layer,target_layer_revision=target_revision)
         if kind=='inventory':
             if not integer(line.get('expected_revision')):raise StockError('Обновите остаток перед инвентаризацией')
             item['expected_revision']=line['expected_revision']
         result.append(item)
-    return dict(type=kind,from_warehouse_id=source,to_warehouse_id=target,supplier_id=supplier,reference=reference,lines=sorted(result,key=lambda l:l['product_id']))
+    return dict(type=kind,from_warehouse_id=source,to_warehouse_id=target,supplier_id=supplier,reference=reference,lines=sorted(result,key=lambda l:(l['product_id'],l.get('batch_code','').casefold())))
 
 
 def parse_operation(kind,ident):
@@ -356,7 +440,7 @@ def lock_refs(source,target,supplier,product_ids):
     # a balance row and serializes inventory baselines with its first receipt.
     warehouses={i:lock(StockWarehouse,i) for i in sorted({i for i in (source,target) if i is not None})}
     if any(w is None or not w.active for w in warehouses.values()):raise StockError('Склад отключён или не найден',409)
-    products={i:lock(StockProduct,i) for i in sorted(product_ids)}
+    products={i:lock(StockProduct,i) for i in sorted(set(product_ids))}
     if any(p is None or not p.active for p in products.values()):raise StockError('Товар отключён или не найден',409)
     sup=lock(StockSupplier,supplier) if supplier is not None else None
     if supplier is not None and (not sup or not sup.active):raise StockError('Поставщик отключён или не найден',409)
@@ -378,8 +462,12 @@ def draft_values(payload):
         if kind=='inventory':
             _,baseline,revision=balance_state(target,p.id)
             if revision!=item['expected_revision']:raise StockError(f'Остаток «{p.name}» изменился. Обновите данные и пересчитайте товар.',409)
+        code=item.get('batch_code');manufactured=lot_date(item.get('manufactured_on'));expiry=lot_date(item.get('expires_on'))
+        validate_lot(p,kind,code,manufactured,expiry,business_date())
+        validate_target_layer(source,p.id,ticks,item.get('target_layer_id'),item.get('target_layer_revision'))
         lines.append(StockDocumentLine(product_id=p.id,sku=p.sku,name=p.name,base_unit=p.base_unit,input_unit=item['unit'],input_quantity=canonical,
-            quantity_base=ticks,expected_base=baseline,expected_revision=revision,receipt_cost_kopecks=item['receipt_cost_kopecks']))
+            quantity_base=ticks,expected_base=baseline,expected_revision=revision,receipt_cost_kopecks=item['receipt_cost_kopecks'],
+            batch_code=code,manufactured_on=manufactured,expires_on=expiry,target_layer_id=item.get('target_layer_id'),target_layer_revision=item.get('target_layer_revision')))
     values=dict(doc_type=kind,from_warehouse_id=source,from_warehouse_name=warehouses[source].name if source else None,
         to_warehouse_id=target,to_warehouse_name=warehouses[target].name if target else None,supplier_id=supplier,supplier_name=sup.name if sup else None,
         reason=payload['reason'],reference=payload['reference'])
@@ -430,6 +518,8 @@ def post_document(doc,who):
     for line in doc.lines:
         if line.base_unit!=products[line.product_id].base_unit:raise StockError('Единица товара изменилась. Требуется сверка.',409)
         qty=line.quantity_base
+        validate_lot(products[line.product_id],kind,line.batch_code,line.manufactured_on,line.expires_on,business_date(when))
+        validate_target_layer(doc.from_warehouse_id,line.product_id,qty,line.target_layer_id,line.target_layer_revision)
         if kind=='inventory':
             _,current,revision=balance_state(doc.to_warehouse_id,line.product_id)
             if revision!=line.expected_revision or current!=line.expected_base:

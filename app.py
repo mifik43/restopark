@@ -22,6 +22,7 @@ from kds import init_kds, change_status, resolve_modifiers
 from bills import init_bills, lock_order, integer as financial_integer
 from cash import init_cash, attach_sale, CashError, open_shift_summaries
 from stock import init_stock
+from batch_routes import init_batches
 from recipes import init_recipes, recipe_plan, assign_snapshot
 from costs import init_costs
 CAMERAS = []
@@ -39,6 +40,9 @@ from printer import print_receipt, print_kitchen_order
 
 app = Flask(__name__)
 app.config.from_object(Config)
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+try: ZoneInfo(app.config['RESTAURANT_TIMEZONE'])
+except ZoneInfoNotFoundError as exc: raise RuntimeError('Некорректная RESTAURANT_TIMEZONE; укажите часовой пояс IANA') from exc
 db.init_app(app)
 migrate = Migrate(app, db)
 csrf = CSRFProtect(app)
@@ -909,6 +913,7 @@ init_kds(app)
 init_bills(app,generate_order_number)
 init_cash(app)
 init_stock(app)
+init_batches(app)
 init_recipes(app)
 init_costs(app)
 

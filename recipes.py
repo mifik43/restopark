@@ -18,7 +18,7 @@ from stock import (StockError, MAX_INT, MAX_BASE, UNIT_LABELS, integer, printabl
     quantity, display, product_dict, master_dict, lock, lock_refs, balance_state, apply_delta, document_dict)
 from stock_models import StockWarehouse, StockProduct, StockDocument, StockDocumentLine, StockOperation
 from recipe_models import RecipeVersion, RecipeCoveredOption, RecipeIngredient, OrderItemRecipeIngredient, RecipeConsumption, RecipeOperation
-from cost_engine import split_food_cost
+from cost_engine import split_food_cost, available_for_use, CostError
 from cost_models import MAX_SAFE
 
 bp=Blueprint('recipes',__name__)
@@ -330,6 +330,10 @@ def consume_before_start(order,items,who,when):
         _,on_hand,_=balance_state(wid,pid);base=products[pid].base_unit
         if required>on_hand:
             raise StockError(f'Недостаточный остаток: {product_names[pid]}, {warehouse_names[wid]}. Нужно {display(base,required)} {UNIT_LABELS[base]}, есть {display(base,on_hand)}. Приготовление не начато.',409)
+        try:available=available_for_use(wid,pid,on_hand,when,products[pid].expiry_required)
+        except CostError as exc:raise StockError(str(exc),409) from exc
+        if required>available:
+            raise StockError(f'Недостаточно пригодного остатка: {product_names[pid]}, {warehouse_names[wid]}. Просроченные партии и партии без обязательного срока исключены. Приготовление не начато.',409)
     for item in planned:
         recipe=recipe_by_item[item.id]
         doc=StockDocument(number='AUTO-'+uuid.uuid4().hex[:12].upper(),doc_type='writeoff',origin='recipe',status='posted',
