@@ -27,6 +27,7 @@ from recipes import init_recipes, recipe_plan, assign_snapshot
 from costs import init_costs
 from production import init_production
 from purchases import init_purchases
+from planning import init_planning
 CAMERAS = []
 if os.getenv('DISABLE_CAMERAS','').lower() not in ('1','true','yes'):
     try:
@@ -55,7 +56,7 @@ if not os.environ.get('SECRET_KEY'):
 
 @app.after_request
 def response_security(response):
-    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/costs','/production','/purchases','/table/join')) or request.path == '/menu':
+    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/costs','/production','/purchases','/planning','/table/join')) or request.path == '/menu':
         response.headers['Cache-Control'] = 'no-store'
     if request.path.startswith(('/table/join','/api/table/join','/pos','/api/pos')):
         response.headers['X-Robots-Tag']='noindex, nofollow'
@@ -1015,6 +1016,7 @@ init_recipes(app)
 init_costs(app)
 init_production(app)
 init_purchases(app)
+init_planning(app)
 
 if __name__ == '__main__':
     app.run(debug=False, host=os.getenv('BIND_HOST', '127.0.0.1'), port=int(os.getenv('PORT','5000')))

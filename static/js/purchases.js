@@ -54,4 +54,21 @@ document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showTab(b.datas
 if(manager){$('newOrder').onclick=()=>startDraft();$('newFromNeeds').onclick=()=>startDraft(null,true);$('cancelDraft').onclick=()=>{editing=null;$('orderForm').hidden=true;};$('addDraftLine').onclick=()=>{if(draftLines.length<100){draftLines.push({product_id:null,quantity:'',cost:''});renderDraft();}};$('orderForm').onsubmit=e=>{e.preventDefault();try{if(!editing)return;const data={warehouse_id:Number($('draftWarehouse').value),supplier_id:Number($('draftSupplier').value),due_on:$('draftDue').value,reason:$('draftReason').value,lines:draftLines.map(l=>({product_id:l.product_id,quantity:numeric(l.quantity),planned_cost:optionalCost(l.cost)}))};if(editing.id)data.revision=editing.revision;submit('/api/purchases/orders'+(editing.id?'/'+editing.id+'/edit':''),data);}catch(e){$('error').textContent=e.message;}};}
 $('cancelReceive').onclick=()=>{receiving=false;$('receiveForm').hidden=true;};$('addReceiptLine').onclick=()=>{if(receiptLines.length<100){receiptLines.push(blank());renderReceipt();}};$('fillRemaining').onclick=()=>{if(receiptLines.some(x=>x.product_id||x.quantity)&&!confirm('Заменить введённые строки остатками заказа?'))return;receiptLines=detail.order.lines.filter(l=>Number(l.remaining)>0).map(l=>({...blank(),product_id:l.product_id,unit:l.unit,quantity:l.remaining}));renderReceipt();};
 $('receiveForm').onsubmit=e=>{e.preventDefault();try{if(!receiving)return;const o=detail.order,data={revision:o.revision,reference:$('invoice').value,reason:$('receiptReason').value,lines:receiptLines.map(l=>({product_id:l.product_id,unit:l.unit,quantity:numeric(l.quantity),receipt_cost:optionalCost(l.cost),batch_code:l.batch,manufactured_on:l.made,expires_on:l.expiry}))};if(confirm('Провести фактическую поставку? Остатки увеличатся, документ станет неизменяемым.'))submit('/api/purchases/orders/'+o.id+'/receive',data);}catch(e){$('error').textContent=e.message;}};
-renderPending();run(async()=>{await loadCatalog();await loadNeeds();await loadOrders(true);const id=new URLSearchParams(location.search).get('order_id');if(id&&/^[1-9]\d{0,9}$/.test(id))await openOrder(Number(id));if(pending)showTab('orders');});
+// Forecast handoff only fills an unsaved draft. Quantities are recalculated
+// server-side from current data; the GET URL contains identifiers, not prices
+// or quantities. The regular draft endpoint still validates every line.
+async function draftFromForecast(params){
+ const wh=params.get('warehouse_id'),history=params.get('forecast_history'),horizon=params.get('forecast_horizon'),raw=params.getAll('forecast_product');
+ if(!manager||pending||!history||!horizon)return;
+ if(!catalog.warehouses.some(w=>w.active&&String(w.id)===wh)||!raw.length||raw.length>100||new Set(raw).size!==raw.length||raw.some(id=>!(/^[1-9]\d{0,9}$/.test(id))))throw new Error('Выберите от 1 до 100 товаров в актуальном прогнозе.');
+ const d=await api('/api/planning/forecast?'+new URLSearchParams({warehouse_id:wh,history,horizon}));
+ const selected=d.rows.filter(r=>raw.includes(String(r.product_id))&&r.draftable&&product(r.product_id)?.active);
+ if(selected.length!==raw.length)throw new Error('Потребность изменилась. Вернитесь к прогнозу и заново выберите товары.');
+ startDraft();$('draftWarehouse').value=wh;
+ $('draftReason').value='Прогноз по выдачам '+d.start+' – '+d.history_end+'; горизонт до '+d.horizon_end;
+ draftLines=selected.map(r=>({product_id:r.product_id,quantity:r.suggestion,cost:''}));renderDraft();
+ $('message').textContent='Прогноз пересчитан. Черновик не сохранён. Проверьте количества, поставщика и сроки.'+(d.exclusions.length||d.unseen.length?' Покрытие истории неполное: проверьте исключения в прогнозе.':'');
+ $('orderForm').scrollIntoView({block:'start'});
+}
+renderPending();run(async()=>{await loadCatalog();const params=new URLSearchParams(location.search),wh=params.get('warehouse_id');if(catalog.warehouses.some(w=>w.active&&String(w.id)===wh))$('needsWarehouse').value=wh;
+ await loadNeeds();await loadOrders(true);const id=params.get('order_id');if(id&&/^[1-9]\d{0,9}$/.test(id))await openOrder(Number(id));else if(!pending)await draftFromForecast(params);if(pending)showTab('orders');});

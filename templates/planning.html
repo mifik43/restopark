@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RESTOPARK · Планирование</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/planning.css') }}">
+</head><body>
+{% macro money(value) %}{{ value|replace('.',',') ~ ' ₽' if value is not none else 'Неизвестно' }}{% endmacro %}
+{% macro qty(row,key) %}{{ row[key]|replace('.',',') ~ ' ' ~ {'kg':'кг','l':'л','pcs':'шт.'}[row.unit] if row[key] is not none else 'Нужна сверка' }}{% endmacro %}
+<header><div class="brand">RESTOPARK · УПРАВЛЕНИЕ</div><h1>Планирование меню и закупок</h1>
+<nav aria-label="Рабочие разделы"><a href="/costs">Фактическая себестоимость</a><a href="/purchases">Закупки</a><a href="/recipes">Техкарты</a><a href="/stock">Склад</a><span>{{ current_staff().username }}</span></nav></header>
+<main><nav class="tabs" aria-label="Планирование">
+<a href="{{ url_for('planning.page',tab='cost') }}" {% if tab=='cost' %}aria-current="page"{% endif %}>Плановый Food Cost</a>
+<a href="{{ url_for('planning.page',tab='forecast') }}" {% if tab=='forecast' %}aria-current="page"{% endif %}>Прогноз закупок</a>
+</nav>
+{% if tab=='cost' %}
+<article><h2>Плановая себестоимость меню</h2>
+<p class="notice">Оценка на {{ data.today }} по брутто текущей утверждённой техкарты и средневзвешенной стоимости <strong>пригодных остатков</strong> её склада. Это не фактическая стоимость списания, не проверка наличия нужного количества и не цена будущей закупки. Без согласованного количества и полной оценки пригодного остатка ингредиента стоимость неизвестна. Маржа здесь — цена меню минус оценка продуктов, без скидок, зарплат, налогов и других расходов.</p>
+<form class="filter" method="get"><input type="hidden" name="tab" value="cost"><label>Поиск блюда<input name="q" maxlength="100" value="{{ search }}" placeholder="Название"></label><button class="primary" type="submit">Найти</button></form>
+<div class="scroll"><table><thead><tr><th>Блюдо / техкарта</th><th>Цена</th><th>Оценка продуктов</th><th>Маржа по продуктам</th><th>Food Cost</th></tr></thead><tbody>
+{% for row in data.rows %}
+<tr class="dish-row"><td><strong>{{ row.name }}</strong>{% if not row.available %}<span class="tag warn">Недоступно</span>{% endif %}
+{% if row.version %}<div class="small">{{ row.warehouse }} · версия {{ row.version }}</div>{% endif %}
+{% if row.required %}<div class="small">Основной состав без обязательных вариантов — не самостоятельная продажа.</div>{% endif %}
+{% if row.issue %}<div class="warning">{{ row.issue }}</div>{% endif %}
+{% if row.missing %}<div class="small">Нет полной оценки: {{ row.missing|join(', ') }}</div>{% endif %}
+{% if row.version and not row.coverage_current %}<div class="small">Состав вариантов требует сверки.</div>{% endif %}
+{% if row.options %}<details><summary>Модификаторы ({{ row.options|length }}) · отдельные надбавки</summary>
+{% for opt in row.options %}<div class="option"><strong>{{ opt.group }}: {{ opt.name }}</strong><div>Цена +{{ money(opt.price) }} · себестоимость +{{ money(opt.cost) }} · разница {{ money(opt.margin) }}</div>
+{% if opt.issue %}<div class="small">{{ opt.issue }}</div>{% endif %}{% if opt.missing %}<div class="small">Нет оценки: {{ opt.missing|join(', ') }}</div>{% endif %}</div>{% endfor %}</details>{% endif %}
+</td><td>{{ money(row.base.price) }}</td><td>{{ money(row.base.cost) }}</td><td>{{ money(row.base.margin) }}</td><td>{{ row.base.food_cost_pct|replace('.',',') ~ '%' if row.base.food_cost_pct is not none else '—' }}</td></tr>
+{% else %}<tr><td colspan="5">Блюда не найдены.</td></tr>{% endfor %}
+</tbody></table></div>
+<nav class="paging" aria-label="Страницы">{% if page_no>1 %}<a href="{{ url_for('planning.page',tab='cost',q=search,page=page_no-1) }}">← Предыдущая</a>{% endif %}<span>Страница {{ page_no }}</span>{% if data.has_more %}<a href="{{ url_for('planning.page',tab='cost',q=search,page=page_no+1) }}">Следующая →</a>{% endif %}</nav></article>
+{% else %}
+<article><h2>Прогноз потребности по выданным блюдам</h2>
+<p class="notice">Сценарий по среднему числу фактически выданных порций за полные календарные дни, включая неоплаченные. Применяется текущий состав меню и фактически выбранные ранее варианты. Это не отчёт о продажах или резервирование. Рекомендуемое количество = прогноз брутто + минимальный остаток − запас, годный до конца горизонта − ещё не принятые утверждённые поставки в пределах горизонта, не меньше нуля.</p>
+<form method="get" class="filter"><input type="hidden" name="tab" value="forecast">
+<label>Склад<select name="warehouse_id" required><option value="">Выберите склад</option>{% for w in warehouses %}<option value="{{ w.id }}" {% if wh==w.id %}selected{% endif %}>{{ w.name }}</option>{% endfor %}</select></label>
+<label>История, дней<input type="number" name="history" min="7" max="90" value="{{ history }}" required></label>
+<label>Горизонт, дней<input type="number" name="horizon" min="1" max="30" value="{{ horizon }}" required></label>
+<button type="submit" class="primary">Рассчитать прогноз</button></form>
+{% if data %}
+<div class="metrics"><div><span>Выдано по всем складам</span><strong>{{ data.observed_portions }}</strong></div><div><span>Учтено текущими техкартами</span><strong>{{ data.modeled_portions }}</strong></div><div><span>Порции для выбранного склада</span><strong>{{ data.warehouse_portions }}</strong></div></div>
+<p class="small">История: {{ data.start }} – {{ data.history_end }}. Горизонт: {{ data.horizon_start }} – {{ data.horizon_end }}. Дата по часовому поясу ресторана. Дней с выдачами: {{ data.days_with_servings }} из {{ data.history_days }}. Дни без зафиксированных выдач входят в среднее; проверьте, что период репрезентативен. Позиции без даты выдачи, незавершённые и отменённые не входят.</p>
+{% if not data.observed_portions %}<p class="warning" role="status">Нет выдач за период. Прогноз по истории невозможен. Используйте обычную потребность по минимуму в закупках.</p>{% endif %}
+{% if data.exclusions or data.unseen %}
+<details class="warning" open><summary>Неполное покрытие: проверьте исключения перед закупкой</summary>
+{% if data.exclusions %}<ul>{% for row in data.exclusions %}<li>{{ row.name }}: {{ row.portions }} · {{ row.reason }}</li>{% endfor %}</ul>{% endif %}
+{% if data.unseen %}<p>Доступные блюда без истории: {{ data.unseen|join(', ') }}. Их будущий спрос не оценен.</p>{% endif %}</details>{% endif %}
+<p class="small">Поставки с просроченной датой и после горизонта не вычитаются. Годный сегодня, но истекающий внутри горизонта запас показан отдельно: консервативная оценка может завышать закупку. Срок и факт поставки не гарантированы. Неучтённые варианты, новые блюда, сезонность, отходы и изменение спроса требуют ручной корректировки. Полуфабрикаты считаются как складские продукты, без повторного разложения на сырьё.</p>
+{% if data.rows %}<div class="toolbar"><a class="download" href="{{ url_for('planning.forecast_csv',warehouse_id=wh,history=history,horizon=horizon) }}">Скачать CSV</a><a href="{{ url_for('purchases.page',warehouse_id=wh) }}">Перейти к заказам поставщикам</a></div>
+<form method="get" action="/purchases">
+<input type="hidden" name="warehouse_id" value="{{ wh }}"><input type="hidden" name="forecast_history" value="{{ history }}"><input type="hidden" name="forecast_horizon" value="{{ horizon }}">
+<div class="scroll"><table><thead><tr><th>Выбрать</th><th>Товар</th><th>Прогноз расхода</th><th>Минимум</th><th>Пригодно сегодня / до конца</th><th>Поставка в горизонте / опоздала / позже</th><th>Расчётная потребность</th></tr></thead><tbody>
+{% for row in data.rows %}<tr class="forecast-row"><td><input type="checkbox" class="select-product" name="forecast_product" value="{{ row.product_id }}" aria-label="Выбрать {{ row.name }}" {% if not row.draftable %}disabled{% endif %}></td><td><strong>{{ row.name }}</strong><div class="small">{{ row.sku }}</div></td><td>{{ qty(row,'demand') }}</td><td>{{ qty(row,'minimum') }}</td><td>{{ qty(row,'usable') }} / {{ qty(row,'durable') }}</td><td>{{ qty(row,'inbound') }} / {{ qty(row,'overdue') }} / {{ qty(row,'after_horizon') }}</td><td><strong>{{ qty(row,'suggestion') }}</strong>{% if row.suggestion is not none and row.suggestion!='0' and not row.draftable %}<div class="small">Превышен лимит строки заказа; разделите количество вручную.</div>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<p class="small">Выберите до 100 товаров одного будущего заказа. При переходе прогноз пересчитывается; проверьте исключения, количество, поставщика и сроки. Черновик будет записан только после отдельного сохранения.</p>
+<div class="toolbar"><button class="primary" type="submit">Подготовить черновик по выбранным</button></div></form>
+{% else %}<p>Для выбранного склада нет учтённых норм расхода за этот период.</p>{% endif %}
+{% endif %}
+</article>{% endif %}
+</main></body></html>
