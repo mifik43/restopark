@@ -12,7 +12,7 @@
 <div class="row mb-3">
     <div class="col-auto">
         <form class="d-flex">
-            <select name="city" class="form-select" onchange="this.form.submit()">
+            <select name="city" class="form-select" data-auto-submit="true">
                 <option value="">Все города</option>
                 {% for city in cities %}
                     <option value="{{ city.id }}" {% if selected_city == city.id %}selected{% endif %}>
@@ -45,7 +45,7 @@
                 <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editCameraModal{{ cam.id }}" title="Редактировать">
                     <i class="bi bi-pencil"></i>
                 </button>
-                <a href="{{ url_for('admin_camera_delete', id=cam.id) }}" class="btn btn-sm btn-outline-danger" onclick="return confirm('Удалить камеру?')" title="Удалить">
+                <a href="{{ url_for('admin_camera_delete', id=cam.id) }}" class="btn btn-sm btn-outline-danger" data-confirm-click="Удалить камеру?" title="Удалить">
                     <i class="bi bi-trash"></i>
                 </a>
             </td>

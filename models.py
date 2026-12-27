@@ -69,8 +69,8 @@ class MenuItem(db.Model):
     order = db.Column(db.Integer, default=0)
     category_id = db.Column(db.Integer, db.ForeignKey('categories.id'), nullable=False)
     estimated_time = db.Column(db.Integer, default=15)
-    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
-    updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), onupdate=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     def to_dict(self):
         return {
@@ -145,8 +145,8 @@ class Order(db.Model):
     visit_id = db.Column(db.Integer, db.ForeignKey('dining_visits.id'), index=True)
     source = db.Column(db.String(20))
     visit = db.relationship('DiningVisit')
-    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
-    updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), onupdate=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     total_price = db.Column(db.Integer, nullable=False)
     original_total_price = db.Column(db.Integer)
     discount_amount = db.Column(db.Integer, nullable=False, default=0, server_default='0')
@@ -198,7 +198,7 @@ class Order(db.Model):
             'payment_status': self.payment_status,
             'payment_method': self.payment_method,
             'cash_shift_id': self.cash_shift_id,
-            'created_at': self.created_at.replace(tzinfo=timezone.utc).isoformat() if self.created_at.tzinfo is None else self.created_at.isoformat(),
+            'created_at': utc_iso(self.created_at),
             'total_price': self.total_price,
             'subtotal_price': self.subtotal_price,
             'discount_amount': self.discount_amount,
@@ -328,7 +328,7 @@ class GameSession(db.Model):
     __tablename__ = 'game_sessions'
     id = db.Column(db.Integer, primary_key=True)
     game_id = db.Column(db.String(50), nullable=False)
-    start_time = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    start_time = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     end_time = db.Column(db.DateTime, nullable=True)
     guest_scope = db.Column(db.String(64))
 
@@ -338,7 +338,7 @@ class HelpRequest(db.Model):
     table_number = db.Column(db.String(20), nullable=True)
     visit_id = db.Column(db.Integer, db.ForeignKey('dining_visits.id'), index=True)
     visit = db.relationship('DiningVisit')
-    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     resolved = db.Column(db.Boolean, default=False)
 
 class StaffUser(db.Model):
@@ -359,7 +359,7 @@ class OrderEvent(db.Model):
     actor_id = db.Column(db.Integer, db.ForeignKey('staff_users.id'))
     event_type = db.Column(db.String(30), nullable=False)
     detail = db.Column(db.String(100), nullable=False)
-    created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
 class LoginRateLimit(db.Model):

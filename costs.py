@@ -15,7 +15,7 @@ from sqlalchemy import case, func, and_
 from sqlalchemy.exc import IntegrityError
 
 from models import db, Order, OrderItem, utc_iso
-from payments import recorded_orders_query, period_refunds, period_channel_totals
+from payments import recorded_orders_for_period, period_refunds, period_channel_totals, accounting_period
 from pos import valid_id, now_utc
 from staff import current_staff, staff_required
 from stock import StockError, MAX_INT, printable, decimal_string, receipt_cost, quantity, display, optional_id, lock, balance_state, safe_text
@@ -230,8 +230,8 @@ def finalize(stats):
 
 
 def profit_report(days):
-    until=now_utc();since=until-timedelta(days=days)
-    orders=recorded_orders_query(since,until).order_by(Order.paid_at,Order.id).all()
+    since,until,start,end=accounting_period(days)
+    orders,reconciliation,projections=recorded_orders_for_period(since,until)
     stats=empty_stats();by_dish={};total_revenue=0;excluded=0
     for order in orders:
         total_revenue+=order.total_price*100
@@ -251,11 +251,12 @@ def profit_report(days):
         wasted_known_cost_kopecks=waste_cost,wasted_known_portions=waste_known,wasted_unknown_portions=waste_unknown)
     # Refunds have monetary amounts but no approved line-level attribution.
     # Do not silently apportion them to a dish or reverse the food-cost ledger.
-    refunds=period_refunds(since,until);channels=period_channel_totals(orders,refunds)
+    refunds=period_refunds(since,until);channels=period_channel_totals(orders,refunds,projections)
     summary.update({k+'_kopecks':value*100 for k,value in channels.items()})
+    summary.update(reconciliation_count=len(reconciliation),reconciliation_total_kopecks=sum(o.total_price*100 for o in reconciliation))
     if excluded: # do not label an allocated subset as the complete restaurant margin
         summary.update(food_cost_kopecks=None,margin_kopecks=None,food_cost_pct=None)
-    return dict(days=days,summary=summary,dishes=[finalize(row) for row in sorted(by_dish.values(),key=lambda x:(-x['revenue_kopecks'],x['menu_item_id']))])
+    return dict(days=days,start=start,end=end,summary=summary,dishes=[finalize(row) for row in sorted(by_dish.values(),key=lambda x:(-x['revenue_kopecks'],x['menu_item_id']))])
 
 
 @bp.get('/api/costs/report')
@@ -285,7 +286,8 @@ def export_report():
     try:data=profit_report(period())
     except StockError as exc:return error(str(exc),exc.status)
     buf=io.StringIO();writer=csv.writer(buf);s=data['summary']
-    writer.writerow(['Рентабельность по учтённой оплате до возвратов; выручка минус сырьё, не чистая прибыль',data['days'],'дн.'])
+    writer.writerow(['Рентабельность по учтённой оплате до возвратов; выручка минус сырьё, не чистая прибыль',data['start'],data['end']])
+    writer.writerow(['Заказы с противоречивой записью оплаты, не включены в выручку',s['reconciliation_count'],money_text(s['reconciliation_total_kopecks'])])
     writer.writerow(['Выручка всего, ₽','Распределено по блюдам, ₽','Не распределено, ₽','Выручка с известной себестоимостью, ₽','Себестоимость известной части, ₽','Маржа известной части, ₽','Выручка без полной себестоимости, ₽'])
     writer.writerow([money_text(s[k]) for k in ('total_revenue_kopecks','allocated_revenue_kopecks','unallocated_revenue_kopecks','costed_revenue_kopecks','costed_food_cost_kopecks','costed_margin_kopecks','unknown_revenue_kopecks')])
     writer.writerow(['Наличные продажи, ₽','Карточные продажи, ₽','Возвраты наличными, ₽','Возвраты на карту, ₽','Нетто денежные поступления за период, ₽ (без распределения возвратов по блюдам)'])

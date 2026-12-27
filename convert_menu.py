@@ -1,6 +1,6 @@
 import re
 
-with open('static/js/script.js', 'r', encoding='utf-8') as f:
+with open('legacy/menu_source.js', 'r', encoding='utf-8') as f:
     content = f.read()
 
 # Извлекаем объект menuData

@@ -72,7 +72,7 @@
     <p class="hint">Веди пальцем или мышью по трассе, удерживай кнопки или нажимай ← → / A D. P — пауза. * Скорость игровая.</p>
 </main>
 <script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
     'use strict';
     const canvas = document.getElementById('gameCanvas');

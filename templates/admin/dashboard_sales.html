@@ -1,11 +1,11 @@
 {% extends "admin/base.html" %}
 {% block title %}Дашборд продаж{% endblock %}
 {% block content %}
-<h2>Дашборд продаж</h2><p><a href="/costs">Food Cost и маржа по блюдам →</a></p><p class="text-muted">Учтённые фактически полученные деньги: наличные и карта. Возвраты показаны по дате возврата; старые тестовые отметки исключены. Не фискальный отчёт.</p><p id="salesError" class="text-danger" role="alert"></p><div id="legacyPaymentSummary" class="alert alert-warning" hidden></div><div id="unallocatedCashSummary" class="alert alert-info" hidden></div><div id="channelSummary" class="alert alert-info"></div>
+<h2>Дашборд продаж</h2><p><a href="/costs">Food Cost и маржа по блюдам →</a></p><p class="text-muted">Учтённые фактически полученные деньги: наличные и карта. Возвраты показаны по дате возврата; старые тестовые и несогласованные записи исключены. День определяется часовым поясом ресторана. Не фискальный отчёт.</p><p id="salesError" class="text-danger" role="alert"></p><div id="legacyPaymentSummary" class="alert alert-warning" hidden></div><div id="unallocatedCashSummary" class="alert alert-info" hidden></div><div id="channelSummary" class="alert alert-info"></div><div id="reconciliationSummary" class="alert alert-warning" hidden></div>
 
 <div class="row mb-4">
     <div class="col-md-3">
-        <label>Период (дней)</label>
+        <label>Период (календарных дней, включая сегодня)</label>
         <select id="periodSelect" class="form-select">
             <option value="7">7 дней</option>
             <option value="30" selected>30 дней</option>
@@ -61,8 +61,8 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<script>
+<script src="/static/vendor/chartjs/chart.umd.min.js"></script>
+<script nonce="{{ csp_nonce }}">
     let revenueChart, topItemsChart;
 
     function loadData(days) {
@@ -77,6 +77,7 @@
                 unallocated.hidden = !data.unallocated_cash_count;
                 unallocated.textContent = `Исторические учтённые наличные без кассовой смены: ${data.unallocated_cash_count} (${data.unallocated_cash_total} ₽). Они не включаются в остатки новых смен.`;
                 document.getElementById('channelSummary').textContent = 'Получено: наличные '+data.cash_sales.toLocaleString()+' ₽; карта '+data.card_sales.toLocaleString()+' ₽. Возвраты: наличные '+data.cash_refunds.toLocaleString()+' ₽; карта '+data.card_refunds.toLocaleString()+' ₽. Нетто за период: '+data.net_revenue.toLocaleString()+' ₽.';
+                const review=document.getElementById('reconciliationSummary');review.hidden=!data.reconciliation_count;review.textContent='Не включены в выручку противоречивые записи оплаты: '+data.reconciliation_count+' ('+data.reconciliation_total.toLocaleString()+' ₽). Требуется сверка, не повторная оплата.';
                 // Обновляем метрики
                 document.getElementById('totalOrders').textContent = data.total_orders;
                 document.getElementById('totalRevenue').textContent = data.total_revenue.toLocaleString() + ' ₽';

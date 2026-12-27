@@ -32,7 +32,7 @@
                     <a href="{{ url_for('admin_city_edit', id=city.id) }}" class="btn btn-sm btn-outline-primary" title="Редактировать">
                         <i class="bi bi-pencil"></i>
                     </a>
-                    <a href="{{ url_for('admin_city_delete', id=city.id) }}" class="btn btn-sm btn-outline-danger" onclick="return confirm('Удалить город и все связанные данные?')" title="Удалить">
+                    <a href="{{ url_for('admin_city_delete', id=city.id) }}" class="btn btn-sm btn-outline-danger" data-confirm-click="Удалить город и все связанные данные?" title="Удалить">
                         <i class="bi bi-trash"></i>
                     </a>
                 </td>

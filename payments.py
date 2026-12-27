@@ -11,8 +11,10 @@ import io
 import json
 import re
 import uuid
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from flask import Blueprint, jsonify, render_template, request, send_file
+from flask import Blueprint, current_app, jsonify, render_template, request, send_file
 from sqlalchemy import and_, or_, func
 from sqlalchemy.exc import IntegrityError
 
@@ -107,7 +109,7 @@ def parse_money(kind,ident):
     return key,digest_for(kind,ident,normalized),normalized
 
 
-def payment_intent(order):
+def reconcile_payment(order,sale,movement):
     """Return original recorded channel amounts or None if needs review.
 
     A legacy cash tag alone never establishes a refundable payment. It must
@@ -115,19 +117,89 @@ def payment_intent(order):
     New records require matching order header and cash movement if applicable.
     """
     if order.payment_status!='recorded' or not integer(order.total_price,1):return None
-    sale=PaymentEvent.query.filter_by(order_id=order.id,kind='sale').one_or_none()
-    movement=CashMovement.query.filter_by(order_id=order.id,kind='sale').one_or_none()
     if sale:
         expected_method='manual_mixed' if sale.cash_amount and sale.card_amount else ('manual_cash' if sale.cash_amount else 'manual_card')
-        if sale.total!=order.total_price or sale.shift_id!=order.cash_shift_id or order.payment_method!=expected_method:
+        if (sale.total!=order.total_price or sale.shift_id!=order.cash_shift_id or order.payment_method!=expected_method
+                or sale.created_at!=order.paid_at or sale.actor_id!=order.paid_by_id or sale.order_number!=order.order_number):
             return None
         if sale.cash_amount:
-            if not movement or movement.amount!=sale.cash_amount or movement.shift_id!=sale.shift_id:return None
+            if (not movement or movement.amount!=sale.cash_amount or movement.shift_id!=sale.shift_id
+                    or movement.order_number!=sale.order_number or movement.actor_id!=sale.actor_id):return None
         elif movement:return None
         return dict(cash=sale.cash_amount,card=sale.card_amount,source='payment_event')
     if order.payment_method=='manual_cash' and movement and order.cash_shift_id is not None and movement.shift_id==order.cash_shift_id and movement.amount==order.total_price:
         return dict(cash=movement.amount,card=0,source='verified_legacy_cash_movement')
     return None
+
+
+def payment_intent(order):
+    sale=PaymentEvent.query.filter_by(order_id=order.id,kind='sale').one_or_none()
+    movement=CashMovement.query.filter_by(order_id=order.id,kind='sale').one_or_none()
+    return reconcile_payment(order,sale,movement)
+
+
+def order_payment_projections(orders):
+    """Read-only batch reconciliation for POS, reports and order exports.
+
+    Gross settlement remains separate from refunds; a refund does not reopen
+    the bill. Old records predating shifts retain their explicitly unallocated
+    status. Inconsistent current ledger/header pairs do not create revenue.
+    """
+    orders=list(orders)
+    ids=[o.id for o in orders];sales={};movements={};refunds={}
+    for start in range(0,len(ids),500):
+        subset=ids[start:start+500]
+        for sale in PaymentEvent.query.filter(PaymentEvent.order_id.in_(subset),PaymentEvent.kind=='sale'):
+            sales[sale.order_id]=sale
+        for movement in CashMovement.query.filter(CashMovement.order_id.in_(subset),CashMovement.kind=='sale'):
+            movements[movement.order_id]=movement
+        for oid,cash,card in db.session.query(PaymentEvent.order_id,func.sum(PaymentEvent.cash_amount),func.sum(PaymentEvent.card_amount)).filter(
+                PaymentEvent.order_id.in_(subset),PaymentEvent.kind=='refund').group_by(PaymentEvent.order_id):
+            refunds[oid]=int(cash or 0),int(card or 0)
+    result={}
+    for order in orders:
+        sale,movement=sales.get(order.id),movements.get(order.id)
+        cash_refunded,card_refunded=refunds.get(order.id,(0,0))
+        refund=cash_refunded+card_refunded
+        reconciled=reconcile_payment(order,sale,movement)
+        gross=cash=card=net=None
+        if reconciled and cash_refunded<=reconciled['cash'] and card_refunded<=reconciled['card']:
+            state='recorded';gross=order.total_price;cash=reconciled['cash'];card=reconciled['card'];net=gross-refund
+        elif (order.payment_status=='recorded' and order.payment_method=='manual_cash' and order.cash_shift_id is None
+              and sale is None and movement is None and refund==0 and integer(order.total_price,1)):
+            # Prior to shifts the old explicitly recorded cash header was all
+            # we had. Preserve historical revenue while marking the missing
+            # drawer; do not make it refundable or invent a channel ledger.
+            state='historical_unallocated';gross=order.total_price;net=gross
+        elif order.payment_status=='unpaid' and sale is None and movement is None and refund==0:
+            state='unpaid';gross=cash=card=net=0
+        else:
+            state='requires_review'
+        result[order.id]=dict(payment_reconciliation=state,recorded_gross=gross,
+            cash_paid=cash,card_paid=card,cash_returned=cash_refunded,card_returned=card_refunded,
+            refunded_total=refund,net_recorded=net)
+    return result
+
+
+def reporting_local(at):
+    """Business-zone timestamp; persisted timestamps are UTC."""
+    if at is None:return None
+    if at.tzinfo is None:at=at.replace(tzinfo=timezone.utc)
+    return at.astimezone(ZoneInfo(current_app.config['RESTAURANT_TIMEZONE']))
+
+
+def accounting_period(days):
+    """The last N local calendar dates including today's elapsed part.
+
+    A rolling 24-hour window made 'today' cross two calendar dates. Both cash
+    and food-cost reports use the same local start and the same current-time
+    upper bound; future records are never counted.
+    """
+    now=now_utc()
+    local=reporting_local(now)
+    first=local.date()-timedelta(days=days-1)
+    since=datetime.combine(first,time.min,local.tzinfo).astimezone(timezone.utc).replace(tzinfo=None)
+    return since,now,first.isoformat(),local.date().isoformat()
 
 
 def refund_totals(order_id):
@@ -162,6 +234,7 @@ def order_dict(order,include_events=False):
               card_refundable=max(0,paid['card']-card_returned) if paid else 0,
               refundable=bool(paid and can_refund_order(order) and cash_returned<=paid['cash'] and card_returned<=paid['card'] and cash_returned+card_returned<paid['cash']+paid['card']),
               created_at=utc_iso(order.created_at))
+    data['payment_reconciliation']=order_payment_projections([order])[order.id]['payment_reconciliation']
     if include_events:
         events=PaymentEvent.query.filter_by(order_id=order.id).order_by(PaymentEvent.id.desc()).limit(RESULT_LIMIT+1).all()
         found={e.event_id:e for e in ExternalFiscalEvidence.query.filter(ExternalFiscalEvidence.event_id.in_([r.id for r in events[:RESULT_LIMIT]]))} if events else {}
@@ -198,6 +271,8 @@ def run_money(kind,ident):
         cash=data['cash_amount'];card=data['card_amount']
         if kind=='sale':
             if order.payment_status!='unpaid':raise PaymentError('Заказ уже имеет отметку оплаты; повторная оплата запрещена.',409)
+            if order_payment_projections([order])[order.id]['payment_reconciliation']!='unpaid':
+                raise PaymentError('Запись оплаты противоречит журналу. Не получайте деньги повторно; требуется сверка.',409)
             if visit_id is not None and visit is None:raise PaymentError('Счёт уже закрыт',409)
             if order.fulfillment_status=='cancelled':raise PaymentError('Отменённый заказ нельзя оплатить',409)
             if cash+card!=order.total_price:raise PaymentError('Наличные и карта должны в сумме точно совпадать с суммой заказа',409)
@@ -338,18 +413,26 @@ def external_fiscal(ident):
         return error('Этот внешний документ уже внесён в журнал. Повторная запись запрещена.',409)
 
 
-def recorded_orders_query(since,until=None):
-    # Keep manual_cash history exactly as before; newer card/mixed rows count
-    # only if the independent immutable payment record matches order header.
-    matching=db.session.query(PaymentEvent.id).filter(
-        PaymentEvent.order_id==Order.id,PaymentEvent.kind=='sale',PaymentEvent.shift_id==Order.cash_shift_id,
-        PaymentEvent.cash_amount+PaymentEvent.card_amount==Order.total_price,
-        or_(and_(Order.payment_method=='manual_card',PaymentEvent.cash_amount==0,PaymentEvent.card_amount>0),
-            and_(Order.payment_method=='manual_mixed',PaymentEvent.cash_amount>0,PaymentEvent.card_amount>0))).exists()
-    q=Order.query.filter(Order.paid.is_(True),Order.paid_at>=since,
-                         or_(Order.payment_method=='manual_cash',matching))
-    if until is not None:q=q.filter(Order.paid_at<=until)
-    return q
+def recorded_orders_for_period(since,until):
+    header=and_(Order.paid.is_(True),Order.paid_at>=since,Order.paid_at<=until,
+                Order.payment_method.is_not(None))
+    # A missing/damaged paid flag must not hide a matching ledger operation.
+    # Include candidates by journal time too; valid sales are recognized only
+    # on their original header payment date. Actual refunds are reported
+    # separately on refund date.
+    event=db.session.query(PaymentEvent.id).filter(PaymentEvent.order_id==Order.id,
+        PaymentEvent.created_at>=since,PaymentEvent.created_at<=until).correlate(Order).exists()
+    movement=db.session.query(CashMovement.id).filter(CashMovement.order_id==Order.id,CashMovement.kind=='sale',
+        CashMovement.created_at>=since,CashMovement.created_at<=until).correlate(Order).exists()
+    candidates=Order.query.filter(or_(header,event,movement)).order_by(Order.paid_at,Order.id).all()
+    projections=order_payment_projections(candidates)
+    recorded=[];excluded=[]
+    for order in candidates:
+        state=projections[order.id]['payment_reconciliation']
+        if state in ('recorded','historical_unallocated') and order.paid_at is not None and since<=order.paid_at<=until:
+            recorded.append(order)
+        elif state=='requires_review':excluded.append(order)
+    return recorded,excluded,projections
 
 
 def period_refunds(since,until=None):
@@ -358,17 +441,15 @@ def period_refunds(since,until=None):
     return q.order_by(PaymentEvent.id).all()
 
 
-def period_channel_totals(paid_orders,refunds):
-    ids=[order.id for order in paid_orders if order.payment_method!='manual_cash']
-    # Join to matching sales within the bounded period instead of interpolating
-    # the user's parameters or constructing enormous ID lists.
-    sales={}  # chunk to stay below SQLite host parameter limits
-    for start in range(0,len(ids),500):
-        for event in PaymentEvent.query.filter(PaymentEvent.order_id.in_(ids[start:start+500]),PaymentEvent.kind=='sale'):
-            sales[event.order_id]=event
-    cash=sum(o.total_price for o in paid_orders if o.payment_method=='manual_cash')
-    card=0
-    for event in sales.values():cash+=event.cash_amount;card+=event.card_amount
+def period_channel_totals(paid_orders,refunds,projections=None):
+    projections=order_payment_projections(paid_orders) if projections is None else projections
+    cash=card=0
+    for order in paid_orders:
+        actual=projections[order.id]
+        if actual['payment_reconciliation']=='historical_unallocated':
+            cash+=actual['recorded_gross']
+        elif actual['payment_reconciliation']=='recorded':
+            cash+=actual['cash_paid'];card+=actual['card_paid']
     cash_refunded=sum(r.cash_amount for r in refunds);card_refunded=sum(r.card_amount for r in refunds)
     return dict(cash_sales=cash,card_sales=card,cash_refunds=cash_refunded,card_refunds=card_refunded,
                 refunds_total=cash_refunded+card_refunded,net_revenue=cash+card-cash_refunded-card_refunded)

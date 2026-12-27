@@ -42,7 +42,7 @@
                     <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editUserModal{{ user.id }}" title="Редактировать">
                         <i class="bi bi-pencil"></i>
                     </button>
-                    <a href="{{ url_for('admin_user_delete', id=user.id) }}" class="btn btn-sm btn-outline-danger" onclick="return confirm('Удалить пользователя?')" title="Удалить">
+                    <a href="{{ url_for('admin_user_delete', id=user.id) }}" class="btn btn-sm btn-outline-danger" data-confirm-click="Удалить пользователя?" title="Удалить">
                         <i class="bi bi-trash"></i>
                     </a>
                 </td>

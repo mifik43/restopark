@@ -66,7 +66,7 @@
             <a href="/menu" class="btn btn-menu">🍽️ Меню</a>
             <a href="/cartoons" class="btn btn-cartoons">📺 Мультфильмы и сериал</a>
             <a href="/games" class="btn btn-games">🎮 Семейные развлечения</a>
-            <a href="/cameras" class="btn btn-cameras">📷 Камеры</a>
+            {% if current_staff() and current_staff().role in ('admin','manager') and config.ENABLE_CAMERA_VIEW %}<a href="/cameras" class="btn btn-cameras">📷 Камеры</a>{% endif %}
         </div>
     </div>
 </body>

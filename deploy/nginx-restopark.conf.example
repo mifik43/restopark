@@ -1,0 +1,36 @@
+# Example: include in nginx's http context, replace restaurant.example
+# and certificate paths, only after DNS and valid TLS are ready.
+limit_req_zone $binary_remote_addr zone=restopark_public:10m rate=30r/s;
+
+server {
+    listen 80;
+    server_name restaurant.example;
+    return 301 https://restaurant.example$request_uri;
+}
+server {
+    listen 443 ssl;
+    server_name restaurant.example;
+    ssl_certificate /etc/letsencrypt/live/restaurant.example/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/restaurant.example/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 10m;
+    # A whole restaurant may have one IP. Adjust rate after observing traffic;
+    # application limits still apply to guest writes and account logins.
+    limit_req zone=restopark_public burst=100 nodelay;
+    limit_req_status 429;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        # Only this proxy can reach application port 8000. Replace, never
+        # append client-supplied forwarding headers.
+        proxy_set_header Host restaurant.example;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Port "";
+        proxy_set_header Forwarded "";
+        proxy_http_version 1.1;
+        proxy_read_timeout 130s;
+    }
+}

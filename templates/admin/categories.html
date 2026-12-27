@@ -32,7 +32,7 @@
                     <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editCategoryModal{{ cat.id }}" title="Редактировать">
                         <i class="bi bi-pencil"></i>
                     </button>
-                    <form method="post" action="{{ url_for('admin_category_delete', id=cat.id) }}" class="d-inline" onsubmit="return confirm('Удалить пустую категорию?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger" title="Удалить пустую категорию"><i class="bi bi-trash"></i></button></form>
+                    <form method="post" action="{{ url_for('admin_category_delete', id=cat.id) }}" class="d-inline" data-confirm-submit="Удалить пустую категорию?"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger" title="Удалить пустую категорию"><i class="bi bi-trash"></i></button></form>
                 </td>
             </tr>
             <!-- Модальное окно редактирования -->

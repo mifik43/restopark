@@ -45,9 +45,9 @@
         <div class="mb-3">
     <label class="form-label">Изображение</label>
     <input type="file" name="image" class="form-control" accept="image/*">
-    {% if item and item.image_path %}
+    {% if item and menu_image_url(item.image_path) %}
         <div class="mt-2">
-            <img src="{{ item.image_path }}" style="max-height: 100px;" class="img-thumbnail">
+            <img src="{{ menu_image_url(item.image_path) }}" style="max-height: 100px;" class="img-thumbnail">
             <p class="text-muted small">Оставьте пустым, чтобы не менять</p>
         </div>
     {% endif %}

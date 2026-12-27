@@ -27,8 +27,8 @@
             <tr>
                 <td>{{ item.id }}</td>
                 <td>
-                    {% if item.image_path %}
-                        <img src="{{ item.image_path }}" alt="{{ item.name }}" class="img-thumbnail" style="max-height: 50px; max-width: 70px; object-fit: contain;">
+                    {% if menu_image_url(item.image_path) %}
+                        <img src="{{ menu_image_url(item.image_path) }}" alt="{{ item.name }}" class="img-thumbnail" style="max-height: 50px; max-width: 70px; object-fit: contain;">
                     {% else %}
                         <i class="bi bi-image text-muted fs-4"></i>
                     {% endif %}
@@ -48,7 +48,7 @@
                     <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editItemModal{{ item.id }}" title="Редактировать">
                         <i class="bi bi-pencil"></i>
                     </button>
-                    <form method="post" action="{{ url_for('admin_item_delete', id=item.id) }}" class="d-inline" onsubmit="return confirm('Скрыть блюдо из меню? История сохранится.')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger" title="Скрыть из меню"><i class="bi bi-eye-slash"></i></button></form>
+                    <form method="post" action="{{ url_for('admin_item_delete', id=item.id) }}" class="d-inline" data-confirm-submit="Скрыть блюдо из меню? История сохранится."><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger" title="Скрыть из меню"><i class="bi bi-eye-slash"></i></button></form>
                 </td>
             </tr>
             <!-- Модальное окно редактирования -->

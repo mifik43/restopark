@@ -78,7 +78,7 @@
   <p>Клавиатура: стрелки — выбор, 1–9 — ввод, Delete — стереть, N — заметки.</p>
 </main>
 <script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   'use strict';
   const SIZE = 81, ALL = 0x3fe;

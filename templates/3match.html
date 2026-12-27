@@ -68,7 +68,7 @@
     <footer id="gameHelp">Коснись двух соседних камней или проведи пальцем. Собирай линии из 3 и более одинаковых самоцветов: 4 дают 💣 (взрыв 3×3), 5+ — 💥 (всё поле). Для взрыва выбери бонус. На клавиатуре: стрелки, Enter или пробел.</footer>
 </main>
 <script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
     'use strict';
     const N = 6, TYPES = 5, CELLS = N * N;

@@ -6,7 +6,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="theme-color" content="#1a1a1a">
     <title>RESTOPARK — Меню</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/static/vendor/fontawesome/css/fontawesome.min.css"><link rel="stylesheet" href="/static/vendor/fontawesome/css/solid.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <style>
         :root {
@@ -163,7 +163,7 @@
                     <i class="fas fa-shopping-cart"></i>
                     <span class="cart-count" id="cartCount">0</span>
                 </div>
-                <a href="#" class="theme-btn" id="themeToggleBtn" onclick="toggleTheme()">🌓</a>
+                <a href="#" class="theme-btn" id="themeToggleBtn">🌓</a>
             </div>
         </div>
     </nav>
@@ -208,10 +208,10 @@
                                 <div class="menu-grid subgroup-grid" id="subgroup-{{ cat.slug }}-{{ sub.slug }}" style="display: {% if loop.first %}grid{% else %}none{% endif %};">
                                     {% for item in sub.dishes %}
                                         <div class="menu-card" data-id="{{ item.id }}">
-                                            <div class="card-image" data-full-src="/static/{{ item.image_path }}">
+                                            <div class="card-image" data-full-src="{{ menu_image_url(item.image_path) or '' }}">
                                                 <i class="fas {{ item.icon_class or 'fa-utensils' }} dish-icon"></i>
-                                                {% if item.image_path %}
-                                                    <img class="dish-image loaded" src="/static/{{ item.image_path }}" alt="{{ item.name }}" loading="lazy">
+                                                {% if menu_image_url(item.image_path) %}
+                                                    <img class="dish-image loaded" src="{{ menu_image_url(item.image_path) }}" alt="{{ item.name }}" loading="lazy">
                                                 {% endif %}
                                             </div>
                                             <div class="card-content">
@@ -239,10 +239,10 @@
                     <div class="menu-grid">
                         {% for item in cat.dishes %}
                             <div class="menu-card" data-id="{{ item.id }}">
-                                <div class="card-image" data-full-src="/static/{{ item.image_path }}">
+                                <div class="card-image" data-full-src="{{ menu_image_url(item.image_path) or '' }}">
                                     <i class="fas {{ item.icon_class or 'fa-utensils' }} dish-icon"></i>
-                                    {% if item.image_path %}
-                                        <img class="dish-image loaded" src="/static/{{ item.image_path }}" alt="{{ item.name }}" loading="lazy">
+                                    {% if menu_image_url(item.image_path) %}
+                                        <img class="dish-image loaded" src="{{ menu_image_url(item.image_path) }}" alt="{{ item.name }}" loading="lazy">
                                     {% endif %}
                                 </div>
                                 <div class="card-content">
@@ -269,7 +269,7 @@
     </main>
 
     <!-- Кнопка вызова официанта (внизу) -->
-    <button class="call-waiter-btn" id="callWaiterBtn" onclick="openHelpModal()">
+    <button class="call-waiter-btn" id="callWaiterBtn">
         🧑‍🍳 Вызвать официанта
     </button>
 
@@ -290,14 +290,14 @@
         <div class="cart-content">
             <div class="cart-header">
                 <h2>Вызвать официанта</h2>
-                <button class="close-cart" onclick="closeHelpModal()">&times;</button>
+                <button class="close-cart" id="closeHelpBtn">&times;</button>
             </div>
             <div class="cart-items">
                 {% if table_context %}<p>Стол: {{ table_context.table_label }} · {{ table_context.room_name }}</p>{% else %}<p>Номер стола (если знаете):</p>
                 <input type="text" id="tableNumber" class="form-control" placeholder="Номер стола" style="width:100%; padding:8px; margin-bottom:15px;">{% endif %}
             </div>
             <div class="cart-actions">
-                <button class="cart-checkout" id="sendHelpBtn" onclick="sendHelpRequest()">Отправить</button>
+                <button class="cart-checkout" id="sendHelpBtn">Отправить</button>
             </div>
         </div>
     </div>
@@ -305,7 +305,7 @@
     <!-- Модальное окно для увеличенного изображения -->
     <div class="image-modal" id="imageModal">
         <div class="image-modal-content">
-            <button class="close-image-modal" onclick="closeImageModal()">&times;</button>
+            <button class="close-image-modal" id="closeImageBtn">&times;</button>
             <img id="modalImage" src="" alt="Увеличенное изображение">
         </div>
     </div>
@@ -313,7 +313,7 @@
     <div class="toast" id="toast"></div>
 
     <script src="{{ url_for('static', filename='js/modifier-picker.js') }}"></script>
-    <script>
+    <script nonce="{{ csp_nonce }}">
         // --- Тема ---
         function toggleTheme() {
             document.body.classList.toggle('dark-mode');
@@ -662,6 +662,11 @@
         });
 
         document.getElementById('cartIcon').addEventListener('click', openCart);
+        document.getElementById('themeToggleBtn').addEventListener('click',e=>{e.preventDefault();toggleTheme();});
+        document.getElementById('callWaiterBtn').addEventListener('click',openHelpModal);
+        document.getElementById('closeHelpBtn').addEventListener('click',closeHelpModal);
+        document.getElementById('sendHelpBtn').addEventListener('click',sendHelpRequest);
+        document.getElementById('closeImageBtn').addEventListener('click',closeImageModal);
         updateCartCount();
     </script>
 </body>

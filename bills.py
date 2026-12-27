@@ -110,6 +110,9 @@ def lock_order(order_id,visit_id=None):
 def financial_order(order, data):
     if not order: raise BillError('Заказ не найден в этом счёте',404)
     if order.payment_status!='unpaid': raise BillError('Оплаченные или старые отмеченные заказы не изменяются. Нужна отдельная процедура возврата.',409)
+    from payments import order_payment_projections
+    if order_payment_projections([order])[order.id]['payment_reconciliation']!='unpaid':
+        raise BillError('Запись оплаты противоречит журналу. Изменять сумму нельзя до сверки.',409)
     if order.financial_revision != data['financial_revision']:
         raise BillError('Сумма заказа или состав уже изменились. Обновите счёт.',409)
     if order.financial_revision>=MAX_INT: raise BillError('Достигнут предел версий заказа',409)

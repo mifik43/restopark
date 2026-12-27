@@ -11,7 +11,7 @@ concurrency:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:15
@@ -58,6 +58,8 @@ jobs:
             /planning.py
             /losses.py
             /workspace.py
+            /security.py
+            /security_models.py
             /personnel.py
             /personnel_models.py
             /suppliers.py
@@ -68,11 +70,16 @@ jobs:
             /payment_models.py
             /production.py
             /requirements.txt
+            /requirements-production.txt
+            /wsgi.py
+            /vendor/
+            /scripts/vendor_browser_assets.py
             /tests/
             /templates/
             /migrations/
             /static/css/
             /static/js/
+            /static/vendor/
             /static/service-worker.js
             /static/manifest.json
             /static/images/logo.png
@@ -81,6 +88,19 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: pip install -r requirements.txt pytest
+      - name: Audit production Python dependencies
+        run: |
+          pip install pip-audit==2.10.1
+          # CVE-2026-137940: Pillow ImageMath operator is not used; allowlisted
+          # upload decoders omit TIFF. No patched release as of 2026-12-27.
+          # Recheck the upstream advisory; do not broaden this exception.
+          pip-audit -r requirements-production.txt --ignore-vuln CVE-2026-137940
+      - name: Audit and reproduce local browser dependencies
+        run: |
+          npm ci --prefix vendor --ignore-scripts
+          npm audit --prefix vendor --omit=dev
+          python scripts/vendor_browser_assets.py
+          git diff --exit-code -- static/vendor
       - name: SQLite regressions
         run: python -m pytest -q tests
       - name: PostgreSQL regressions
@@ -117,6 +137,7 @@ jobs:
           python tests/browser_supplier_settlements_smoke.py
           python tests/browser_payments_smoke.py
           python tests/browser_workspace_losses_smoke.py
+          python tests/browser_security_smoke.py
           python tests/browser_arcade_smoke.py
           python tests/browser_classic_games_smoke.py
           python tests/browser_puzzles_smoke.py

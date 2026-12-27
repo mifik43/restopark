@@ -1,0 +1,24 @@
+# Copy to /etc/systemd/system/restopark.service and adapt paths/user.
+[Unit]
+Description=RestoPark production WSGI
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=restopark
+Group=restopark
+WorkingDirectory=/opt/restopark
+EnvironmentFile=/etc/restopark/restopark.env
+ExecStartPre=/opt/restopark/.venv/bin/flask --app app check-production
+ExecStart=/opt/restopark/.venv/bin/gunicorn --bind 127.0.0.1:8000 --workers 2 --threads 4 --worker-class gthread --timeout 120 --access-logfile - --error-logfile - wsgi:app
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/restopark
+# Do not configure USB printers in this example. A compatible isolated
+# printer mechanism requires its own least-privilege review.
+[Install]
+WantedBy=multi-user.target

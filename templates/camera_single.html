@@ -61,7 +61,7 @@
     <div class="camera-container">
         <h1>{{ cam.name }}</h1>
         <div class="video-wrapper">
-            <iframe src="{{ cam.url }}" allow="autoplay; fullscreen; clipboard-write; picture-in-picture" allowfullscreen></iframe>
+            <iframe src="{{ cam.url }}" sandbox="allow-scripts allow-presentation" referrerpolicy="no-referrer" allow="fullscreen; picture-in-picture" allowfullscreen></iframe>
         </div>
         <div class="nav-buttons">
             {% if prev_id is not none %}

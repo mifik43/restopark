@@ -115,15 +115,25 @@ def orders_for(visit_id):
     return Order.query.filter_by(visit_id=visit_id).order_by(Order.created_at,Order.id).all()
 
 
-def visit_summary(visit, orders=None):
+def visit_summary(visit, orders=None, payment_rows=None):
     if orders is None: orders=orders_for(visit.id)
+    if payment_rows is None:
+        from payments import order_payment_projections
+        payment_rows=order_payment_projections(orders)
     total=sum(o.total_price for o in orders)
-    recorded=sum(o.total_price for o in orders if o.payment_status=='recorded')
+    recorded=sum(payment_rows[o.id]['recorded_gross'] or 0 for o in orders)
+    refunded=sum(payment_rows[o.id]['refunded_total'] for o in orders)
+    review=sum(1 for o in orders if payment_rows[o.id]['payment_reconciliation']=='requires_review')
     all_served=all(o.fulfillment_status in ('completed','cancelled') for o in orders)
-    accounted=all(o.total_price==0 or o.total_price>0 and o.payment_status=='recorded' for o in orders)
+    accounted=all(payment_rows[o.id]['payment_reconciliation'] in ('recorded','historical_unallocated')
+        or o.total_price==0 and payment_rows[o.id]['payment_reconciliation']=='unpaid' for o in orders)
+    # A recorded refund reduces received money but does not reopen the bill
+    # or ask the guest to pay again. An inconsistent ledger requires review,
+    # never silent closure.
     return dict(id=visit.id,table_id=visit.table_id,table_label=visit.table_label,room_name=visit.room_name,
                 opened_at=iso_utc(visit.opened_at),closed_at=iso_utc(visit.closed_at),
                 order_count=len(orders),total=total,recorded_paid=recorded,balance=max(0,total-recorded),
+                refunded_total=refunded,net_recorded=None if review else recorded-refunded,reconciliation_count=review,
                 all_served=all_served,can_close=visit.closed_at is None and all_served and accounted,
                 qr_expires_at=iso_utc(visit.guest_token_expires_at))
 
@@ -184,11 +194,13 @@ def hall():
         for order in Order.query.filter(Order.visit_id.in_(by_visit)).all(): by_visit[order.visit_id].append(order)
         for help_req in HelpRequest.query.filter(HelpRequest.visit_id.in_(by_visit),HelpRequest.resolved.is_(False)).all():
             help_counts[help_req.visit_id]+=1
+    from payments import order_payment_projections
+    payment_rows=order_payment_projections(o for group in by_visit.values() for o in group)
     by_room={r.id:[] for r in rooms}
     for t in tables:
         visit=by_table.get(t.id)
         by_room[t.room_id].append(dict(id=t.id,room_id=t.room_id,label=t.label,seats=t.seats,x=t.x,y=t.y,
-                                     active=t.active,visit={**visit_summary(visit,by_visit[visit.id]),'help_count':help_counts[visit.id]} if visit else None))
+                                     active=t.active,visit={**visit_summary(visit,by_visit[visit.id],payment_rows),'help_count':help_counts[visit.id]} if visit else None))
     return jsonify(rooms=[dict(id=r.id,name=r.name,tables=by_room[r.id]) for r in rooms])
 
 
@@ -275,7 +287,13 @@ def visit_detail(visit_id):
     if not visit:return error('Счёт не найден',404)
     orders=orders_for(visit.id)
     pending=HelpRequest.query.filter_by(visit_id=visit.id,resolved=False).order_by(HelpRequest.created_at).all()
-    return jsonify(visit={**visit_summary(visit,orders),'help_count':len(pending)},orders=[o.to_dict(current_staff().role in ('admin','manager')) for o in orders],
+    from payments import order_payment_projections
+    payment_rows=order_payment_projections(orders)
+    view_rows=payment_rows
+    if current_staff().role=='waiter':
+        permitted=('payment_reconciliation','refunded_total','net_recorded','recorded_gross')
+        view_rows={ident:{k:row[k] for k in permitted} for ident,row in payment_rows.items()}
+    return jsonify(visit={**visit_summary(visit,orders,payment_rows),'help_count':len(pending)},orders=[{**o.to_dict(current_staff().role in ('admin','manager')),**view_rows[o.id]} for o in orders],
                    help_requests=[{'id':r.id,'created_at':iso_utc(r.created_at)} for r in pending],
                    operations=[op.to_dict() for op in BillOperation.query.filter_by(visit_id=visit_id).order_by(BillOperation.id.desc())])
 
@@ -320,6 +338,9 @@ def table_join_page():
 
 @bp.post('/api/table/join')
 def join_table():
+    from security import public_allowed,guest_cookie_scope
+    allowed,retry=public_allowed('table-join',1500,120,30,guest_cookie_scope())
+    if not allowed:return jsonify(error='Слишком много запросов. Попробуйте позже.'),429,{'Retry-After':str(retry)}
     try: token=json_body().get('token')
     except ValueError as exc:return error(str(exc))
     if not isinstance(token,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',token):

@@ -8,20 +8,24 @@ import re
 import warnings
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for, flash, send_file, abort
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for, flash, send_file, send_from_directory, abort, g
 from flask_migrate import Migrate
 from flask_wtf.csrf import CSRFProtect, CSRFError
 from werkzeug.exceptions import BadRequest
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from PIL import Image, ImageOps, UnidentifiedImageError
 from config import Config
 from models import db, Category, MenuItem, Order, OrderItem, GameSession, HelpRequest, StaffUser, OrderEvent, OrderItemModifier, CashMovement
-from staff import authenticate, current_staff, guest_scope, home_endpoint, init_staff, staff_required, register_login_attempt, OPERATIONS
+from staff import authenticate, current_staff, guest_scope, home_endpoint, init_staff, staff_required, register_login_attempt, OPERATIONS, create_staff_session, revoke_staff_session
+from security import configure_production, production_errors, same_origin_write, public_allowed, guest_cookie_scope
+from urllib.parse import urlsplit
+import click
 from pos import init_pos, guest_order_context, guest_table_context, lock_open_visit
 from kds import init_kds, change_status, resolve_modifiers
 from bills import init_bills, lock_order, integer as financial_integer
 from cash import init_cash, attach_sale, CashError, open_shift_summaries
-from payments import init_payments, recorded_orders_query, period_refunds, period_channel_totals
+from payments import (init_payments, recorded_orders_for_period, period_refunds, period_channel_totals,
+                      accounting_period, reporting_local, order_payment_projections)
 from stock import init_stock
 from batch_routes import init_batches
 from recipes import init_recipes, recipe_plan, assign_snapshot
@@ -35,12 +39,12 @@ from personnel import init_personnel
 from suppliers import init_suppliers
 from supplier_settlements import init_supplier_settlements
 CAMERAS = []
-if os.getenv('DISABLE_CAMERAS','').lower() not in ('1','true','yes'):
+if Config.ENABLE_CAMERA_VIEW and os.getenv('DISABLE_CAMERAS','').lower() not in ('1','true','yes'):
     try:
         from cameras_config import CAMERAS
     except ModuleNotFoundError as exc:
         if exc.name != 'cameras_config': raise
-from sqlalchemy import func, extract
+from sqlalchemy import func, extract, event
 import csv
 import io
 from openpyxl import Workbook
@@ -49,11 +53,46 @@ from printer import print_receipt, print_kitchen_order
 
 app = Flask(__name__)
 app.config.from_object(Config)
+configure_production(app)
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 try: ZoneInfo(app.config['RESTAURANT_TIMEZONE'])
 except ZoneInfoNotFoundError as exc: raise RuntimeError('Некорректная RESTAURANT_TIMEZONE; укажите часовой пояс IANA') from exc
 db.init_app(app)
+# The schema deliberately stores naive UTC timestamps. PostgreSQL casts
+# TIMESTAMPTZ values (including CURRENT_TIMESTAMP in migrations) to its
+# session zone when inserting into TIMESTAMP WITHOUT TIME ZONE. Enforce UTC
+# per app connection without touching server/database global settings.
+with app.app_context():
+    if db.engine.dialect.name=='postgresql':
+        @event.listens_for(db.engine,'connect',insert=True)
+        def postgres_utc(connection, _):
+            previous=connection.autocommit
+            connection.autocommit=True
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET TIME ZONE 'UTC'")
+            finally:
+                connection.autocommit=previous
 migrate = Migrate(app, db)
+@app.before_request
+def request_security():
+    g.csp_nonce=secrets.token_urlsafe(24)
+    if request.method not in ('GET','HEAD','OPTIONS','TRACE'):
+        if not same_origin_write():
+            return jsonify(error='Запрос с другого адреса сайта запрещён'),403
+        if request.path.startswith('/api/game/'):
+            request.max_content_length=1024
+        elif request.path=='/admin/login':
+            request.max_content_length=8192
+        elif request.path.startswith('/api/'):
+            request.max_content_length=131072
+
+
+@app.context_processor
+def security_template_helpers():
+    return dict(csp_nonce=g.get('csp_nonce',''), menu_image_url=menu_image_url)
+
+
 csrf = CSRFProtect(app)
 init_staff(app)
 app.permanent_session_lifetime = timedelta(hours=12)
@@ -62,12 +101,25 @@ if not os.environ.get('SECRET_KEY'):
 
 @app.after_request
 def response_security(response):
-    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/costs','/production','/purchases','/planning','/losses','/workspace','/personnel','/suppliers','/supplier-returns','/supplier-settlements','/payments','/table/join')) or request.path == '/menu':
+    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/costs','/production','/purchases','/planning','/losses','/workspace','/personnel','/suppliers','/supplier-returns','/supplier-settlements','/payments','/table/join','/healthz')) or request.path == '/menu':
         response.headers['Cache-Control'] = 'no-store'
     if request.path.startswith(('/table/join','/api/table/join','/pos','/api/pos')):
         response.headers['X-Robots-Tag']='noindex, nofollow'
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    response.headers.setdefault('X-Frame-Options','DENY')
+    response.headers.setdefault('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()')
+    if response.mimetype=='text/html' and 'Content-Security-Policy' not in response.headers:
+        # Legacy styles are inline; scripts require strict per-response nonce
+        # or locally vendored files. Inline event handlers are prohibited.
+        frame_src=g.get('camera_frame_origin') or "'none'"
+        response.headers['Content-Security-Policy']=(
+            "default-src 'self'; script-src 'self' 'nonce-"+g.get('csp_nonce','')+"'; script-src-attr 'none'; "
+            "style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; "
+            "media-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'self'; frame-src "+frame_src)
+    if app.config.get('PRODUCTION_MODE') and request.is_secure:
+        response.headers.setdefault('Strict-Transport-Security','max-age=31536000')
     return response
 
 @app.errorhandler(CSRFError)
@@ -86,6 +138,25 @@ def bad_request(e):
 
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
+@app.cli.command('check-production')
+def check_production():
+    errors=production_errors(app)
+    if errors:raise click.ClickException('; '.join(errors))
+    click.echo('Production configuration checks passed (no database writes).')
+
+
+@app.get('/healthz')
+def healthz():
+    from sqlalchemy import text
+    try:
+        db.session.execute(text('SELECT 1'))
+        return jsonify(status='ok')
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify(status='unavailable'),503
+
+
+
 # ---------- Главные страницы ----------
 @app.route('/')
 def index():
@@ -95,14 +166,15 @@ def index():
 def menu_page():
     guest_scope()
     categories = Category.query.order_by(Category.order).all()
-    def build_tree(cats, parent=None):
+    def build_tree(cats, parent=None, seen=frozenset(), depth=0):
+        if depth>=24:return []
         result = []
         for cat in cats:
-            if cat.parent_id == (parent.id if parent else None):
+            if cat.parent_id == (parent.id if parent else None) and cat.id not in seen:
                 cat_data = cat.to_dict()
                 # переименовываем в 'dishes', чтобы не конфликтовать с методом словаря
                 cat_data['dishes'] = [item.to_dict() for item in cat.items.filter_by(is_available=True, stop_listed=False).order_by(MenuItem.order)]
-                cat_data['subcategories'] = build_tree(cats, cat)
+                cat_data['subcategories'] = build_tree(cats, cat, seen|{cat.id}, depth+1)
                 result.append(cat_data)
         return result
     menu_tree = build_tree(categories)
@@ -220,18 +292,37 @@ def maze():
     return game_page('maze.html')
 
 # ---------- Камеры ----------
+def validated_cameras():
+    if not app.config.get('ENABLE_CAMERA_VIEW'):return []
+    result=[]
+    for c in CAMERAS:
+        if not isinstance(c,dict) or type(c.get('id')) is not int or not isinstance(c.get('name'),str) or not isinstance(c.get('url'),str):continue
+        try:
+            u=urlsplit(c['url'])
+            if u.scheme!='https' or not u.hostname or u.username or u.password or u.fragment or any(ch.isspace() for ch in u.netloc):continue
+            if not re.fullmatch(r'[A-Za-z0-9.:-]+',u.hostname):continue
+            _=u.port
+        except ValueError:continue
+        result.append(dict(id=c['id'],name=c['name'],url=c['url'],origin=f'https://{u.netloc}'))
+    return result
+
+
 @app.route('/cameras')
+@staff_required('admin','manager')
 def cameras_page():
-    return render_template('cameras.html', cameras=CAMERAS)
+    if not app.config.get('ENABLE_CAMERA_VIEW'):abort(404)
+    return render_template('cameras.html', cameras=validated_cameras())
 
 @app.route('/camera/<int:cam_id>')
+@staff_required('admin','manager')
 def camera_single(cam_id):
-    cam = next((c for c in CAMERAS if c["id"] == cam_id), None)
-    if not cam:
-        return "Камера не найдена", 404
+    cameras=validated_cameras()
+    cam=next((c for c in cameras if c['id']==cam_id),None)
+    if not cam:abort(404)
+    g.camera_frame_origin=cam['origin']
 
     # Определяем индексы для навигации
-    ids = [c["id"] for c in CAMERAS]
+    ids = [c["id"] for c in cameras]
     try:
         idx = ids.index(cam_id)
     except ValueError:
@@ -298,7 +389,7 @@ def parse_order(data):
     name = data.get('customer_name', 'Гость')
     serve_time = data.get('serve_time', 'now')
     main_order = data.get('is_main_order', True)
-    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or serve_time not in ('now', 'later') or type(main_order) is not bool:
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or not name.strip().isprintable() or serve_time not in ('now', 'later') or type(main_order) is not bool:
         raise ValueError('Некорректные данные заказа')
     # Keep the canonical representation of old unmodified orders so their
     # pending idempotency keys still replay after deployment.
@@ -323,7 +414,10 @@ def existing_order(key, scope, digest):
 
 @app.route('/api/order/create', methods=['POST'])
 def api_create_order():
-    return place_order(scope=guest_scope(),source='guest')
+    scope=guest_scope()
+    allowed,retry=public_allowed('guest-order',1000,120,60,scope)
+    if not allowed:return jsonify(error='Слишком много запросов. Повторите отправку с тем же ключом позже.'),429,{'Retry-After':str(retry)}
+    return place_order(scope=scope,source='guest')
 
 
 def place_order(*,scope,source,visit_id=None,actor_id=None):
@@ -369,6 +463,15 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
                 Order.created_at>=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(seconds=60))
             if recent.count()>=30 or recent.filter_by(guest_scope=scope).count()>=8:
                 db.session.rollback();return order_error('Слишком много заказов за минуту. Обратитесь к официанту.',429)
+            # A visit grant is a convenience token, not authority to flood
+            # the kitchen. Large banquets are handled by the staff POS.
+            portions=sum(line[1] for line in variants)
+            if portions>60:
+                db.session.rollback();return order_error('Большой заказ оформите у официанта (не более 60 порций за гостевой заказ).',400)
+            queued=db.session.query(func.coalesce(func.sum(OrderItem.quantity),0)).join(Order,Order.id==OrderItem.order_id).filter(
+                Order.visit_id==bound_id,Order.source=='guest',OrderItem.status.in_(('confirmed','cooking','ready'))).scalar()
+            if int(queued or 0)+portions>120:
+                db.session.rollback();return order_error('У стола слишком много активных порций. Обратитесь к официанту.',429)
         items=MenuItem.query.filter(MenuItem.id.in_(menu_ids)).order_by(MenuItem.id).with_for_update().all()
         if len(items)!=len(menu_ids) or any(not item.available_for_order or item.price<0 for item in items):
             db.session.rollback();return order_error('Одно из блюд недоступно. Обновите меню.',409)
@@ -446,6 +549,9 @@ def record_cash_payment(order_id, expected_total=None, expected_financial_revisi
     if not order:return failure('Заказ не найден',404)
     if expected_total!=order.total_price or expected_financial_revision!=order.financial_revision:
         return failure('Сумма или состав заказа изменились. Проверьте сумму перед учётом наличных.',409)
+    reconciled=order_payment_projections([order])[order.id]['payment_reconciliation']
+    if reconciled=='requires_review':
+        return failure('Запись оплаты противоречит журналу. Не получайте деньги повторно; требуется сверка.',409)
     if order.paid:
         if order.payment_status=='recorded' and order.payment_method=='manual_cash':
             if order.cash_shift_id!=cash_shift_id:
@@ -496,11 +602,7 @@ def admin_login():
         if not allowed:
             return render_template('admin/login.html',error='Слишком много попыток. Попробуйте позже.'), 429, {'Retry-After':str(retry)}
         who = authenticate(request.form.get('username'), request.form.get('password'))
-        if who:
-            session.clear()
-            session['staff_id'] = who.id
-            session['staff_version'] = who.session_version
-            session.permanent = True
+        if who and create_staff_session(who):
             return redirect(url_for(home_endpoint(who.role)))
         return render_template('admin/login.html', error='Неверные данные'), 401
     who = current_staff()
@@ -510,6 +612,7 @@ def admin_login():
 
 @app.route('/admin/logout', methods=['POST'])
 def admin_logout():
+    revoke_staff_session()
     session.clear()
     return redirect(url_for('admin_login'))
 
@@ -550,7 +653,18 @@ def form_int(name, minimum, maximum, default=None):
     return value
 
 
+def lock_catalog_tree():
+    # Serialize concurrent category edits before validating ancestor chains.
+    # SQLite's no-op write acquires the database writer lock, PostgreSQL
+    # rowlocks are taken in stable order.
+    if db.engine.dialect.name=='postgresql':
+        db.session.query(Category.id).order_by(Category.id).with_for_update().all()
+    else:
+        Category.query.update({Category.order:Category.order},synchronize_session=False)
+
+
 def category_values(edit_id=None):
+    lock_catalog_tree()
     name = form_text('name', 100, True)
     slug = form_text('slug', 100, True)
     if not re.fullmatch(r'[\w-]+', slug): raise ValueError('Код категории: буквы, цифры и дефис')
@@ -560,6 +674,7 @@ def category_values(edit_id=None):
     cursor = parent_id
     while cursor is not None:
         if cursor in seen: raise ValueError('Нельзя создать цикл в категориях')
+        if len(seen)>=16:raise ValueError('Не более 16 уровней вложенности категорий')
         seen.add(cursor)
         entry = db.session.get(Category, cursor)
         if not entry: raise ValueError('Родительская категория не найдена')
@@ -604,6 +719,7 @@ def admin_category_edit(id):
 @app.route('/admin/categories/delete/<int:id>', methods=['POST'])
 @admin_required
 def admin_category_delete(id):
+    lock_catalog_tree()
     cat = db.get_or_404(Category,id)
     if cat.items.count() or Category.query.filter_by(parent_id=id).first():
         return catalog_error('Сначала переместите блюда и дочерние категории. История не удаляется.','admin_categories',409)
@@ -636,6 +752,31 @@ def menu_item_values():
     return values
 
 
+def menu_image_url(path):
+    if not isinstance(path,str) or not path or '\\' in path or any(ord(ch)<32 for ch in path):
+        return None
+    match=re.fullmatch(r'(?:/?static/)?uploads/([0-9a-f]{32}\.jpg)',path)
+    if match:return url_for('menu_media',filename=match.group(1))
+    # Legacy images may be static-relative. Never emit stored remote URLs,
+    # traversal or active HTML/SVG as image sources.
+    relative=path.removeprefix('/static/').removeprefix('static/')
+    if relative.startswith('/') or any(p in ('','..','.') for p in relative.split('/')) or any(ch in relative for ch in ('?', '#', ':')):
+        return None
+    if Path(relative).suffix.lower() not in ('.jpg','.jpeg','.png','.webp','.gif'):
+        return None
+    return url_for('static',filename=relative)
+
+
+@app.get('/media/menu/<filename>')
+def menu_media(filename):
+    if not re.fullmatch(r'[0-9a-f]{32}\.jpg',filename):abort(404)
+    folder=Path(app.config['UPLOAD_FOLDER'])
+    if not (folder/filename).is_file():
+        # Maintain old static uploads during a configured storage migration.
+        folder=Path(app.static_folder)/'uploads'
+    return send_from_directory(folder,filename,mimetype='image/jpeg',max_age=86400)
+
+
 def save_menu_image():
     uploaded = request.files.get('image')
     if not uploaded or not uploaded.filename: return None
@@ -643,11 +784,12 @@ def save_menu_image():
     try:
         with warnings.catch_warnings():
             warnings.simplefilter('error', Image.DecompressionBombWarning)
-            with Image.open(uploaded.stream) as image:
+            with Image.open(uploaded.stream,formats=['JPEG','PNG','WEBP']) as image:
                 if image.format not in ('JPEG','PNG','WEBP') or image.width * image.height > 20000000:
                     raise ValueError('Допустимы JPEG, PNG и WebP, до 20 мегапикселей')
                 safe = ImageOps.exif_transpose(image).convert('RGB')
                 safe.thumbnail((1800,1800))
+                safe.info.clear()
                 safe.save(target,format='JPEG',quality=88)
     except (OSError,ValueError,UnidentifiedImageError,Image.DecompressionBombError,Image.DecompressionBombWarning):
         target.unlink(missing_ok=True)
@@ -707,7 +849,8 @@ def admin_item_delete(id):
 @orders_required
 def admin_orders():
     orders = Order.query.order_by(Order.created_at.desc()).limit(500).all()
-    return render_template('admin/orders.html', orders=orders,cash_shifts=open_shift_summaries())
+    return render_template('admin/orders.html', orders=orders,cash_shifts=open_shift_summaries(),
+                           payment_rows=order_payment_projections(orders),reporting_local=reporting_local)
 
 
 @app.route('/admin/order/<int:id>/record-cash',methods=['POST'])
@@ -747,7 +890,11 @@ def api_game_start():
     game_id = GAME_ALIASES.get(game_id, game_id)
     if game_id not in GAME_CATALOG:
         return order_error('Некорректная игра')
-    s = GameSession(game_id=game_id, start_time=datetime.now(timezone.utc).replace(tzinfo=None), guest_scope=guest_scope())
+    scope=guest_cookie_scope()
+    if not scope:return order_error('Откройте страницу игры перед началом',403)
+    allowed,retry=public_allowed('game-start',1500,120,30,scope)
+    if not allowed:return jsonify(error='Слишком много запусков; игра доступна без статистики.'),429,{'Retry-After':str(retry)}
+    s = GameSession(game_id=game_id, start_time=datetime.now(timezone.utc).replace(tzinfo=None), guest_scope=scope)
     db.session.add(s); db.session.commit()
     return jsonify(session_id=s.id)
 
@@ -761,7 +908,10 @@ def api_game_end():
     sid = json_object().get('session_id')
     if type(sid) is not int or not 1<=sid<=2147483647:
         return order_error('Некорректная сессия')
-    scope = guest_scope()
+    scope=guest_cookie_scope()
+    if not scope:return order_error('Сессия не найдена',404)
+    allowed,retry=public_allowed('game-end',1800,180,60,scope)
+    if not allowed:return jsonify(error='Слишком много запросов'),429,{'Retry-After':str(retry)}
     owned = GameSession.query.filter_by(id=sid, guest_scope=scope)
     if not owned.with_entities(GameSession.id).first():
         return order_error('Сессия не найдена',404)
@@ -789,34 +939,35 @@ def report_days():
 @app.route('/api/sales/data')
 @reports_required
 def api_sales_data():
-    days = report_days(); since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
-    orders = Order.query.filter(Order.created_at>=since).all()
+    days = report_days(); since,until,start,end=accounting_period(days)
+    orders = Order.query.filter(Order.created_at>=since,Order.created_at<=until).all()
     # Revenue is recognized on payment date, not the creation date. Historic
     # fake-paid records are deliberately separate and require reconciliation.
-    paid_orders = recorded_orders_query(since).all()
+    paid_orders,needs_review,projections = recorded_orders_for_period(since,until)
     daily_revenue = {}; item_sales = {}
     for order in paid_orders:
-        day=order.paid_at.strftime('%Y-%m-%d')
+        day=reporting_local(order.paid_at).date().isoformat()
         daily_revenue[day]=daily_revenue.get(day,0)+order.total_price
         for item in order.items:
             if item.status=='cancelled':continue
             item_sales[item.display_name]=item_sales.get(item.display_name,0)+item.quantity
     total_revenue=sum(o.total_price for o in paid_orders)
-    refunds=period_refunds(since);channels=period_channel_totals(paid_orders,refunds)
+    refunds=period_refunds(since,until);channels=period_channel_totals(paid_orders,refunds,projections)
     # Sales are booked on receipt date, refunds on refund date (possibly of an
     # older order); the chart is net money, gross sales remain available.
     for event in refunds:
-        day=event.created_at.strftime('%Y-%m-%d')
+        day=reporting_local(event.created_at).date().isoformat()
         daily_revenue[day]=daily_revenue.get(day,0)-event.total
     unallocated=[o for o in paid_orders if o.payment_method=='manual_cash' and o.cash_shift_id is None]
-    events=OrderEvent.query.filter(OrderEvent.event_type=='fulfillment', OrderEvent.created_at>=since).order_by(OrderEvent.id).all()
+    events=OrderEvent.query.filter(OrderEvent.event_type=='fulfillment', OrderEvent.created_at>=since, OrderEvent.created_at<=until).order_by(OrderEvent.id).all()
     started={}; elapsed=[]
     for event_record in events:
         if event_record.detail=='cooking': started[event_record.order_id]=event_record.created_at
         if event_record.detail=='ready' and event_record.order_id in started:
             elapsed.append(max(0,(event_record.created_at-started[event_record.order_id]).total_seconds()))
     legacy = [o for o in orders if o.payment_status=='legacy_unverified']
-    return jsonify(daily_revenue=dict(sorted(daily_revenue.items())),
+    return jsonify(daily_revenue=dict(sorted(daily_revenue.items())),start=start,end=end,timezone=app.config["RESTAURANT_TIMEZONE"],
+        reconciliation_count=len(needs_review),reconciliation_total=sum(o.total_price for o in needs_review),
         top_items=sorted(item_sales.items(),key=lambda x:x[1],reverse=True)[:10],
         total_orders=len(orders), paid_orders=len(paid_orders),
         total_revenue=total_revenue, **channels, unallocated_cash_count=len(unallocated), unallocated_cash_total=sum(o.total_price for o in unallocated), avg_check=round(total_revenue/len(paid_orders),2) if paid_orders else 0,
@@ -860,12 +1011,15 @@ def kitchen_admin():
 @app.cli.command('init-db')
 def init_db():
     """Set up a disposable development DB; use db upgrade for existing installations."""
+    if app.config.get('PRODUCTION_MODE'):raise click.ClickException('На боевой БД используйте проверенные миграции: flask db upgrade')
     db.create_all()
     print('Database initialized.')
 
 
 @app.route('/api/help-request', methods=['POST'])
 def api_help_request():
+    allowed,retry=public_allowed('guest-help',1000,100,10,guest_scope())
+    if not allowed:return jsonify(error='Слишком много вызовов. Повторите позже.'),429,{'Retry-After':str(retry)}
     data=json_object()
     visit,problem=guest_order_context()
     if problem:
@@ -912,25 +1066,26 @@ def export_text(value):
 
 def get_orders_for_period(days):
     """Возвращает заказы за указанное количество дней (по дате создания)."""
-    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
-    return Order.query.filter(Order.created_at >= since).order_by(Order.created_at.desc()).all()
+    since,until,_,_=accounting_period(days)
+    return Order.query.filter(Order.created_at>=since,Order.created_at<=until).order_by(Order.created_at.desc()).all()
 
 @app.route('/admin/orders/export/excel')
 @reports_required
 def admin_orders_export_excel():
     days = report_days()
     orders = get_orders_for_period(days)
+    payment_rows=order_payment_projections(orders)
 
     wb = Workbook()
     ws = wb.active
     ws.title = f"Заказы за {days} дн."
-    ws.append(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник", "До скидки", "Скидка", "Исходная сумма", "Разделён из", "Кассовая смена"])
+    ws.append(["Номер заказа", "Дата (местное время)", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник", "До скидки", "Скидка", "Исходная сумма", "Разделён из", "Кассовая смена", "Сверка оплаты", "Получено наличными", "Получено картой", "Возвращено наличными (вся история заказа)", "Возвращено на карту (вся история заказа)", "Нетто поступлений (вся история заказа)"])
 
     for order in orders:
         items = ', '.join(f"{item.configured_name} x{item.quantity}" + (" (ОТМЕНЕНО)" if item.status=="cancelled" else "") for item in order.items)
         ws.append([
             order.order_number,
-            order.created_at.strftime('%d.%m.%Y %H:%M'),
+            reporting_local(order.created_at).strftime('%d.%m.%Y %H:%M'),
             order.total_price,
             order.fulfillment_status,
             order.payment_status,
@@ -939,7 +1094,8 @@ def admin_orders_export_excel():
             export_text(order.table_label or ""),
             order.visit_id or "",
             order.source or "legacy",
-            order.subtotal_price, order.discount_amount, order.original_total, order.split_from_order_id or "", order.cash_shift_id or ""
+            order.subtotal_price, order.discount_amount, order.original_total, order.split_from_order_id or "", order.cash_shift_id or "",
+            *[payment_rows[order.id][k] for k in ("payment_reconciliation","cash_paid","card_paid","cash_returned","card_returned","net_recorded")]
         ])
 
     output = io.BytesIO()
@@ -958,15 +1114,16 @@ def admin_orders_export_excel():
 def admin_orders_export_csv():
     days = report_days()
     orders = get_orders_for_period(days)
+    payment_rows=order_payment_projections(orders)
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Номер заказа", "Дата", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник", "До скидки", "Скидка", "Исходная сумма", "Разделён из", "Кассовая смена"])
+    writer.writerow(["Номер заказа", "Дата (местное время)", "Сумма", "Статус", "Учёт оплаты", "Блюда", "Зал", "Стол", "Счёт", "Источник", "До скидки", "Скидка", "Исходная сумма", "Разделён из", "Кассовая смена", "Сверка оплаты", "Получено наличными", "Получено картой", "Возвращено наличными (вся история заказа)", "Возвращено на карту (вся история заказа)", "Нетто поступлений (вся история заказа)"])
     for order in orders:
         items = ', '.join(f"{item.configured_name} x{item.quantity}" + (" (ОТМЕНЕНО)" if item.status=="cancelled" else "") for item in order.items)
         writer.writerow([
             order.order_number,
-            order.created_at.strftime('%d.%m.%Y %H:%M'),
+            reporting_local(order.created_at).strftime('%d.%m.%Y %H:%M'),
             order.total_price,
             order.fulfillment_status,
             order.payment_status,
@@ -975,7 +1132,8 @@ def admin_orders_export_csv():
             export_text(order.table_label or ""),
             order.visit_id or "",
             order.source or "legacy",
-            order.subtotal_price, order.discount_amount, order.original_total, order.split_from_order_id or "", order.cash_shift_id or ""
+            order.subtotal_price, order.discount_amount, order.original_total, order.split_from_order_id or "", order.cash_shift_id or "",
+            *[payment_rows[order.id][k] for k in ("payment_reconciliation","cash_paid","card_paid","cash_returned","card_returned","net_recorded")]
         ])
 
     output.seek(0)
@@ -991,7 +1149,8 @@ def admin_orders_export_csv():
 def admin_orders_export_print():
     days = report_days()
     orders = get_orders_for_period(days)
-    return render_template('admin/orders_print.html', orders=orders, days=days)
+    return render_template('admin/orders_print.html', orders=orders, days=days,
+                           payment_rows=order_payment_projections(orders),reporting_local=reporting_local)
 
 @app.route('/admin/order/<int:id>/print', methods=['POST'])
 @staff_required('admin','cashier')

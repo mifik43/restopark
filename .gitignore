@@ -37,3 +37,19 @@ uploads/
 
 cameras_config.py
 хотелки*
+# Runtime secrets, snapshots and local vendor installation
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
+*.dump
+*.bak
+*.pem
+*.key
+*.p12
+*.pfx
+node_modules/

@@ -68,7 +68,7 @@
     <footer id="mazeHelp">Передвигай шарик кнопками, свайпами или стрелками / WASD. Управление наклоном включается по желанию; при запросе разреши датчики. Время стартует с первого удачного шага. При смене вкладки игра сама ставится на паузу.</footer>
 </main>
 <script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
     'use strict';
     const canvas = document.getElementById('mazeCanvas'), ctx = canvas.getContext('2d'),

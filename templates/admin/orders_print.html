@@ -12,12 +12,12 @@
     </style>
 </head>
 <body>
-    <h2>Заказы за последние {{ days }} дней</h2>
-    <button class="no-print" onclick="window.print()">Печать / Сохранить как PDF</button>
+    <h2>Заказы за последние {{ days }} календарных дней</h2><p>Возвраты и нетто: вся история выбранных заказов, не денежные поступления за период.</p>
+    <button class="no-print" data-print-page="true">Печать / Сохранить как PDF</button>
     <table>
         <tr>
             <th>Номер</th>
-            <th>Дата</th><th>Зал / стол</th>
+            <th>Местное время</th><th>Зал / стол</th>
             <th>Сумма</th>
             <th>Статус</th><th>Учёт оплаты</th>
             <th>Блюда</th>
@@ -25,9 +25,9 @@
         {% for order in orders %}
         <tr>
             <td>{{ order.order_number }}</td>
-            <td>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ order.room_name or '—' }} / {{ order.table_label or '—' }}</td>
+            <td>{{ reporting_local(order.created_at).strftime('%d.%m.%Y %H:%M') }}</td><td>{{ order.room_name or '—' }} / {{ order.table_label or '—' }}</td>
             <td>{{ order.total_price }} ₽{% if order.discount_amount %} (скидка {{ order.discount_amount }} ₽){% endif %}</td>
-            <td>{{ order.fulfillment_status }}</td><td>{{ "Без оплаты" if order.total_price == 0 else order.payment_status }}</td>
+            <td>{{ order.fulfillment_status }}</td><td>{{ "Без оплаты" if order.total_price == 0 else order.payment_status }}<br>{% set pay=payment_rows[order.id] %}{% if pay.payment_reconciliation=='requires_review' %}Нужна сверка{% elif pay.payment_reconciliation=='historical_unallocated' %}Старая запись без смены{% else %}Получено наличными {{ pay.cash_paid }} ₽ / картой {{ pay.card_paid }} ₽{% endif %}<br>Возвращено {{ pay.refunded_total }} ₽ · Нетто {{ pay.net_recorded if pay.net_recorded is not none else 'неизвестно' }}{% if pay.net_recorded is not none %} ₽{% endif %}</td>
             <td>
                 {% for item in order.items %}
                     {% if item.status == "cancelled" %}Отменено: {{ item.configured_name }} x{{ item.quantity }} ({{ item.cancel_reason }}){% else %}{{ item.configured_name }} x{{ item.quantity }}{% endif %}{% if not loop.last %}, {% endif %}
@@ -36,5 +36,5 @@
         </tr>
         {% endfor %}
     </table>
-</body>
+<script src="/static/js/security-ui.js"></script></body>
 </html>

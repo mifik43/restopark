@@ -9,7 +9,11 @@ def env_flag(name, default=False):
 class Config:
     # A missing secret is safe for an isolated development process only. Set a
     # stable, randomly generated secret in every production worker.
+    EXPLICIT_SECRET_KEY = bool(os.getenv('SECRET_KEY'))
     SECRET_KEY = os.getenv('SECRET_KEY') or secrets.token_hex(32)
+    PRODUCTION_MODE = env_flag('RESTOPARK_PRODUCTION', False)
+    TRUST_REVERSE_PROXY = env_flag('TRUST_REVERSE_PROXY', False)
+    ENABLE_CAMERA_VIEW = env_flag('ENABLE_CAMERA_VIEW', False)
     SQLALCHEMY_DATABASE_URI = os.getenv('DATABASE_URL') or 'sqlite:///restopark.db'
     if SQLALCHEMY_DATABASE_URI.startswith('postgres://'):
         SQLALCHEMY_DATABASE_URI = SQLALCHEMY_DATABASE_URI.replace('postgres://', 'postgresql://', 1)
@@ -19,6 +23,7 @@ class Config:
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = 'Lax'
     SESSION_COOKIE_SECURE = env_flag('SESSION_COOKIE_SECURE', True)
+    SESSION_REFRESH_EACH_REQUEST = False
     WTF_CSRF_TIME_LIMIT = 12 * 60 * 60
     # Production guest ordering is scoped to an active table visit.
     ALLOW_UNASSIGNED_GUEST_ORDERS = env_flag('ALLOW_UNASSIGNED_GUEST_ORDERS', False)

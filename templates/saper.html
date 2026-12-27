@@ -72,7 +72,7 @@
   <p>Флажки: включи режим кнопкой, нажми правой кнопкой мыши или удерживай клетку. На клавиатуре — стрелки, Enter/Space и F. На телефоне большое поле можно прокручивать.</p>
 </main>
 <script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   'use strict';
   const DIFFICULTY = {

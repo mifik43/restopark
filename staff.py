@@ -4,6 +4,7 @@ import re
 import secrets
 import hashlib
 import time
+from datetime import datetime, timedelta, timezone
 
 import click
 from flask import abort, current_app, g, jsonify, redirect, request, session, url_for
@@ -11,6 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from models import db, StaffUser, LoginRateLimit
+from security_models import StaffSession
+from security import token_digest, hash_rate_key, atomic_increment
 
 ROLES = ('admin', 'manager', 'cashier', 'kitchen', 'waiter', 'warehouse')
 OPERATIONS = ('admin', 'manager', 'cashier', 'kitchen', 'waiter')
@@ -18,16 +21,63 @@ OPERATIONS = ('admin', 'manager', 'cashier', 'kitchen', 'waiter')
 DUMMY_HASH = generate_password_hash(secrets.token_hex(32))
 
 
+def utc_now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def clear_staff_cookie():
+    for key in ('staff_id','staff_version','staff_token'):
+        session.pop(key,None)
+
+
 def current_staff():
     if 'staff' not in g:
-        staff_id = session.get('staff_id')
-        staff = db.session.get(StaffUser, staff_id) if type(staff_id) is int else None
-        if not staff or not staff.is_active or staff.session_version != session.get('staff_version'):
-            staff = None
-            session.pop('staff_id', None)
-            session.pop('staff_version', None)
-        g.staff = staff
+        staff_id=session.get('staff_id');version=session.get('staff_version')
+        digest=token_digest(session.get('staff_token'))
+        record=db.session.get(StaffSession,digest) if digest and type(staff_id) is int and type(version) is int else None
+        staff=db.session.get(StaffUser,staff_id) if record and record.staff_id==staff_id and record.session_version==version and record.revoked_at is None and record.expires_at>utc_now() else None
+        if not staff or not staff.is_active or staff.session_version!=version:
+            staff=None
+            clear_staff_cookie()
+        g.staff=staff
     return g.staff
+
+
+def revoke_staff_session():
+    digest=token_digest(session.get('staff_token'))
+    if digest:
+        now=utc_now()
+        db.session.query(StaffSession).filter_by(token_hash=digest,revoked_at=None).update(
+            {StaffSession.revoked_at:now},synchronize_session=False)
+        db.session.commit()
+    clear_staff_cookie()
+    g.staff=None
+
+
+def create_staff_session(who):
+    # Revalidate under a staff row lock: a concurrent password change or
+    # account disable after authentication must not create a new live session.
+    ident,version=who.id,who.session_version
+    changed=StaffUser.query.filter_by(id=ident,is_active=True,session_version=version).update(
+        {StaffUser.session_version:StaffUser.session_version},synchronize_session=False)
+    if changed!=1:
+        db.session.rollback();return False
+    now=utc_now()
+    # Limit retained cookies per actor, preserving ordinary multiple devices.
+    StaffSession.query.filter(StaffSession.expires_at<=now).delete(synchronize_session=False)
+    records=StaffSession.query.filter_by(staff_id=ident,revoked_at=None).order_by(StaffSession.created_at.desc(),StaffSession.token_hash).all()
+    for old in records[9:]:old.revoked_at=now
+    previous=token_digest(session.get('staff_token'))
+    if previous:
+        StaffSession.query.filter_by(token_hash=previous,revoked_at=None).update({StaffSession.revoked_at:now},synchronize_session=False)
+    token=secrets.token_urlsafe(32)
+    db.session.add(StaffSession(token_hash=token_digest(token),staff_id=ident,session_version=version,
+        created_at=now,expires_at=now+current_app.permanent_session_lifetime))
+    db.session.commit()
+    session.clear()
+    session.update(staff_id=ident,staff_version=version,staff_token=token)
+    session.permanent=True
+    return True
 
 
 def staff_required(*roles):
@@ -50,7 +100,7 @@ def staff_required(*roles):
 
 def guest_scope():
     token = session.get('guest_scope')
-    if not isinstance(token, str):
+    if token_digest(token) is None:
         token = secrets.token_urlsafe(32)
         session['guest_scope'] = token
     return hashlib.sha256(token.encode()).hexdigest()
@@ -66,23 +116,13 @@ def register_login_attempt(username):
     bucket=int(time.time())//900
     login=(username or '').strip().lower()[:80] if isinstance(username,str) else ''
     address=request.remote_addr or 'unknown'
-    secret=current_app.secret_key
-    if isinstance(secret,str): secret=secret.encode()
-    def key(value): return hmac.new(secret,value.encode(),hashlib.sha256).hexdigest()
-    # Both network-wide and per-user-per-network caps. Increment atomically,
-    # including failed and successful attempts; do not allow resets via login.
-    if db.engine.dialect.name=='postgresql':
-        from sqlalchemy.dialects.postgresql import insert
-    elif db.engine.dialect.name=='sqlite':
-        from sqlalchemy.dialects.sqlite import insert
-    else: raise RuntimeError('Unsupported login-throttle database')
     table=LoginRateLimit.__table__
-    allowed=True
-    for value,limit in [('ip:'+address,60),('login:'+address+'\0'+login,10)]:
-        stmt=insert(table).values(key=key(value),bucket=bucket,attempts=1)
-        stmt=stmt.on_conflict_do_update(index_elements=['key','bucket'],set_={'attempts':table.c.attempts+1}).returning(table.c.attempts)
-        attempts=db.session.execute(stmt).scalar_one()
-        allowed=allowed and attempts<=limit
+    # Stop at the shared-IP bound before allocating a username-specific bucket.
+    # The update caps values; a sustained source cannot grow rows or counters
+    # indefinitely simply by changing the submitted username.
+    allowed=atomic_increment(table,hash_rate_key('ip:'+address),bucket,60)
+    if allowed:
+        allowed=atomic_increment(table,hash_rate_key('login:'+address+'\0'+login),bucket,10)
     db.session.query(LoginRateLimit).filter(LoginRateLimit.bucket < bucket-1).delete(synchronize_session=False)
     db.session.commit()
     return allowed, 900-int(time.time())%900
@@ -100,7 +140,7 @@ def authenticate(username, password):
     configured_name = current_app.config.get('ADMIN_USERNAME')
     configured_password = current_app.config.get('ADMIN_PASSWORD')
     if (user is None and isinstance(configured_name, str) and isinstance(configured_password, str)
-            and configured_password and len(configured_password)<=512
+            and 12<=len(configured_password)<=512
             and re.fullmatch(r'[\w.@-]{1,80}', login)
             and hmac.compare_digest(configured_name.strip().lower().encode(), login.encode())
             and hmac.compare_digest(configured_password.encode(), password.encode())
@@ -141,7 +181,7 @@ def init_staff(app):
         if not user: raise click.ClickException('Unknown account.')
         if user.role=='admin' and user.is_active and StaffUser.query.filter_by(role='admin',is_active=True).count()<=1:
             raise click.ClickException('Cannot disable the last administrator.')
-        user.is_active=False; user.session_version+=1; db.session.commit(); click.echo('Staff account disabled.')
+        user.is_active=False; user.session_version+=1; StaffSession.query.filter_by(staff_id=user.id).delete(synchronize_session=False); db.session.commit(); click.echo('Staff account disabled.')
 
     @app.cli.command('staff-password')
     @click.argument('username')
@@ -150,4 +190,4 @@ def init_staff(app):
         if not 12<=len(password)<=512: raise click.ClickException('Password must be 12–512 characters.')
         user=StaffUser.query.filter_by(username=username.strip().lower()).one_or_none()
         if not user: raise click.ClickException('Unknown account.')
-        user.password_hash=generate_password_hash(password); user.session_version+=1; db.session.commit(); click.echo('Password changed; previous sessions revoked.')
+        user.password_hash=generate_password_hash(password); user.session_version+=1; StaffSession.query.filter_by(staff_id=user.id).delete(synchronize_session=False); db.session.commit(); click.echo('Password changed; previous sessions revoked.')

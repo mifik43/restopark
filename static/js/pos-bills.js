@@ -97,7 +97,7 @@ function appendOrderBillControls(row,o){
     if(o.split_from_order_id)row.append(node('p','Разделён из заказа №'+o.split_from_order_id,'small'));
     if(Number(o.discount_amount)>0)row.append(node('p','Подытог '+fmt(o.subtotal_price)+' · скидка −'+fmt(o.discount_amount)+' · к оплате '+fmt(o.total_price),'bill-discount'));
     if(o.original_total_price!=null&&Number(o.original_total_price)!==Number(o.total_price))row.append(node('p','Первоначально: '+fmt(o.original_total_price),'small'));
-    if(o.payment_status!=='unpaid'||o.status==='cancelled')return;
+    if(o.payment_status!=='unpaid'||o.payment_reconciliation==='requires_review'||o.status==='cancelled')return;
     const active=o.items.filter(i=>i.status!=='cancelled'),actions=node('div',null,'stack');
     if(!Number(o.discount_amount)&&active.reduce((n,i)=>n+i.quantity,0)>1)actions.append(button('Разделить заказ',()=>openBillDialog('split',o)));
     if(canConfigure&&active.length)actions.append(button(Number(o.discount_amount)>0?'Изменить скидку':'Скидка',()=>openBillDialog('discount',o)));
