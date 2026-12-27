@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Крестики-нолики — RestoPark</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/arcade-classic.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/tic-tac-toe.css') }}">
+</head>
+<body>
+<main class="arcade-shell ttt-shell">
+    <header class="arcade-header">
+        <div>
+            <h1>❎ Крестики-нолики</h1>
+            <p>Три в ряд · вдвоём или с компьютером</p>
+        </div>
+        <a href="{{ url_for('games_page') }}" class="arcade-back">← Все игры</a>
+    </header>
+    <div class="game-toolbar ttt-settings">
+        <label for="gameMode">Игра:
+            <select id="gameMode">
+                <option value="computer" selected>С компьютером</option>
+                <option value="two">Вдвоём</option>
+            </select>
+        </label>
+        <label id="difficultyLabel" for="difficulty">Уровень:
+            <select id="difficulty">
+                <option value="easy" selected>Лёгкий</option>
+                <option value="hard">Сложный</option>
+            </select>
+        </label>
+    </div>
+    <div class="ttt-score" aria-label="Счёт раундов">
+        <div class="score-box ttt-score-x"><span>Крестики · X</span><strong id="scoreX">0</strong><small id="scoreXName">Вы</small></div>
+        <div class="score-box"><span>Ничьи</span><strong id="scoreDraw">0</strong><small>Без победителя</small></div>
+        <div class="score-box ttt-score-o"><span>Нолики · O</span><strong id="scoreO">0</strong><small id="scoreOName">Компьютер</small></div>
+    </div>
+    <div class="ttt-status game-status" id="gameStatus" role="status" aria-live="polite">Ваш ход: поставьте крестик.</div>
+    <div class="ttt-board" id="tttBoard" role="group" aria-label="Поле три на три" aria-describedby="tttInstructions"></div>
+    <div class="game-toolbar ttt-controls">
+        <button type="button" class="primary" id="newRoundBtn">Заново</button>
+        <button type="button" id="resetScoreBtn">Сбросить счёт</button>
+    </div>
+    <p class="arcade-instructions" id="tttInstructions">Соберите три одинаковых знака по горизонтали, вертикали или диагонали. Крестики ходят первыми. Нажмите на свободную клетку; с клавиатуры — стрелки и Enter или пробел. При смене режима или уровня начинается новая серия.</p>
+    <noscript><p class="arcade-instructions">Для игры необходимо включить JavaScript.</p></noscript>
+</main>
+<script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
+<script src="{{ url_for('static', filename='js/tic-tac-toe.js') }}"></script>
+</body>
+</html>

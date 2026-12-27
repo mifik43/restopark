@@ -1,4 +1,4 @@
-"""Exercise all ten links, first real actions, shared telemetry and mobile layout."""
+"""Exercise all twelve links, first real actions, shared telemetry and mobile layout."""
 import os
 import time
 from playwright.sync_api import sync_playwright, expect
@@ -25,7 +25,7 @@ with arcade_server() as (base,sessions):
         page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
         page.goto(base+'/games');check_layout(page)
         cards=page.locator('.game-card')
-        expect(cards).to_have_count(10)
+        expect(cards).to_have_count(12)
         paths=cards.evaluate_all('(links)=>links.map(a=>a.getAttribute("href"))')
         for path in paths:
             old=len(sessions())
@@ -49,10 +49,10 @@ with arcade_server() as (base,sessions):
                     page.locator('[data-game-start]').first.tap()
             assert response.value.ok,path
             row=wait_sessions(sessions,lambda rows:len(rows)==old+1)[-1]
-            assert row[1]==('game3d' if path=='/game-3d' else path.lstrip('/')),row
+            assert row[1]==({'/game-3d':'game3d','/tic-tac-toe':'tic_tac_toe','/odd-one':'odd_one'}.get(path,path.lstrip('/'))),row
             # Closing the game by clicking its real return link must end the session.
             page.locator('a[href="/games"]').first.click()
-            expect(page.locator('.game-card')).to_have_count(10)
+            expect(page.locator('.game-card')).to_have_count(12)
             wait_sessions(sessions,lambda rows:all(r[2] for r in rows))
         assert not errors,errors
         assert not blocked,blocked
@@ -78,4 +78,4 @@ with arcade_server() as (base,sessions):
         page.locator('#pauseBtn').tap()
         assert not errors,errors
         browser.close()
-        print('PASS: all ten game routes through real catalog, 320px controls, real start/end, rapid restart race, offline telemetry and zero external requests.')
+        print('PASS: all twelve game routes through real catalog, 320px controls, real start/end, rapid restart race, offline telemetry and zero external requests.')

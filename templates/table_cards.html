@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172b2b">
+  <title>Карточки за столом · RestoPark</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/table-cards.css') }}">
+  <script defer src="{{ url_for('static', filename='js/table-cards.js') }}"></script>
+</head>
+<body>
+<main>
+  <header><span class="brand">RESTOPARK</span><a href="{{ url_for('games_page') }}">← Развлечения</a></header>
+  <section class="intro">
+    <span class="eyebrow">ОДИН ЭКРАН · ВСЯ КОМПАНИЯ</span>
+    <h1>Карточки за столом</h1>
+    <p>Выберите тему, прочитайте карточку вслух и передайте слово следующему. Можно пропустить любой вопрос, здесь нет правильных ответов (кроме загадок).</p>
+  </section>
+  <fieldset>
+    <legend>Выберите тему</legend>
+    <div class="topics">
+      <button type="button" class="topic" data-topic="riddles" aria-pressed="true">🧩 Загадки</button>
+      <button type="button" class="topic" data-topic="stories" aria-pressed="false">✨ Фантазия</button>
+      <button type="button" class="topic" data-topic="together" aria-pressed="false">🫶 Вместе</button>
+    </div>
+  </fieldset>
+  <section class="card" aria-labelledby="prompt" aria-live="polite">
+    <div class="card-top"><span id="category">Загадки</span><span id="position">1 / 12</span></div>
+    <h2 id="prompt">Загрузка карточки…</h2>
+    <p id="reveal-text" hidden></p>
+  </section>
+  <div class="controls">
+    <button type="button" id="previous">← Назад</button>
+    <button type="button" id="reveal" aria-expanded="false" aria-controls="reveal-text">Показать ответ</button>
+    <button type="button" id="next" class="primary">Следующая →</button>
+  </div>
+  <button type="button" id="shuffle" class="shuffle">↻ Перемешать карточки этой темы</button>
+  <p class="footnote">Играйте в любом порядке. Не нужно записывать имена, ответы или результаты. Карточку можно пропустить.</p>
+  <noscript>Для переключения карточек нужен JavaScript. <a href="{{ url_for('games_page') }}">Вернуться в развлечения</a></noscript>
+</main>
+</body>
+</html>

@@ -12,7 +12,7 @@
   <header class="cinema-header">
     <div><p class="eyebrow">RESTOPARK · ТИХИЙ КИНОЗАЛ</p>
       <h1>Маленькие сказки</h1>
-      <p class="intro">Две добрые истории для всей семьи, пока готовится заказ.</p>
+      <p class="intro">Добрые истории и мини-сериал для всей семьи, пока готовится заказ.</p>
     </div>
     <nav class="cinema-nav" aria-label="Разделы развлечений">
       <a class="home-link" href="{{ url_for('games_page') }}">Игры</a>
@@ -49,14 +49,51 @@
       </div>
       <button id="replayFilm" class="secondary-button" type="button" aria-label="С начала">↻ <span>С начала</span></button>
     </div>
+    <nav id="seasonNav" class="season-nav" aria-label="Серии первого сезона" hidden>
+      <button id="previousEpisode" type="button" class="secondary-button" disabled>← Предыдущая</button>
+      <span id="seasonPosition" class="season-position">Серия 1 из 3</span>
+      <button id="nextEpisode" type="button" class="secondary-button">Следующая →</button>
+    </nav>
     <p id="playerStatus" class="status-text" aria-live="polite">Мультфильм не запустится сам. Нажмите «Смотреть», когда будете готовы.</p>
     <details class="transcript">
       <summary>Прочитать историю целиком</summary>
       <ol id="storyText"></ol>
     </details>
   </section>
-  <section class="catalog" aria-label="Выбор истории">
-    <div class="catalog-heading"><h2>Плейлист</h2><span>2 истории</span></div>
+  <section class="catalog season-catalog" aria-label="Мини-сериал Остров маленьких чудес">
+    <div class="season-heading">
+      <div>
+        <p class="eyebrow">НОВЫЙ МИНИ-СЕРИАЛ · СЕЗОН 1</p>
+        <h2>Остров маленьких чудес</h2>
+        <p>Один остров, два друга — Мохлик и птичка Пёрыш — и три маленьких приключения.</p>
+      </div>
+      <button id="resumeSeason" class="play-button season-resume" type="button">▶ Перейти к сериалу</button>
+    </div>
+    <p class="season-details"><span>3 серии · 2:52 · Без звука</span><span id="seasonProgressSummary">0 из 3 просмотрено</span></p>
+    <div class="season-episodes">
+      <button class="season-card" id="episodeIslandLetter" type="button" data-episode="island-letter" aria-pressed="false">
+        <canvas id="islandLetterPoster" width="480" height="270" aria-hidden="true"></canvas>
+        <span class="episode-info"><span class="episode-kicker">СЕРИЯ 01 · 0:54</span><strong>Письмо от моря</strong><span>Друзья спасают бумажную лодочку и находят необычное послание.</span>
+          <progress class="series-progress" max="54" value="0" aria-hidden="true"></progress><span class="series-progress-text">Не начато</span>
+        </span>
+      </button>
+      <button class="season-card" id="episodeIslandBridge" type="button" data-episode="island-bridge" aria-pressed="false">
+        <canvas id="islandBridgePoster" width="480" height="270" aria-hidden="true"></canvas>
+        <span class="episode-info"><span class="episode-kicker">СЕРИЯ 02 · 0:57</span><strong>Мостик для друга</strong><span>Дорогу преграждает ручеёк, а вместе всё становится возможным.</span>
+          <progress class="series-progress" max="57" value="0" aria-hidden="true"></progress><span class="series-progress-text">Не начато</span>
+        </span>
+      </button>
+      <button class="season-card" id="episodeIslandLight" type="button" data-episode="island-light" aria-pressed="false">
+        <canvas id="islandLightPoster" width="480" height="270" aria-hidden="true"></canvas>
+        <span class="episode-info"><span class="episode-kicker">СЕРИЯ 03 · 1:01</span><strong>Свет на острове</strong><span>Вечерний маяк хранит загадку. Друзья вернут острову тёплый свет.</span>
+          <progress class="series-progress" max="61" value="0" aria-hidden="true"></progress><span class="series-progress-text">Не начато</span>
+        </span>
+      </button>
+    </div>
+    <p class="storage-note">Позиция в сериале сохраняется только в этом браузере, если локальное хранение доступно. Серии не запускаются автоматически.</p>
+  </section>
+  <section class="catalog" aria-label="Отдельные короткие истории">
+    <div class="catalog-heading"><h2>Отдельные короткие истории</h2><span>2 истории</span></div>
     <div class="episodes">
       <button class="episode-card" id="episodeGarden" type="button" data-episode="garden" aria-pressed="true">
         <canvas id="gardenPoster" width="480" height="270" aria-hidden="true"></canvas>
@@ -70,6 +107,7 @@
   </section>
   <footer class="cinema-footer">Собственные сюжеты и рисованные персонажи · Создано для тихого просмотра · Без сторонних видео и музыки</footer>
 </main>
+<script src="{{ url_for('static', filename='js/cartoon-island.js') }}"></script>
 <script src="{{ url_for('static', filename='js/cartoons.js') }}"></script>
 </body>
 </html>

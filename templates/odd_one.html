@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Найди лишнее — RestoPark</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/odd-one.css') }}">
+</head>
+<body>
+  <main class="odd-game" aria-labelledby="oddTitle">
+    <header class="odd-header">
+      <div>
+        <span class="game-kicker">Лёгкая мини-игра</span>
+        <h1 id="oddTitle">Найди лишнее</h1>
+        <p>Посмотри на карточки и выбери одну, которая отличается. Времени сколько угодно!</p>
+      </div>
+      <a class="odd-back" href="{{ url_for('games_page') }}">← Все игры</a>
+    </header>
+
+    <section class="odd-summary" aria-label="Прогресс">
+      <div><span class="summary-label">Задание</span><strong id="oddRound">—</strong></div>
+      <div><span class="summary-label">Решено</span><strong id="oddSolved">0</strong></div>
+      <div><span class="summary-label">Без подсказок</span><strong id="oddUnaided">0</strong></div>
+    </section>
+
+    <div class="odd-controls">
+      <label class="mode-label" for="oddDifficulty">Сложность
+        <select id="oddDifficulty">
+          <option value="easy">Легко · 4 карточки</option>
+          <option value="normal">Обычно · 6 карточек</option>
+          <option value="hard">Внимательно · 9 карточек</option>
+        </select>
+      </label>
+      <button id="oddStart" class="button-primary" type="button" data-game-start>Начать игру</button>
+    </div>
+
+    <div class="progress-track" role="progressbar" id="oddProgress" aria-label="Решённые задания" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0">
+      <span></span>
+    </div>
+
+    <section class="rule-panel" aria-label="Текущее задание">
+      <h2 id="oddRule">Готов играть?</h2>
+      <p id="oddStatus" class="odd-status" role="status" aria-live="polite" aria-atomic="true">Выбери сложность и нажми «Начать игру».</p>
+    </section>
+
+    <div id="oddBoard" class="odd-board" role="group" aria-label="Карточки" aria-describedby="oddRule oddInstructions" data-count="4">
+      {% for index in range(4) %}
+      <div class="odd-tile placeholder" aria-hidden="true">?</div>
+      {% endfor %}
+    </div>
+
+    <div class="odd-actions">
+      <button id="oddHint" class="button-secondary" type="button" disabled>Подсказка</button>
+      <button id="oddNext" class="button-primary" type="button" disabled>Следующее задание →</button>
+    </div>
+
+    <p id="oddInstructions" class="odd-instructions">Нажимай пальцем или мышью. С клавиатуры — стрелки и Enter; цифры 1–9 выбирают карточку. Если ошибёшься, можно попробовать снова.</p>
+    <noscript><p>Для игры необходимо включить JavaScript.</p></noscript>
+  </main>
+  <script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/odd-one.js') }}"></script>
+</body>
+</html>

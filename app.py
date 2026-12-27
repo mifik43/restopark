@@ -103,6 +103,8 @@ def menu_page():
 # The public arcade and analytics share one allowlist; keep historical game3d
 # identifiers so old sessions remain part of the same report.
 GAME_CATALOG = {
+    'tic_tac_toe': ('tic_tac_toe', 'Крестики-нолики', '⭕', 'Лёгкая', 'Играй вдвоём или против компьютера на одном экране.'),
+    'odd_one': ('odd_one', 'Найди лишнее', '🔍', 'Лёгкая', 'Рассмотри карточки и найди ту, которая отличается. Без спешки.'),
     'memory': ('memory_game', 'Найди пару', '🍓', 'Лёгкая', 'Переворачивай карточки и находи одинаковые картинки. Играй в своём темпе.'),
     'stars': ('stars_game', 'Поймай звёздочку', '⭐', 'Лёгкая', 'Нажимай на звёздочку. Простые правила, большой экран и режим без спешки.'),
     'game3d': ('game_3d', 'Трудная дорога Скандика', '🏃', 'Реакция', 'Беги по трём полосам, собирай монеты и избегай препятствий.'),
@@ -130,9 +132,8 @@ def games_page():
     response.headers['Cache-Control'] = 'no-store'
     return response
 
-@app.route('/cartoons')
-def cartoons_page():
-    response = app.make_response(render_template('cartoons.html'))
+def quiet_activity_page(template):
+    response = app.make_response(render_template(template))
     # All narrative, animation and controls are self-contained repository code.
     # No third-party scripts, embedded video players, telemetry or network access.
     response.headers['Content-Security-Policy'] = (
@@ -143,12 +144,32 @@ def cartoons_page():
     response.headers['Cache-Control'] = 'no-store'
     return response
 
+@app.route('/cartoons')
+def cartoons_page():
+    return quiet_activity_page('cartoons.html')
+
+@app.route('/creative')
+def creative():
+    return quiet_activity_page('creative.html')
+
+@app.route('/table-cards')
+def table_cards():
+    return quiet_activity_page('table_cards.html')
+
 @app.route('/kitchen')
 @staff_required('admin', 'manager', 'kitchen')
 def kitchen_page():
     return render_template('kitchen.html')
 
 # ---------- Игры ----------
+@app.route('/tic-tac-toe')
+def tic_tac_toe():
+    return game_page('tic_tac_toe.html')
+
+@app.route('/odd-one')
+def odd_one():
+    return game_page('odd_one.html')
+
 @app.route('/memory')
 def memory_game():
     return game_page('memory.html')

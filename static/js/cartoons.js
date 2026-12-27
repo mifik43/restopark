@@ -25,6 +25,8 @@
             ],
         },
     ];
+    const island = window.RestoIsland;
+    if (island) stories.push(...island.stories);
     const canvas = document.getElementById('filmCanvas');
     const ctx = canvas.getContext('2d');
     const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -359,7 +361,9 @@
         if (!c) return;
         c.save();c.setTransform(c.canvas.width/W,0,0,c.canvas.height/H,0,0);
         c.lineJoin='round';c.lineCap='round';
-        if (storyIndex===0) drawGarden(c,time,motion); else drawStar(c,time,motion);
+        if (storyIndex===0) drawGarden(c,time,motion);
+        else if (storyIndex===1) drawStar(c,time,motion);
+        else if (island) island.draw(c,storyIndex-2,time,motion);
         c.restore();
     }
 
@@ -370,8 +374,60 @@
     const replay = document.getElementById('replayFilm'), status = document.getElementById('playerStatus');
     const cards = [...document.querySelectorAll('[data-episode]')];
     const transcript = document.getElementById('storyText');
-    let index=0, time=0, playing=false, raf=0, baseline=0, baseTime=0, sceneIndex=-1;
+    const seasonNav=document.getElementById('seasonNav'), previous=document.getElementById('previousEpisode');
+    const next=document.getElementById('nextEpisode'), seasonPosition=document.getElementById('seasonPosition');
+    const resumeSeason=document.getElementById('resumeSeason'), summary=document.getElementById('seasonProgressSummary');
+    const seasonEntries=stories.filter(story=>story.season===1);
+    const storageKey='restopark.cartoonSeason1.v1';
+    let index=0, time=0, playing=false, raf=0, baseline=0, baseTime=0, sceneIndex=-1, lastSaved=0;
     const timeLabel = n => Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');
+    // Only three bounded numeric positions and an episode name are stored. No
+    // identifiers, cookies, cross-device tracking, or network writes.
+    const watchState={last:null,positions:Object.create(null),completed:Object.create(null)};
+    function readProgress() {
+        try {
+            const stored=window.localStorage.getItem(storageKey)||'null';
+            if(stored.length>2048)return;
+            const raw=JSON.parse(stored);
+            if(!raw||typeof raw!=='object'||Array.isArray(raw))return;
+            if(seasonEntries.some(st=>st.id===raw.last))watchState.last=raw.last;
+            for(const st of seasonEntries) {
+                const value=raw.positions&&raw.positions[st.id];
+                if(typeof value==='number'&&Number.isFinite(value)&&value>=0)watchState.positions[st.id]=clamp(value,0,st.duration);
+                if(raw.completed&&raw.completed[st.id]===true)watchState.completed[st.id]=true;
+                if(watchState.positions[st.id]===st.duration)watchState.completed[st.id]=true;
+            }
+        } catch(_) { /* corrupt or unavailable local storage does not prevent playback */ }
+    }
+    function savedPosition(story) { return watchState.positions[story.id]||0; }
+    function updateSeasonCatalog() {
+        let watched=0;
+        for(const st of seasonEntries) {
+            const pos=savedPosition(st);
+            const completed=watchState.completed[st.id];
+            if(completed)watched++;
+            const card=cards.find(el=>el.dataset.episode===st.id);
+            if(!card)continue;
+            card.querySelector('progress').value=pos;
+            card.querySelector('.series-progress-text').textContent=completed?(pos<st.duration?'Просмотрено · Повтор '+timeLabel(pos):'Просмотрено'):pos>0?'Позиция '+timeLabel(pos)+' из '+timeLabel(st.duration):'Не начато';
+        }
+        summary.textContent=watched+' из '+seasonEntries.length+' просмотрено';
+        resumeSeason.disabled=!seasonEntries.length;
+        resumeSeason.textContent=watchState.last?'▶ Продолжить сериал':'▶ Перейти к сериалу';
+    }
+    function saveProgress(force=false) {
+        const story=stories[index];
+        if(!story.season)return;
+        const now=performance.now();
+        if(!force&&now-lastSaved<1000)return;
+        lastSaved=now;
+        watchState.last=story.id;
+        // Never round up an almost-complete episode into a completed one.
+        watchState.positions[story.id]=time>=story.duration?story.duration:Math.floor(time*10)/10;
+        if(time>=story.duration)watchState.completed[story.id]=true;
+        try { window.localStorage.setItem(storageKey,JSON.stringify(watchState)); } catch(_) { /* keep in-memory progress */ }
+        updateSeasonCatalog();
+    }
     function updateFrame() {
         const story=stories[index];
         renderFrame(ctx,index,time,!reduced);
@@ -392,30 +448,46 @@
     function pause(message='Пауза. Продолжите в любое время.') {
         if(raf)cancelAnimationFrame(raf);
         raf=0;playing=false;updateButtons();status.textContent=message;
+        saveProgress(true);
+    }
+    function endMessage() {
+        const story=stories[index];
+        if(story.season&&story===seasonEntries[seasonEntries.length-1])return 'Конец первого сезона. Спасибо, что смотрели! Можно повторить любую серию.';
+        return story.season?'Конец серии. Выберите следующую или посмотрите эту ещё раз.':'Конец истории. Можно посмотреть ещё раз или выбрать другую.';
     }
     function tick(now) {
         if(!playing)return;
         time=clamp(baseTime+(now-baseline)/1000,0,stories[index].duration);
         updateFrame();
-        if(time>=stories[index].duration) {
-            pause('Конец истории. Можно посмотреть ещё раз или выбрать другую.');
-        } else { raf=requestAnimationFrame(tick); }
+        if(time>=stories[index].duration)pause(endMessage());
+        else { saveProgress(false);raf=requestAnimationFrame(tick); }
     }
     function play() {
         if(!ctx) { status.textContent='Рисование не поддерживается браузером. Историю можно прочитать ниже.';return; }
         if(playing||document.hidden)return;
         if(time>=stories[index].duration)time=0;
         baseTime=time;baseline=performance.now();playing=true;
-        updateButtons();status.textContent='Идёт показ · Без звука';updateFrame();
+        updateButtons();status.textContent='Идёт показ · Без звука';updateFrame();saveProgress(true);
         raf=requestAnimationFrame(tick);
     }
     function toggle() { if(playing)pause();else play(); }
+    function updateSeasonNav() {
+        const story=stories[index];
+        const offset=seasonEntries.findIndex(st=>st.id===story.id);
+        seasonNav.hidden=offset<0;
+        previous.disabled=offset<=0;
+        next.disabled=offset<0||offset>=seasonEntries.length-1;
+        seasonPosition.textContent=offset<0?'':'Серия '+(offset+1)+' из '+seasonEntries.length;
+    }
     function select(newIndex) {
         if(newIndex<0||newIndex>=stories.length)return;
+        const changed=newIndex!==index;
         pause('История готова. Нажмите «Смотреть».');
-        index=newIndex;time=0;sceneIndex=-1;
-        const story=stories[index];title.textContent=story.title;
-        number.textContent='ИСТОРИЯ '+story.number+' · '+story.duration+' СЕК';
+        index=newIndex;sceneIndex=-1;
+        const story=stories[index];
+        time=story.season?savedPosition(story):0;
+        title.textContent=story.title;
+        number.textContent=story.season?'СЕЗОН '+story.season+' · СЕРИЯ '+story.number+' · '+story.duration+' СЕК':'ИСТОРИЯ '+story.number+' · '+story.duration+' СЕК';
         totalTime.textContent=timeLabel(story.duration);
         seek.max=String(story.duration);
         transcript.replaceChildren(...story.scenes.map(s=>{
@@ -423,9 +495,17 @@
             const segment=document.createElement('strong');segment.textContent=timeLabel(s[0])+' — ';
             li.append(segment,document.createTextNode(s[2]));return li;
         }));
-        cards.forEach((card,i)=>card.setAttribute('aria-pressed',String(i===index)));
-        updateFrame();updateButtons();
-        if(reduced)status.textContent='Движение фона уменьшено. Показ запускается только по вашему выбору.';
+        cards.forEach(card=>card.setAttribute('aria-pressed',String(card.dataset.episode===story.id)));
+        updateFrame();updateButtons();updateSeasonNav();
+        if(story.season){ watchState.last=story.id;saveProgress(true); }
+        if(story.season&&time>0)status.textContent=time>=story.duration?'Серия просмотрена. Нажмите «Ещё раз» для повтора.':'Позиция восстановлена: '+timeLabel(time)+'. Нажмите «Смотреть».';
+        else if(reduced)status.textContent='Движение фона уменьшено. Показ запускается только по вашему выбору.';
+        else if(changed)status.textContent=story.season?'Серия готова. Нажмите «Смотреть».':'История готова. Нажмите «Смотреть».';
+    }
+    function moveEpisode(delta) {
+        const offset=seasonEntries.findIndex(st=>st.id===stories[index].id)+delta;
+        if(offset<0||offset>=seasonEntries.length)return;
+        select(stories.findIndex(st=>st.id===seasonEntries[offset].id));
     }
     playButton.addEventListener('click',toggle);
     bigPlay.addEventListener('click',()=>{
@@ -435,15 +515,36 @@
     replay.addEventListener('click',()=>{pause('История с начала.');time=0;updateFrame();play();});
     seek.addEventListener('input',()=>{
         time=clamp(Number(seek.value)||0,0,stories[index].duration);
-        baseTime=time; baseline=performance.now();updateFrame();
-        if(time>=stories[index].duration)pause('Конец истории. Можно посмотреть ещё раз.');
-        else if(!playing){ updateButtons(); status.textContent='Выбран момент истории. Нажмите «Смотреть». '; }
+        baseTime=time; baseline=performance.now();updateFrame();saveProgress(true);
+        if(time>=stories[index].duration)pause(endMessage());
+        else if(!playing){ updateButtons(); status.textContent='Выбран момент истории. Нажмите «Смотреть».'; }
     });
-    cards.forEach((card,i)=>card.addEventListener('click',()=>select(i)));
+    cards.forEach(card=>card.addEventListener('click',()=>{
+        const i=stories.findIndex(st=>st.id===card.dataset.episode);
+        if(i>=0){select(i);focusFilm();}
+    }));
+    function focusFilm(){
+        title.scrollIntoView({block:'center',behavior:reduced?'auto':'smooth'});
+        playButton.focus({preventScroll:true});
+    }
+    previous.addEventListener('click',()=>moveEpisode(-1));
+    next.addEventListener('click',()=>moveEpisode(1));
+    resumeSeason.addEventListener('click',()=>{
+        if(!seasonEntries.length)return;
+        let selected=seasonEntries.find(st=>st.id===watchState.last)||seasonEntries[0];
+        const k=seasonEntries.indexOf(selected);
+        if(savedPosition(selected)>=selected.duration&&k<seasonEntries.length-1)selected=seasonEntries[k+1];
+        select(stories.findIndex(st=>st.id===selected.id));focusFilm();
+    });
     document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)pause('Показ остановлен, пока вкладка скрыта.');});
-    window.addEventListener('pagehide',()=>{if(playing)pause('Показ остановлен.');});
+    window.addEventListener('pagehide',()=>{if(playing)pause('Показ остановлен.');else saveProgress(true);});
     if(reduceQuery.addEventListener)reduceQuery.addEventListener('change',e=>{ reduced=e.matches;updateFrame(); });
     renderFrame(document.getElementById('gardenPoster').getContext('2d'),0,37,false);
     renderFrame(document.getElementById('starPoster').getContext('2d'),1,24,false);
-    select(0);
+    ['islandLetterPoster','islandBridgePoster','islandLightPoster'].forEach((poster,i)=>{
+        if(seasonEntries[i])renderFrame(document.getElementById(poster).getContext('2d'),i+2,seasonEntries[i].poster,false);
+    });
+    readProgress();updateSeasonCatalog();
+    const remembered=stories.findIndex(st=>st.season&&st.id===watchState.last);
+    select(remembered>=0?remembered:0);
 })();

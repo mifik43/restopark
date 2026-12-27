@@ -77,6 +77,8 @@ jobs:
           node tests/test_classic_game_engines.js
           node --test tests/test_runner_logic.js
           node tests/test_memory_game.js
+          node tests/test_tic_tac_toe.js
+          node --test tests/test_odd_one_logic.js
       - name: Install Chromium for browser regressions
         run: |
           pip install playwright
@@ -101,3 +103,8 @@ jobs:
           python tests/browser_memory_smoke.py
           python tests/browser_stars_smoke.py
           python tests/browser_cartoons_smoke.py
+          python tests/browser_cartoon_series_smoke.py
+          python tests/browser_tic_tac_toe_smoke.py
+          python tests/browser_odd_one_smoke.py
+          python tests/browser_creative_smoke.py
+          python tests/browser_table_cards_smoke.py

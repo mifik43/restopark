@@ -70,3 +70,33 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
   .caption-box p { margin-top: 3px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }
+
+.season-nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.season-nav[hidden] { display: none; }
+.season-nav button:disabled { opacity: .46; cursor: default; border-color: var(--line); }
+.season-position { color: var(--muted); font-size: .82rem; text-align: center; font-weight: 650; }
+.season-catalog { margin-top: 24px; padding: clamp(12px,2.4vw,24px); border: 1px solid #536a71; border-radius: 20px; background: linear-gradient(125deg,#2c4650,#1d2b3d 65%); }
+.season-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.season-heading > div { min-width: 0; flex: 1 1 270px; }
+.season-heading h2 { font-size: clamp(1.3rem,4vw,1.8rem); margin: 3px 0; line-height: 1.18; }
+.season-heading p:not(.eyebrow) { color: var(--muted); margin: 5px 0 0; font-size: .91rem; line-height: 1.4; }
+.season-resume { flex: 0 1 auto; max-width: 100%; }
+.season-details { margin: 14px 0 9px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; justify-content: space-between; color: var(--muted); font-size: .86rem; }
+.season-episodes { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,235px),1fr)); gap: 12px; }
+.season-card { display: flex; flex-direction: column; align-items: stretch; min-width: 0; background: #192b3a; padding: 9px; gap: 9px; text-align: left; border-radius: 14px; }
+.season-card canvas { width: 100%; aspect-ratio: 16/9; height: auto; border-radius: 9px; background: #314957; }
+.season-card[aria-pressed="true"] { border-color: var(--accent); background: #334b4b; }
+.season-card .episode-info { flex: 1; }
+.season-card .episode-info > span:not(.episode-kicker) { color: var(--muted); font-size: .83rem; font-weight: 400; line-height: 1.35; }
+.season-card .episode-info strong { line-height: 1.2; margin-bottom: 3px; }
+.season-card .series-progress { width: 100%; height: 7px; border: 0; accent-color: #b7d6a5; margin-top: auto; background: #324454; border-radius: 99px; overflow: hidden; }
+.series-progress::-webkit-progress-bar { background: #324454; }
+.series-progress::-webkit-progress-value { background: #b7d6a5; }
+.series-progress::-moz-progress-bar { background: #b7d6a5; }
+.storage-note { margin: 13px 0 0; color: var(--muted); font-size: .79rem; line-height: 1.4; }
+@media (max-width: 460px) {
+  .season-nav { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  .season-position { grid-row: 1; grid-column: 1/-1; }
+  .season-nav button { padding: 8px; overflow-wrap: anywhere; }
+  .season-resume { width: 100%; }
+}

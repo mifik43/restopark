@@ -11,7 +11,7 @@ def test_catalog_and_all_playable_routes():
     guest = app.test_client()
     catalog = guest.get('/games')
     assert catalog.status_code == 200 and catalog.headers['Cache-Control'] == 'no-store'
-    assert len(GAME_CATALOG) == 10
+    assert len(GAME_CATALOG) == 12
     for endpoint, name, *_ in GAME_CATALOG.values():
         with app.test_request_context():
             path = url_for(endpoint)
@@ -91,6 +91,24 @@ def test_cartoons_public_local_only_no_telemetry():
     body = page.get_data(as_text=True)
     assert 'js/cartoons.js' in body and 'Листри и маленький сад' in body and 'Фонарик и потерянная звёздочка' in body
     assert 'href="/static/css/cartoons.css"' in body
+    for name in ('Остров маленьких чудес', 'Письмо от моря', 'Мостик для друга', 'Свет на острове'):
+        assert name in body
+    assert 'js/cartoon-island.js' in body and 'Set-Cookie' not in page.headers
     assert b'/api/game/start' not in page.data and b'game-stats.js' not in page.data
+    with app.app_context():
+        assert GameSession.query.count() == 0
+
+def test_quiet_family_activities_no_telemetry():
+    guest = app.test_client()
+    hub = guest.get('/games').get_data(as_text=True)
+    for path in ('/creative', '/table-cards'):
+        assert f'href="{path}"' in hub
+        fresh_guest = app.test_client()
+        result = fresh_guest.get(path)
+        assert result.status_code == 200 and result.headers['Cache-Control'] == 'no-store'
+        assert "connect-src 'none'" in result.headers['Content-Security-Policy']
+        assert "script-src 'self'" in result.headers['Content-Security-Policy']
+        assert 'Set-Cookie' not in result.headers
+        assert b'game-stats.js' not in result.data
     with app.app_context():
         assert GameSession.query.count() == 0

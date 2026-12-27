@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#142339">
+  <title>Творческая мастерская · RestoPark</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/creative.css') }}">
+</head>
+<body>
+  <main class="workshop">
+    <header class="top">
+      <div>
+        <span class="kicker">RESTOPARK · СЕМЕЙНЫЙ ДОСУГ</span>
+        <h1>Творческая мастерская</h1>
+        <p>Выбери раскраску и придумай свои цвета. Здесь нет правил и таймера.</p>
+      </div>
+      <nav class="navigation" aria-label="Навигация">
+        <a href="{{ url_for('games_page') }}">← Игры</a>
+        <a href="{{ url_for('index') }}">Главная</a>
+      </nav>
+    </header>
+    <section aria-labelledby="picture-title">
+      <h2 id="picture-title" class="section-title">Что будем раскрашивать?</h2>
+      <div id="pictures" class="pictures" role="group" aria-labelledby="picture-title"></div>
+    </section>
+    <div class="workspace">
+      <section class="canvas-card" aria-labelledby="drawing-title">
+        <div class="canvas-heading">
+          <h2 id="drawing-title">Раскраска</h2>
+          <span id="paintedCount">0/0</span>
+        </div>
+        <div id="drawing" class="drawing" aria-describedby="drawing-help"></div>
+        <p class="hint" id="drawing-help">Выбери цвет и нажми на область рисунка. С клавиатуры — Tab для выбора, Enter или пробел для окрашивания.</p>
+      </section>
+      <aside class="tools-card" aria-label="Палитра и действия">
+        <h2>Палитра</h2>
+        <p class="current-color"><span id="chosenSwatch" aria-hidden="true"></span><span id="chosenColor">Цвет: жёлтый</span></p>
+        <div id="palette" class="palette" role="group" aria-label="Цвета"></div>
+        <h2 class="tool-subheading">Действия</h2>
+        <div class="actions">
+          <button type="button" class="secondary" id="undoColor" disabled>↶ Отменить</button>
+          <button type="button" class="secondary" id="redoColor" disabled>↷ Повторить</button>
+          <button type="button" class="secondary reset" id="resetDrawing" disabled>Очистить рисунок</button>
+        </div>
+        <div class="export">
+          <h2>Моя картинка</h2>
+          <p>Сохрани раскраску на устройство. Ничего не отправляется на сервер.</p>
+          <button type="button" class="primary" id="downloadPng">↓ Скачать PNG</button>
+          <button type="button" class="secondary" id="downloadSvg">↓ Скачать SVG</button>
+        </div>
+      </aside>
+    </div>
+    <p id="creativeStatus" class="status" role="status" aria-live="polite" aria-atomic="true">Выбери цвет и раскрась первую область.</p>
+    <p class="privacy">Каждый рисунок хранится в памяти этой страницы. Скачай готовую работу перед закрытием вкладки.</p>
+    <noscript><p>Для раскрашивания необходимо включить JavaScript.</p></noscript>
+  </main>
+
+  <dialog id="resetDialog" aria-labelledby="dialogTitle" aria-describedby="dialogDescription">
+    <h2 id="dialogTitle">Начать заново?</h2>
+    <p id="dialogDescription">Все цвета на текущем рисунке исчезнут. Это действие можно будет отменить.</p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" class="secondary" autofocus>Нет</button>
+      <button value="reset" class="primary">Очистить</button>
+    </form>
+  </dialog>
+  <script src="{{ url_for('static', filename='js/creative.js') }}"></script>
+</body>
+</html>
