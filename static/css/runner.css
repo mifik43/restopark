@@ -54,3 +54,13 @@
       .route-hud { top:4px; left:4px; } .route-badge { padding:4px 7px; } #routeProgress { height:4px; } .card { gap:7px; padding:10px; } .card h2 { font-size:19px; }
     }
     @media (prefers-reduced-motion: reduce) { button:active { transform:none; } }
+
+/* The compact route passport does not add a row outside the stage. */
+.passport { display:flex; align-items:center; flex-wrap:wrap; gap:4px; min-width:0; color:#d5e8e8; font-size:clamp(9px,1.8vw,11px); line-height:1.13; }
+.stamp { display:inline-grid; place-items:center; width:17px; height:17px; flex:0 0 17px; border:1px solid #8eacad; color:#d5e6e5; border-radius:50%; font-size:10px; font-weight:800; background:#425c6e; }
+.stamp.earned { color:#263140; border-color:#fff1b1; background:radial-gradient(circle at 30% 25%,#fff5b9,#f2b85c); box-shadow:0 0 5px #ffcf7266; }
+#passportCount,#passportLoop { white-space:nowrap; }
+#passportLoop { margin-left:auto; color:#ffdf92; font-weight:750; font-variant-numeric:tabular-nums; }
+.card .saved-passport { color:#ffe199; font-size:clamp(10px,2.7vw,12px); padding:7px; border:1px solid #566f82; border-radius:10px; background:#1b3345; line-height:1.25; }
+@media (max-width:520px) { .passport { gap:3px; } .stamp { width:13px; height:13px; flex-basis:13px; font-size:8px; } #passportLoop { margin-left:0; } }
+@media (max-width:310px) { .passport { gap:2px; } .stamp { width:12px; height:12px; flex-basis:12px; } #passportLoop { font-size:8px; } .card { gap:8px; } .card .saved-passport { padding:5px; } }

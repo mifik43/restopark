@@ -21,12 +21,19 @@
       <div class="stat"><span>🍽️ Блюда</span><strong id="skandiCounter">0</strong></div>
     </div>
     <div class="stage">
-      <canvas id="runnerCanvas" tabindex="0" role="img" aria-label="Трёхполосная дорога с машинами и мостами. Управление стрелками, свайпами или кнопками ниже." aria-describedby="runnerLegend">Для игры нужен браузер с Canvas.</canvas>
+      <canvas id="runnerCanvas" tabindex="0" role="img" aria-label="Извилистая трёхполосная дорога с машинами и мостами. Управление стрелками, свайпами или кнопками ниже." aria-describedby="runnerLegend">Для игры нужен браузер с Canvas.</canvas>
       <div class="route-hud">
         <div class="route-badge">
           <strong id="routeName">Солнечная деревня</strong>
           <span id="routeDetails">0 м · до следующего этапа 180 м</span>
           <progress id="routeProgress" max="100" value="0" aria-label="Прогресс текущего этапа">0%</progress>
+          <div id="routePassport" class="passport" role="group" aria-label="Паспорт текущего забега">
+            <span class="stamp" data-stamp="0" title="Ивовый мост" aria-hidden="true">1</span>
+            <span class="stamp" data-stamp="1" title="Лесной мост" aria-hidden="true">2</span>
+            <span class="stamp" data-stamp="2" title="Мост фонариков" aria-hidden="true">3</span>
+            <span id="passportCount">0/3 печати</span>
+            <span id="passportLoop">Круг 0</span>
+          </div>
         </div>
         <span id="worldEvent" role="status" aria-live="polite"></span>
       </div>
@@ -34,7 +41,8 @@
         <section class="card" aria-labelledby="overlayTitle">
           <span class="eyebrow">Маленькое путешествие</span>
           <h2 id="overlayTitle">Готов к забегу?</h2>
-          <p id="overlayMessage">Обходи машины, тракторы и грузовики, перепрыгивай маленькие тележки и скользи под шлагбаумом. Пересекай мосты и собирай монеты: усиления теперь редкие!</p>
+          <p id="overlayMessage">Обходи машины, тракторы и грузовики, перепрыгивай маленькие тележки и скользи под шлагбаумом. Собери три печати за мосты и пройди круг 540 м.</p>
+          <p class="saved-passport" id="savedPassport">Паспорт на устройстве: 0/3 · рекорд кругов: 0</p>
           <button class="primary" id="startButton" type="button" data-game-start>Начать забег</button>
           <button id="restartButton" type="button" hidden>Новый забег</button>
         </section>
@@ -47,7 +55,7 @@
       <button type="button" data-action="slide" aria-label="Скольжение" disabled><b>↓</b> Подкат</button>
       <button type="button" data-action="right" aria-label="Полоса вправо" disabled><b>→</b> Вправо</button>
     </nav>
-    <p id="runnerLegend" class="legend">Стрелки / WASD или свайпы · Пробел — прыжок · P / Esc — пауза. Монеты и рекорд сохраняются на этом устройстве. 100 монет = условное блюдо (не заказ). На каждом этапе — свой мост. Карта меняется каждые 180 м.</p>
+    <p id="runnerLegend" class="legend">Стрелки / WASD или свайпы · Пробел — прыжок · P / Esc — пауза. Монеты и рекорд сохраняются на этом устройстве. 100 монет = условное блюдо (не заказ). Каждый пройденный мост даёт печать; три печати и 540 м — полный круг. Паспорт только игровой и хранится здесь.</p>
   </main>
   <script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
   <script src="{{ url_for('static', filename='js/runner.js') }}"></script>

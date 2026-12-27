@@ -97,6 +97,7 @@ try:
         page.goto(url)
         assert page.locator('#routeName').inner_text()=='Солнечная деревня'
         assert page.locator('#routeProgress').evaluate('(p)=>p.value')==0
+        assert page.locator('#passportCount').inner_text()=='0/3 печати'
         count=len(events)
         page.locator('#startButton').tap()
         page.clock.run_for(800)
@@ -105,11 +106,14 @@ try:
         assert page.locator('#routeProgress').evaluate('(p)=>p.value')>0
         page.clock.run_for(4900)
         assert 'Ивовый мост' in page.locator('#routeDetails').inner_text()
+        assert page.locator('#passportCount').inner_text()=='0/3 печати'
         assert 'мост' in page.locator('#worldEvent').inner_text()
         bridge=canvas.evaluate('(c)=>c.toDataURL()')
         assert bridge!=day
         page.clock.run_for(4700)
         assert page.locator('#routeName').inner_text()=='Медовый лес'
+        assert page.locator('#passportCount').inner_text()=='1/3 печати'
+        assert page.locator('[data-stamp].earned').count()==1
         forest=canvas.evaluate('(c)=>c.toDataURL()')
         assert forest!=day
         assert 'Новый этап' in page.locator('#worldEvent').inner_text()
@@ -125,7 +129,15 @@ try:
         assert canvas.evaluate('(c)=>c.toDataURL()') not in (day,forest)
         page.clock.run_for(3150)
         assert 'Мост фонариков' in page.locator('#routeDetails').inner_text()
+        assert page.locator('#passportCount').inner_text()=='2/3 печати'
         assert canvas.evaluate('(c)=>c.toDataURL()') not in (day,forest,bridge)
+        page.clock.run_for(3100)
+        assert page.locator('#routeName').inner_text()=='Солнечная деревня'
+        assert page.locator('#passportCount').inner_text()=='3/3 печати'
+        assert page.locator('[data-stamp].earned').count()==3
+        assert page.locator('#passportLoop').inner_text()=='Круг 1'
+        assert page.evaluate("localStorage.getItem('restopark:runner:route-stamps')")=='7'
+        assert page.evaluate("localStorage.getItem('restopark:runner:route-loops')")=='1'
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
         controls_box=page.locator('.controls').bounding_box()
         assert controls_box['y']+controls_box['height']<=568
@@ -135,6 +147,13 @@ try:
         assert events[count][0]=='start' and events[count][1]=='game-3d'
         assert not errors,errors
         assert not blocked,blocked
+        assert page.evaluate('cspViolations')==[]
+        # Reload ends the transient passport but retains local achievements.
+        page.reload()
+        assert page.locator('#passportCount').inner_text()=='0/3 печати'
+        assert page.locator('#passportLoop').inner_text()=='Круг 0'
+        assert '3/3' in page.locator('#savedPassport').inner_text()
+        assert 'рекорд кругов: 1' in page.locator('#savedPassport').inner_text()
         assert page.evaluate('cspViolations')==[]
         context.close()
         # A real parked car occupies the center lane. No bonus or hero
@@ -170,7 +189,12 @@ try:
         print('runner real vehicle collision and lane avoidance, strict external CSS PASS')
         # A smaller mobile viewport keeps all four touch inputs reachable.
         context=browser.new_context(viewport={'width':280,'height':568},has_touch=True,is_mobile=True)
-        page=context.new_page();page.goto(url)
+        page=context.new_page()
+        page.add_init_script("localStorage.setItem('restopark:runner:route-stamps','999');"
+                             "localStorage.setItem('restopark:runner:route-loops','broken');")
+        page.goto(url)
+        assert '0/3' in page.locator('#savedPassport').inner_text()
+        assert 'рекорд кругов: 0' in page.locator('#savedPassport').inner_text()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
         controls_box=page.locator('.controls').bounding_box()
         assert controls_box['y']+controls_box['height']<=568
@@ -182,7 +206,23 @@ try:
         assert not page.locator('#gameOverlay').is_visible()
         assert not errors,errors
         context.close()
-        print('runner route preview, reduced motion, narrow touch layout, checkpoint feedback and offline telemetry PASS')
+        # Browsers may disable localStorage entirely (private mode, quota,
+        # storage partition). Gameplay and achievements remain session-local.
+        context=browser.new_context(viewport={'width':320,'height':568},has_touch=True,is_mobile=True)
+        page=context.new_page();errors=[]
+        page.on('pageerror',lambda error: errors.append(str(error)))
+        page.add_init_script("Object.defineProperty(window,'localStorage',{configurable:true,get(){throw new Error('disabled storage')}});"
+                             "Math.random=()=>.9;")
+        page.route('**/api/game/**',lambda route:route.abort())
+        page.clock.install();page.goto(url)
+        assert '0/3' in page.locator('#savedPassport').inner_text()
+        page.locator('#startButton').tap()
+        page.clock.run_for(8000)
+        assert page.locator('#passportCount').inner_text()=='1/3 печати'
+        assert not page.locator('#gameOverlay').is_visible()
+        assert not errors,errors
+        context.close()
+        print('runner route preview, full local passport/reload, unavailable/corrupt storage, reduced motion, narrow layout and offline telemetry PASS')
         browser.close()
     assert [row[0] for row in events]==['start','end','start','end']*3+['start','end'],events
 finally:

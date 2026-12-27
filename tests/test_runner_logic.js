@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {Run, STEP, LANES, OBSTACLES, POWER_GAP, POWER_FIRST, POWER_DURATION, BRIDGES, bridgeAt, bridgeForLap} = require('../static/js/runner.js');
+const {Run, STEP, LANES, OBSTACLES, POWER_GAP, POWER_FIRST, POWER_DURATION, BRIDGES, bridgeAt, bridgeForLap, roadBend, depthSamples, stampCount, ROUTE_CIRCLE} = require('../static/js/runner.js');
 
 const fresh = () => {
     const run = new Run(() => .5);
@@ -147,6 +147,66 @@ test('bridges are bounded sections, emit entry/exit once and share normal lanes'
     assert.deepEqual(r.drainEvents(),[{kind:'bridge-enter',name:b.name}]);
     r.action('left');steps(r,18);assert.equal(r.x,LANES[0]);assert.equal(r.over,false);
     r.drainEvents();r.distance=b.end-.1;r.step(STEP);
-    assert.deepEqual(r.drainEvents(),[{kind:'bridge-exit',name:b.name}]);
+    assert.deepEqual(r.drainEvents(),[{kind:'bridge-exit',name:b.name,stampNew:true,stamps:1}]);
     steps(r,10);assert.deepEqual(r.drainEvents(),[]);
+});
+
+test('road projection bends smoothly across all worlds without shifting hero or clipping far lane centers',()=>{
+    const {roadBend,depthSamples}=require('../static/js/runner.js');
+    let curved=0;
+    for(let d=0;d<1500;d+=2.7){
+        assert.equal(roadBend(d,0),0);
+        for(let z=-8;z<=182;z+=2.4){
+            const value=roadBend(d,z),cap=.235*Math.max(3,z+12);
+            assert.ok(Number.isFinite(value)&&Math.abs(value)<=cap+1e-10);
+            const next=roadBend(d+.01,z);
+            assert.ok(Math.abs(value-next)<.10,'continuous camera heading');
+            const focalPerWidth=1.22;
+            // Each lane center is comfortably inside a narrow phone for
+            // approaching objects (near-screen road edges may crop normally).
+            if(z>=1){
+                for(const lane of LANES)assert.ok(Math.abs((lane+value)*focalPerWidth/(z+12))<.49);
+            }
+            if(z>30&&Math.abs(value)>3)curved++;
+        }
+    }
+    assert.ok(curved>1000);
+    const samples=depthSamples(-8,182);
+    assert.equal(samples[0],-8);assert.equal(samples.at(-1),182);
+    assert.ok(samples.length>40);
+    for(let i=1;i<samples.length;i++){
+        assert.ok(samples[i]>samples[i-1]);
+        assert.ok(samples[i]-samples[i-1]<=6.50001);
+    }
+    assert.deepEqual(depthSamples(6,6),[]);
+    assert.deepEqual(depthSamples(NaN,1),[]);
+});
+
+test('three bridge stamps and full circuit are earned only once per crossing, no score bonus',()=>{
+    const {stampCount,ROUTE_CIRCLE}=require('../static/js/runner.js');
+    const r=fresh();
+    for(let lap=0;lap<3;lap++){
+        const b=bridgeForLap(lap);
+        r.distance=b.end-.1;r.step(STEP);
+        assert.equal(stampCount(r.stampsMask),lap+1);
+        assert.equal(r.score,Math.floor(r.distance/2));
+        const event=r.drainEvents().find(e=>e.kind==='bridge-exit');assert.equal(event.stampNew,true);
+        steps(r,7);assert.equal(r.drainEvents().length,0);
+    }
+    assert.equal(r.stampsMask,7);
+    r.distance=ROUTE_CIRCLE-.1;r.step(STEP);
+    assert.equal(r.completedLoops,1);assert.ok(r.drainEvents().some(e=>e.kind==='circuit'));
+    const repeat=bridgeForLap(3);r.distance=repeat.end-.1;r.step(STEP);
+    assert.equal(r.stampsMask,7);assert.equal(r.drainEvents().find(e=>e.kind==='bridge-exit').stampNew,false);
+    r.reset();assert.equal(r.stampsMask,0);assert.equal(r.completedLoops,0);
+});
+
+test('a collision on a bridge exit or circuit boundary earns no passport achievement',()=>{
+    const b=bridgeForLap(0),r=fresh();
+    r.distance=b.end-.1;r.entities=[{kind:'truck',lane:1,distance:b.end}];r.step(STEP);
+    assert.equal(r.over,true);assert.equal(r.stampsMask,0);
+    assert.ok(!r.drainEvents().some(e=>e.kind==='bridge-exit'));
+    const loop=fresh();loop.distance=540-.1;loop.entities=[{kind:'truck',lane:1,distance:540}];loop.step(STEP);
+    assert.equal(loop.over,true);assert.equal(loop.completedLoops,0);
+    assert.ok(!loop.drainEvents().some(e=>e.kind==='circuit'));
 });
