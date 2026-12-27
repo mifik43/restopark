@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}">
 </head><body data-role="{{ current_staff().role }}" data-staff-id="{{ current_staff().id }}">
 <header><div class="brand">RESTOPARK · СКЛАД</div><h1>Производство полуфабрикатов</h1>
-<nav aria-label="Рабочие разделы"><a href="/stock">← Склад</a><a href="/recipes">Техкарты блюд</a>{% if current_staff().role in ('admin','manager') %}<a href="/costs">Себестоимость</a><a href="/pos">Залы и счета</a>{% endif %}<span>{{ current_staff().username }}</span></nav></header>
+<nav aria-label="Рабочие разделы"><a href="/stock">← Склад</a><a href="/purchases">Закупки</a><a href="/recipes">Техкарты блюд</a>{% if current_staff().role in ('admin','manager') %}<a href="/costs">Себестоимость</a><a href="/pos">Залы и счета</a>{% endif %}<span>{{ current_staff().username }}</span></nav></header>
 <main>
 <p class="notice">Состав утверждается на один замес. При выпуске указывается фактический расход и выход, а не только норматив. Сырьё списывается по ближайшему сроку годности, полуфабрикат получает собственную партию и рассчитанную стоимость. Проведённый документ неизменяем.</p>
 <p id="error" role="alert" class="error"></p><p id="message" role="status"></p><div id="pending" class="warning" hidden></div>

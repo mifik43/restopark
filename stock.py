@@ -161,6 +161,11 @@ def product_edit(ident):
         if p.base_unit!=values['base_unit']:raise StockError('Базовая единица неизменна. Для другой единицы создайте новый товар.',409)
         if not active and StockBalance.query.filter(StockBalance.product_id==p.id,StockBalance.quantity_base>0).first():
             raise StockError('Сначала переместите или спишите остатки товара',409)
+        if not active:
+            from purchase_models import PurchaseOrder,PurchaseLine
+            if PurchaseLine.query.join(PurchaseOrder).filter(PurchaseLine.product_id==p.id,PurchaseLine.received_base<PurchaseLine.ordered_base,
+                    PurchaseOrder.status.in_(('approved','partial'))).first():
+                raise StockError('Товар ожидается в действующем заказе поставщику. Сначала завершите или отмените заказ.',409)
         for k,v in values.items():setattr(p,k,v)
         p.active=active;p.revision+=1;db.session.commit();return jsonify(product=product_dict(p))
     except StockError as exc:return error(str(exc),exc.status)
@@ -190,6 +195,11 @@ def master_edit(kind,ident):
         require_revision(obj,data)
         if kind=='warehouses' and not active and StockBalance.query.filter(StockBalance.warehouse_id==ident,StockBalance.quantity_base>0).first():
             raise StockError('На складе есть остатки; сначала переместите или спишите их',409)
+        if not active:
+            from purchase_models import PurchaseOrder
+            ref=PurchaseOrder.warehouse_id if kind=='warehouses' else PurchaseOrder.supplier_id
+            if PurchaseOrder.query.filter(ref==ident,PurchaseOrder.status.in_(('approved','partial'))).first():
+                raise StockError('Есть действующие заказы поставщику. Сначала завершите или отмените их.',409)
         obj.name=name;obj.name_key=key;obj.active=active;obj.revision+=1;db.session.commit()
         return jsonify(**{label:master_dict(obj)})
     except StockError as exc:return error(str(exc),exc.status)
@@ -328,7 +338,9 @@ def document_detail(ident):
             direction=direction)
     history=[lot_row(layer,movement,a.quantity_base,'out') for a,layer,movement in allocations[:500]]
     history.extend(lot_row(layer,movement,layer.original_quantity_base,'in') for layer,movement in arrivals[:500])
-    return jsonify(batch_movements=history,batch_movements_truncated=len(allocations)>500 or len(arrivals)>500,
+    from purchase_models import PurchaseReceipt
+    purchase=PurchaseReceipt.query.filter_by(document_id=ident).one_or_none()
+    return jsonify(purchase_order_id=purchase.order_id if purchase else None,batch_movements=history,batch_movements_truncated=len(allocations)>500 or len(arrivals)>500,
         document=document_dict(doc,True),operations=[op.to_dict() for op in StockOperation.query.filter_by(document_id=ident).order_by(StockOperation.id.desc())],valuation_movements=[movement_dict(m) for m in StockMovement.query.filter_by(document_id=ident).order_by(StockMovement.id)])
 
 

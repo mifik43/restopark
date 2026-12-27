@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}"><title>RESTOPARK · Закупки</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/purchases.css') }}">
+</head><body data-role="{{ current_staff().role }}" data-staff-id="{{ current_staff().id }}">
+<header><div class="brand">RESTOPARK · СКЛАД</div><h1>Закупки и приёмка</h1>
+<nav aria-label="Рабочие разделы"><a href="/stock">← Склад</a><a href="/production">Производство</a>{% if current_staff().role in ('admin','manager') %}<a href="/costs">Себестоимость</a>{% endif %}<span>{{ current_staff().username }}</span></nav></header>
+<main>
+<p class="notice">Заказ поставщику — внутренний план, а не движение запасов или платёж. Остатки изменяются только при фактической приёмке накладной. Суммы фактической приёмки не подставляются из плановых цен.</p>
+<nav class="page-tabs" aria-label="Разделы закупок">
+<button type="button" data-tab="needs" aria-pressed="true">Потребность</button><button type="button" data-tab="orders" aria-pressed="false">Заказы и приёмка</button>
+</nav>
+<p id="error" role="alert" class="error"></p><p id="message" role="status"></p><div id="pending" class="warning" hidden></div>
+<section id="tab-needs"><article><div class="toolbar"><h2>Закупочная потребность</h2><button id="refreshNeeds" type="button">Рассчитать</button></div>
+<p class="small">Рекомендация = минимум − пригодный остаток − незакрытый утверждённый заказ, не меньше нуля. Просроченные партии не входят в пригодный остаток. Опоздавшие поставки выделены отдельно; черновики не считаются. Это не прогноз продаж и не резервирование.</p>
+<div class="toolbar"><label>Склад<select id="needsWarehouse"></select></label><label class="inline"><input type="checkbox" id="onlyNeed" checked> Только потребность и расхождения</label></div>
+<div class="scroll"><table><thead><tr>{% if current_staff().role in ('admin','manager') %}<th>Выбрать</th>{% endif %}<th>Товар</th><th>Физически / пригодно</th><th>Минимум</th><th>Ожидается / опоздало</th><th>Дефицит</th><th>Рекомендация</th></tr></thead><tbody id="needsRows"></tbody></table></div>
+{% if current_staff().role in ('admin','manager') %}<button id="newFromNeeds" type="button" class="primary" disabled>Создать черновик по выбранным</button>{% endif %}
+</article></section>
+<section id="tab-orders" hidden><div class="grid">
+<article><div class="toolbar"><h2>Заказы поставщикам</h2><button id="refreshOrders" type="button">Обновить</button>{% if current_staff().role in ('admin','manager') %}<button id="newOrder" type="button" class="primary">Новый черновик</button>{% endif %}</div>
+<div class="two"><label>Статус<select id="statusFilter"><option value="all">Все</option><option value="open">В работе</option><option value="draft">Черновики</option><option value="approved">Утверждены</option><option value="partial">Частично приняты</option><option value="received">Получены полностью</option><option value="closed">Закрыты с недопоставкой</option><option value="cancelled">Отменены</option></select></label><label>Склад<select id="orderWarehouse"></select></label></div>
+<div id="orderList"></div><button id="moreOrders" type="button" hidden>Более ранние заказы</button></article>
+<article><h2 id="detailTitle">Выберите заказ</h2><div id="orderDetail"></div>
+{% if current_staff().role in ('admin','manager') %}
+<form id="orderForm" hidden>
+<h3 id="formTitle">Черновик</h3><div class="two"><label>Склад<select id="draftWarehouse" required></select></label><label>Поставщик<select id="draftSupplier" required></select></label></div>
+<label>Ожидаемая дата<input type="date" id="draftDue" required></label>
+<label>Причина / комментарий<textarea id="draftReason" maxlength="200" rows="2" required></textarea></label>
+<h3>Товары</h3><p class="small">Укажите количество в базовой единице, оценочную сумму за всю строку (необязательно).</p>
+<div id="draftLines"></div><button id="addDraftLine" type="button">+ Товар</button>
+<div class="toolbar"><button type="submit" class="primary">Сохранить черновик</button><button type="button" id="cancelDraft">Отмена</button></div>
+</form>
+{% endif %}
+<form id="receiveForm" hidden>
+<h3>Фактическая приёмка</h3><p class="warning">Приёмка проводится сразу и создаёт неизменяемый складской приход. Для каждой поставленной партии укажите фактическое количество и документально подтверждённую сумму; неизвестную стоимость оставьте пустой. Не принимайте лишние товары по этому заказу.</p>
+<label>Номер накладной / уникальный идентификатор поставки<input id="invoice" maxlength="120" required></label>
+<label>Комментарий к приёмке<textarea id="receiptReason" maxlength="200" rows="2" required></textarea></label>
+<div class="toolbar"><button id="addReceiptLine" type="button">+ Строка партии</button><button id="fillRemaining" type="button">Подставить остаток заказа</button></div>
+<div id="receiptLines"></div><div class="toolbar"><button type="submit" class="primary">Провести приёмку</button><button type="button" id="cancelReceive">Отмена</button></div>
+</form></article></div></section>
+</main><script defer src="{{ url_for('static',filename='js/purchases.js') }}"></script></body></html>
