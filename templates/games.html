@@ -29,6 +29,7 @@
     .meta{display:flex;align-items:center;justify-content:space-between;gap:10px}
     .icon{display:grid;place-items:center;background:#11182780;border:1px solid #ffffff15;width:58px;height:58px;border-radius:16px;font-size:31px}
     .tag{font-size:.75rem;color:#d4e4f5;padding:4px 9px;border-radius:999px;background:#ffffff0b}
+    .tag.beginner{background:#75caa525;color:#a6f1c7;border:1px solid #75caa53d}
     h3{margin:2px 0 0;font-size:1.25rem;line-height:1.2}
     .desc{color:var(--muted);margin:0;font-size:.95rem;flex:1}
     .play{justify-content:space-between;border-color:#ffe8b542;color:var(--gold);font-weight:700}
@@ -43,6 +44,7 @@
     <nav class="nav" aria-label="Навигация">
       <a href="{{ url_for('index') }}">← Главная</a>
       <a href="{{ url_for('menu_page') }}">Меню</a>
+      <a href="{{ url_for('cartoons_page') }}">Мультфильмы</a>
     </nav>
   </header>
   <div class="intro">
@@ -54,7 +56,7 @@
   <div class="games-grid">
     {% for id, game in games.items() %}
     <a class="game-card" href="{{ url_for(game[0]) }}" aria-label="Играть: {{ game[1] }}">
-      <div class="meta"><span class="icon" aria-hidden="true">{{ game[2] }}</span><span class="tag">{{ game[3] }}</span></div>
+      <div class="meta"><span class="icon" aria-hidden="true">{{ game[2] }}</span><span class="tag{{ ' beginner' if game[3] == 'Лёгкая' else '' }}">{{ game[3] }}</span></div>
       <h3>{{ game[1] }}</h3>
       <p class="desc">{{ game[4] }}</p>
       <span class="play">Играть <span aria-hidden="true">→</span></span>

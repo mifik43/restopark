@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Поймай звёздочку — RestoPark</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/stars.css') }}">
+</head>
+<body>
+  <main class="star-game" aria-labelledby="game-title">
+    <header class="star-header">
+      <div>
+        <span class="game-kicker">Лёгкая мини-игра</span>
+        <h1 id="game-title">Поймай звёздочку</h1>
+        <p>Нажимай на жёлтую звезду. Ошибки не отнимают очки!</p>
+      </div>
+      <a class="star-back" href="{{ url_for('games_page') }}">← Все игры</a>
+    </header>
+
+    <section class="star-summary" aria-label="Результаты">
+      <div><span class="summary-label">Поймано</span><strong id="starScore">0</strong></div>
+      <div><span class="summary-label" id="starProgressLabel">Цель</span><strong id="starProgress">15</strong></div>
+      <div><span class="summary-label">Рекорд за 30 с</span><strong id="starBest">—</strong></div>
+    </section>
+
+    <div class="star-controls">
+      <label class="mode-label" for="starMode">Режим
+        <select id="starMode">
+          <option value="calm">Спокойно · 15 звёзд</option>
+          <option value="timed">На время · 30 секунд</option>
+        </select>
+      </label>
+      <button id="starStart" class="button-primary" type="button" data-game-start>Начать игру</button>
+      <button id="starPause" class="button-secondary" type="button" disabled>Пауза</button>
+    </div>
+
+    <div class="progress-track" role="progressbar" id="starBar" aria-label="Прогресс" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0">
+      <span></span>
+    </div>
+
+    <p id="starStatus" class="star-status" role="status" aria-live="polite" aria-atomic="true">Выбери режим и нажми «Начать игру».</p>
+    <div class="star-board" id="starBoard" role="group" aria-label="Поле со звёздочкой" aria-describedby="starInstructions">
+      {% for index in range(9) %}
+      <button type="button" class="star-tile" data-star-index="{{ index }}" aria-label="Клетка {{ index + 1 }}" disabled>
+        <span class="tile-number" aria-hidden="true">{{ index + 1 }}</span>
+        <svg class="tile-art" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <g class="tile-empty">
+            <circle cx="32" cy="32" r="13" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 5"/>
+            <circle cx="32" cy="32" r="3" fill="currentColor"/>
+          </g>
+          <g class="tile-star">
+            <path d="M32 5 40 23 60 25 45 39 48 59 32 49 15 59 19 39 4 25 24 23Z" fill="#ffce54" stroke="#fff1b7" stroke-width="2.3" stroke-linejoin="round"/>
+            <circle cx="26" cy="33" r="2" fill="#573e2c"/>
+            <circle cx="38" cy="33" r="2" fill="#573e2c"/>
+            <path d="M27 39q5 5 10 0" fill="none" stroke="#573e2c" stroke-width="2.5" stroke-linecap="round"/>
+          </g>
+        </svg>
+      </button>
+      {% endfor %}
+    </div>
+
+    <p id="starInstructions" class="star-instructions">Нажимай пальцем или мышью. С клавиатуры — стрелки и Enter; цифры 1–9 выбирают клетку сразу. Можно поставить игру на паузу в любой момент.</p>
+    <noscript><p>Для игры необходимо включить JavaScript.</p></noscript>
+  </main>
+  <script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/stars.js') }}"></script>
+</body>
+</html>

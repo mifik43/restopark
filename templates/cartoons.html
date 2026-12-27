@@ -1,60 +1,75 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Мультфильмы</title>
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-        }
-        body {
-            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
-            min-height: 100vh;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-direction: column;
-            color: white;
-            text-align: center;
-            padding: 20px;
-        }
-        h1 {
-            font-size: 4rem;
-            margin-bottom: 20px;
-        }
-        p {
-            font-size: 1.8rem;
-            margin-bottom: 40px;
-        }
-        .back-btn {
-            display: inline-block;
-            padding: 20px 40px;
-            background: white;
-            color: #1e3c72;
-            text-decoration: none;
-            font-size: 1.5rem;
-            font-weight: bold;
-            border-radius: 50px;
-            transition: background 0.3s, transform 0.3s;
-        }
-        .back-btn:hover {
-            background: #f0f0f0;
-            transform: scale(1.05);
-        }
-        @media (max-width: 600px) {
-            h1 { font-size: 2.5rem; }
-            p { font-size: 1.2rem; }
-            .back-btn { font-size: 1.2rem; padding: 15px 30px; }
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#131e2d">
+  <title>Мультфильмы — RestoPark</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/cartoons.css') }}">
 </head>
 <body>
-    <h1>📺 Мультфильмы</h1>
-    <p>Раздел временно не работает.<br>Скоро здесь появятся мультфильмы!</p>
-    <a href="/" class="back-btn">← На главную</a>
+<main class="cinema-shell">
+  <header class="cinema-header">
+    <div><p class="eyebrow">RESTOPARK · ТИХИЙ КИНОЗАЛ</p>
+      <h1>Маленькие сказки</h1>
+      <p class="intro">Две добрые истории для всей семьи, пока готовится заказ.</p>
+    </div>
+    <nav class="cinema-nav" aria-label="Разделы развлечений">
+      <a class="home-link" href="{{ url_for('games_page') }}">Игры</a>
+      <a class="home-link" href="{{ url_for('index') }}">← Главная</a>
+    </nav>
+  </header>
+  <section class="player-panel" aria-label="Мультфильм">
+    <div class="screen">
+      <canvas id="filmCanvas" width="960" height="540" role="img" aria-label="Кадр мультфильма «Листри и маленький сад»">
+        Браузер не поддерживает рисование мультфильма. Сюжет можно прочитать в субтитрах.
+      </canvas>
+      <span class="screen-label">ОРИГИНАЛЬНАЯ АНИМАЦИЯ</span>
+      <button id="bigPlay" class="big-play" type="button" aria-label="Смотреть мультфильм">
+        <span aria-hidden="true">▶</span>
+      </button>
+    </div>
+    <div class="film-meta">
+      <div>
+        <p id="episodeNumber" class="episode-kicker">ИСТОРИЯ 01 · 44 СЕК</p>
+        <h2 id="episodeTitle">Листри и маленький сад</h2>
+      </div>
+      <span class="silent-badge">Без звука</span>
+    </div>
+    <div class="caption-box">
+      <span class="caption-tag">СЮЖЕТ</span>
+      <p id="filmCaption" aria-live="polite" aria-atomic="true">Утром маленькое облачко Листри отправилось навстречу солнцу.</p>
+    </div>
+    <div class="transport">
+      <button id="playPause" type="button" class="play-button">▶ Смотреть</button>
+      <div class="timeline">
+        <label for="filmSeek" class="visually-hidden">Положение мультфильма</label>
+        <input id="filmSeek" type="range" min="0" max="44" value="0" step="0.1" aria-valuetext="0:00 из 0:44">
+        <div class="times" aria-hidden="true"><span id="currentTime">0:00</span><span id="totalTime">0:44</span></div>
+      </div>
+      <button id="replayFilm" class="secondary-button" type="button" aria-label="С начала">↻ <span>С начала</span></button>
+    </div>
+    <p id="playerStatus" class="status-text" aria-live="polite">Мультфильм не запустится сам. Нажмите «Смотреть», когда будете готовы.</p>
+    <details class="transcript">
+      <summary>Прочитать историю целиком</summary>
+      <ol id="storyText"></ol>
+    </details>
+  </section>
+  <section class="catalog" aria-label="Выбор истории">
+    <div class="catalog-heading"><h2>Плейлист</h2><span>2 истории</span></div>
+    <div class="episodes">
+      <button class="episode-card" id="episodeGarden" type="button" data-episode="garden" aria-pressed="true">
+        <canvas id="gardenPoster" width="480" height="270" aria-hidden="true"></canvas>
+        <span class="episode-info"><span class="episode-kicker">01 · 0:44</span><strong>Листри и маленький сад</strong><span>Облачко замечает жаждущий росток и помогает ему расцвести.</span></span>
+      </button>
+      <button class="episode-card" id="episodeStar" type="button" data-episode="star" aria-pressed="false">
+        <canvas id="starPoster" width="480" height="270" aria-hidden="true"></canvas>
+        <span class="episode-info"><span class="episode-kicker">02 · 0:47</span><strong>Фонарик и потерянная звёздочка</strong><span>Добрый огонёк помогает маленькой звезде найти дорогу домой.</span></span>
+      </button>
+    </div>
+  </section>
+  <footer class="cinema-footer">Собственные сюжеты и рисованные персонажи · Создано для тихого просмотра · Без сторонних видео и музыки</footer>
+</main>
+<script src="{{ url_for('static', filename='js/cartoons.js') }}"></script>
 </body>
 </html>

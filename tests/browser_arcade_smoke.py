@@ -1,4 +1,4 @@
-"""Exercise all eight links, first real actions, shared telemetry and mobile layout."""
+"""Exercise all ten links, first real actions, shared telemetry and mobile layout."""
 import os
 import time
 from playwright.sync_api import sync_playwright, expect
@@ -25,13 +25,14 @@ with arcade_server() as (base,sessions):
         page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
         page.goto(base+'/games');check_layout(page)
         cards=page.locator('.game-card')
-        expect(cards).to_have_count(8)
+        expect(cards).to_have_count(10)
         paths=cards.evaluate_all('(links)=>links.map(a=>a.getAttribute("href"))')
         for path in paths:
             old=len(sessions())
             page.locator(f'.game-card[href="{path}"]').click()
+            page.wait_for_load_state('load')
+            page.wait_for_function('!!window.RestoGameStats', timeout=5000)
             check_layout(page)
-            assert page.evaluate('!!window.RestoGameStats')
             assert len(sessions())==old,'Passive visit was counted'
             with page.expect_response('**/api/game/start') as response:
                 if path=='/3match':
@@ -51,7 +52,7 @@ with arcade_server() as (base,sessions):
             assert row[1]==('game3d' if path=='/game-3d' else path.lstrip('/')),row
             # Closing the game by clicking its real return link must end the session.
             page.locator('a[href="/games"]').first.click()
-            expect(page.locator('.game-card')).to_have_count(8)
+            expect(page.locator('.game-card')).to_have_count(10)
             wait_sessions(sessions,lambda rows:all(r[2] for r in rows))
         assert not errors,errors
         assert not blocked,blocked
@@ -77,4 +78,4 @@ with arcade_server() as (base,sessions):
         page.locator('#pauseBtn').tap()
         assert not errors,errors
         browser.close()
-        print('PASS: all eight game routes through real catalog, 320px controls, real start/end, rapid restart race, offline telemetry and zero external requests.')
+        print('PASS: all ten game routes through real catalog, 320px controls, real start/end, rapid restart race, offline telemetry and zero external requests.')

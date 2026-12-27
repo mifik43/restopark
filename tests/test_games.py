@@ -11,7 +11,7 @@ def test_catalog_and_all_playable_routes():
     guest = app.test_client()
     catalog = guest.get('/games')
     assert catalog.status_code == 200 and catalog.headers['Cache-Control'] == 'no-store'
-    assert len(GAME_CATALOG) == 8
+    assert len(GAME_CATALOG) == 10
     for endpoint, name, *_ in GAME_CATALOG.values():
         with app.test_request_context():
             path = url_for(endpoint)
@@ -19,6 +19,10 @@ def test_catalog_and_all_playable_routes():
         page = guest.get(path)
         assert page.status_code == 200 and page.headers['Cache-Control'] == 'no-store'
         assert 'js/game-stats.js' in page.get_data(as_text=True), path
+        if endpoint == 'memory_game':
+            assert 'js/memory-game.js' in page.get_data(as_text=True)
+        if endpoint == 'stars_game':
+            assert 'js/stars.js' in page.get_data(as_text=True) and 'data-game-start' in page.get_data(as_text=True)
         if endpoint == 'tetris':
             assert 'js/tetris-game.js' in page.get_data(as_text=True) and 'data-game-start' in page.get_data(as_text=True)
     with app.app_context():
@@ -45,7 +49,7 @@ def test_session_allowlist_and_scoped_repeat_close():
         assert guest.post('/api/game/end', json={'session_id':sid}).status_code == 200
     with app.app_context():
         first = {s.id: s.end_time for s in GameSession.query.all()}
-        assert len(first) == 8 and all(first.values())
+        assert len(first) == len(GAME_CATALOG) and all(first.values())
     for sid in ids:
         assert guest.post('/api/game/end', json={'session_id':sid}).status_code == 200
     with app.app_context():
@@ -77,3 +81,16 @@ def test_report_preserves_historical_runner_and_excludes_invalid_time():
     body=report.get_data(as_text=True)
     assert '86460' in body and 'Трудная дорога Скандика' in body
     assert 'Некорректные данные' in body and 'Не завершена' in body
+
+def test_cartoons_public_local_only_no_telemetry():
+    guest = app.test_client()
+    page = guest.get('/cartoons')
+    assert page.status_code == 200 and page.headers['Cache-Control'] == 'no-store'
+    csp = page.headers['Content-Security-Policy']
+    assert "script-src 'self'" in csp and "connect-src 'none'" in csp and "object-src 'none'" in csp
+    body = page.get_data(as_text=True)
+    assert 'js/cartoons.js' in body and 'Листри и маленький сад' in body and 'Фонарик и потерянная звёздочка' in body
+    assert 'href="/static/css/cartoons.css"' in body
+    assert b'/api/game/start' not in page.data and b'game-stats.js' not in page.data
+    with app.app_context():
+        assert GameSession.query.count() == 0

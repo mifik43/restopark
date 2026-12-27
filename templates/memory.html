@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Найди пару — RestoPark</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/arcade-classic.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/memory-game.css') }}">
+</head>
+<body>
+<main class="arcade-shell memory-shell">
+    <header class="arcade-header">
+        <div>
+            <h1>🃏 Найди пару</h1>
+            <p>Спокойная игра на память · без ограничения времени</p>
+        </div>
+        <a href="{{ url_for('games_page') }}" class="arcade-back">← Все игры</a>
+    </header>
+    <div class="score-strip">
+        <div class="score-box"><span>Пары</span><strong id="pairsDisplay">0/6</strong></div>
+        <div class="score-box"><span>Ходы</span><strong id="movesDisplay">0</strong></div>
+        <div class="score-box"><span>Время</span><strong id="timeDisplay">0:00</strong></div>
+    </div>
+    <div class="memory-best">Личный рекорд: <span id="bestDisplay">ещё нет</span></div>
+    <div class="game-toolbar">
+        <label for="pairCount">Карточек:
+            <select id="pairCount">
+                <option value="6">12 · легко</option>
+                <option value="8">16 · чуть сложнее</option>
+            </select>
+        </label>
+        <button type="button" class="primary" id="restartBtn">Заново</button>
+        <button type="button" id="pauseBtn" disabled>Пауза</button>
+    </div>
+    <p class="game-status" id="gameStatus" role="status" aria-live="polite">Откройте любую карточку!</p>
+    <div class="memory-field" id="memoryField">
+        <div class="memory-board" id="memoryBoard" role="group" aria-label="Игровые карточки" aria-describedby="memoryInstructions"></div>
+        <div class="memory-result" id="resultPanel" hidden>
+            <div class="memory-result-card">
+                <span class="memory-result-icon" aria-hidden="true">🌟</span>
+                <h2>Все пары найдены!</h2>
+                <p id="resultMessage"></p>
+                <button type="button" class="primary" id="againBtn">Ещё раз</button>
+            </div>
+        </div>
+    </div>
+    <p class="arcade-instructions" id="memoryInstructions">Откройте две карточки. Одинаковые картинки остаются открытыми, разные перевернутся обратно. Клавиатура: стрелки выбирают карточку, пробел или Enter открывает её, P — пауза.</p>
+    <noscript><p class="arcade-instructions">Для игры необходимо включить JavaScript.</p></noscript>
+</main>
+<script src="{{ url_for('static', filename='js/game-stats.js') }}"></script>
+<script src="{{ url_for('static', filename='js/memory-game.js') }}"></script>
+</body>
+</html>
