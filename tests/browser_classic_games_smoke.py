@@ -64,7 +64,13 @@ with tempfile.TemporaryDirectory(prefix='rp-classic-browser-') as tmp:
             page.get_by_role('link', name='Все игры').click()
             page.locator('a[href="/tetris"]').click()
             expect(page.locator('#gameStatus')).to_contain_text('Готовы')
-            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            # Canvas, preview and every touch button must fit the actual viewport.
+            for width,height in ((280,640),(320,640),(320,750),(390,844),(844,390)):
+                page.set_viewport_size({'width':width,'height':height})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),(width,height)
+                assert page.locator('#gameCanvas').bounding_box()['width'] > 100
+                assert page.locator('#hardDropBtn').bounding_box()['width'] >= 38
+            page.set_viewport_size({'width':320,'height':640})
             page.locator('[data-game-start]').tap()
             page.locator('#moveLeft').tap()
             page.locator('#rotateBtn').tap()

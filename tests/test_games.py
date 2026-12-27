@@ -18,6 +18,9 @@ def test_catalog_and_all_playable_routes():
         assert f'href="{path}"' in catalog.get_data(as_text=True)
         page = guest.get(path)
         assert page.status_code == 200 and page.headers['Cache-Control'] == 'no-store'
+        assert 'js/game-stats.js' in page.get_data(as_text=True), path
+        if endpoint == 'tetris':
+            assert 'js/tetris-game.js' in page.get_data(as_text=True) and 'data-game-start' in page.get_data(as_text=True)
     with app.app_context():
         assert GameSession.query.count() == 0
 
