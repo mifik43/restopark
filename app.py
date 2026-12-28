@@ -80,12 +80,19 @@ def request_security():
     if request.method not in ('GET','HEAD','OPTIONS','TRACE'):
         if not same_origin_write():
             return jsonify(error='Запрос с другого адреса сайта запрещён'),403
+        # Flask 3.1 exposes request.max_content_length as a read-only
+        # property. Enforce the smaller per-endpoint limits explicitly.
+        request_size = request.content_length
         if request.path.startswith('/api/game/'):
-            request.max_content_length=1024
+            max_request_size = 1024
         elif request.path=='/admin/login':
-            request.max_content_length=8192
+            max_request_size = 8192
         elif request.path.startswith('/api/'):
-            request.max_content_length=131072
+            max_request_size = 131072
+        else:
+            max_request_size = None
+        if request_size is not None and max_request_size is not None and request_size > max_request_size:
+            return jsonify(error='Слишком большой запрос'), 413
 
 
 @app.context_processor
