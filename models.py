@@ -152,6 +152,7 @@ class Order(db.Model):
     discount_amount = db.Column(db.Integer, nullable=False, default=0, server_default='0')
     financial_revision = db.Column(db.Integer, nullable=False, default=0, server_default='0')
     split_from_order_id = db.Column(db.Integer, db.ForeignKey('orders.id'), index=True)
+    course_group_key = db.Column(db.String(36), index=True)  # stable across financial splits
     __table_args__ = (db.CheckConstraint('discount_amount >= 0 AND financial_revision >= 0',name='ck_order_financial'),)
 
     @property
@@ -226,6 +227,9 @@ class OrderItem(db.Model):
     station_id = db.Column(db.Integer, db.ForeignKey('kitchen_stations.id'), index=True)
     station_name = db.Column(db.String(80))
     status = db.Column(db.String(20), nullable=False, default='confirmed', server_default='confirmed')
+    course_number = db.Column(db.Integer, nullable=False, default=1, server_default='1')
+    course_held = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    course_released_at = db.Column(db.DateTime)
     started_at = db.Column(db.DateTime)
     ready_at = db.Column(db.DateTime)
     served_at = db.Column(db.DateTime)
@@ -244,6 +248,9 @@ class OrderItem(db.Model):
     recipe_ingredients = db.relationship('OrderItemRecipeIngredient', order_by='OrderItemRecipeIngredient.id', cascade='all, delete-orphan', lazy='selectin')
     __table_args__ = (
         db.CheckConstraint("status IN ('confirmed','cooking','ready','completed','cancelled')", name='ck_order_item_status'),
+        db.CheckConstraint('course_number BETWEEN 1 AND 6', name='ck_order_item_course_number'),
+        db.CheckConstraint("NOT course_held OR (course_number > 1 AND status = 'confirmed' AND course_released_at IS NULL)",name='ck_order_item_course_hold'),
+        db.CheckConstraint("course_number = 1 OR course_held OR course_released_at IS NOT NULL OR status = 'cancelled'",name='ck_order_item_course_release'),
         db.CheckConstraint("status <> 'cancelled' OR (cancelled_at IS NOT NULL AND cancelled_by_id IS NOT NULL AND cancel_reason IS NOT NULL)",name='ck_order_item_cancel_audit'),
         db.CheckConstraint("(recipe_state IN ('legacy','missing') AND recipe_version_id IS NULL AND consumption_document_id IS NULL) OR (recipe_state='planned' AND recipe_version_id IS NOT NULL AND consumption_document_id IS NULL) OR (recipe_state='consumed' AND recipe_version_id IS NOT NULL AND consumption_document_id IS NOT NULL)",name='ck_order_item_recipe_state'),
         db.CheckConstraint("(known_food_cost_kopecks IS NULL AND actual_food_cost_kopecks IS NULL) OR (recipe_state='consumed' AND known_food_cost_kopecks IS NOT NULL AND known_food_cost_kopecks BETWEEN 0 AND 9007199254740991 AND (actual_food_cost_kopecks IS NULL OR actual_food_cost_kopecks=known_food_cost_kopecks))",name='ck_order_item_food_cost'),
@@ -271,6 +278,9 @@ class OrderItem(db.Model):
             'station_id': self.station_id,
             'station_name': self.station_name,
             'status': self.status,
+            'course_number': self.course_number,
+            'course_held': bool(self.course_held),
+            'course_released_at': utc_iso(self.course_released_at),
             'started_at': utc_iso(self.started_at),
             'ready_at': utc_iso(self.ready_at),
             'served_at': utc_iso(self.served_at),

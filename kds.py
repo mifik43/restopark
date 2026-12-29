@@ -276,6 +276,8 @@ def change_status(order_id, item_id=None):
     if item_id is not None and not selected: return error('Позиция не найдена в этом заказе', 404)
     if items and (not selected or any(item.status=='cancelled' for item in selected)):
         return error('Отменённая позиция не может быть приготовлена или выдана',409)
+    if any(item.course_held for item in selected):
+        return error('Курс ожидает разрешения официанта. Приготовление и списание запрещены.',409)
     if not items:  # Existing legacy header-only orders retain their old workflow.
         if old != target and NEXT.get(old) != target: return error('Недопустимый переход статуса', 409)
         changed = old != target

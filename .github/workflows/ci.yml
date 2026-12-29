@@ -40,6 +40,7 @@ jobs:
             /printer.py
             /staff.py
             /pos.py
+            /courses.py
             /reservations.py
             /reservation_models.py
             /kds.py
@@ -130,6 +131,7 @@ jobs:
           python tests/browser_pos_smoke.py
           python tests/browser_reservations_smoke.py
           python tests/browser_kds_smoke.py
+          python tests/browser_courses_smoke.py
           python tests/browser_bills_smoke.py
           python tests/browser_cash_smoke.py
           python tests/browser_stock_smoke.py

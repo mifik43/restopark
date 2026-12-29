@@ -53,6 +53,7 @@
                 <h4 class="mb-0">📦 Заказы</h4><label for="stationFilter">Станция</label><select id="stationFilter" class="form-select mt-2"><option value="">Все станции</option><option value="none">Не назначена</option></select><a class="btn btn-outline-light mt-2 me-2" href="/recipes">Технологические карты</a><a class="btn btn-outline-warning mt-2" href="/kds/settings">Стоп-лист / настройки</a><p class="mt-2 mb-0 text-light" id="stationStats" aria-live="polite"></p>
             </div>
             <div class="card-body" id="cancelNoticeBox" hidden><h5 class="text-warning">Отмены за последние 30 минут</h5><p id="cancelError" class="text-danger" role="alert"></p><div id="cancelNotices" aria-live="polite"></div></div>
+            <div class="card-body" id="waitingCourseBox" hidden><h5 class="text-warning">Ожидающие курсы · без приготовления</h5><p class="text-light small">Официант разрешит следующий курс после выдачи предыдущего.</p><div id="waitingCourses"></div></div>
             <div class="card-body" id="ordersContainer">
                 <p class="text-muted">Загрузка...</p>
             </div>
@@ -111,8 +112,7 @@
             const items = Array.isArray(order.items) ? order.items : [];
             const time = order.created_at ? new Date(order.created_at) : null;
             const validTime = time && Number.isFinite(time.getTime());
-            const overdueLine = item => ['confirmed','cooking'].includes(item.status || status) &&
-                validTime && Number(item.estimated_time)>0 && (Date.now()-time)/60000 > Number(item.estimated_time);
+            const overdueLine = item => {const stamp=item.course_released_at||order.created_at;const release=stamp?new Date(stamp):null;return !item.course_held&&['confirmed','cooking'].includes(item.status || status)&&release&&Number.isFinite(release.getTime())&&Number(item.estimated_time)>0&&(Date.now()-release)/60000>Number(item.estimated_time);};
             const overdue = items.some(overdueLine);
             const node = el('div', 'order-card' + (overdue ? ' order-overdue' : ''));
             const heading = el('div', 'd-flex justify-content-between align-items-center');
@@ -124,10 +124,10 @@
                 const title = el('div', 'd-flex justify-content-between align-items-center');
                 title.append(el('strong', '', (item.name || 'Без названия') + ' ×' + item.quantity),
                     el('span', '', (Number(item.price) * Number(item.quantity)) + ' ₽'));
-                row.append(title, el('div','text-light', (item.station_name || 'Без станции') + ' · ' + (statusLabels[state] || state)));
+                row.append(title, el('div','text-light', (item.station_name || 'Без станции') + ' · Курс ' + (item.course_number||1) + ' · ' + (statusLabels[state] || state)));
                 if (item.modifiers?.length) row.append(el('div','text-warning',item.modifiers.map(m=>m.group_name + ': ' + m.name).join(' · ')));
                 row.append(recipeInfo(item));
-                const since=state==='confirmed'?order.created_at:state==='cooking'?item.started_at:state==='ready'?item.ready_at:item.served_at;
+                const since=state==='confirmed'?(item.course_released_at||order.created_at):state==='cooking'?item.started_at:state==='ready'?item.ready_at:item.served_at;
                 if(since && state!=='completed') row.append(el('small','text-light','В статусе: '+Math.max(0,Math.floor((Date.now()-new Date(since))/60000))+' мин'));
                 if(overdueLine(item)) row.append(el('div','text-warning','⚠ Дольше планового времени: '+item.estimated_time+' мин'));
                 const next = state==='confirmed'?'cooking':state==='cooking'?'ready':null;
@@ -180,6 +180,14 @@
                 }
             }
         }
+        function renderWaitingCourses(orders,filter){
+            const box=document.getElementById('waitingCourseBox'),list=document.getElementById('waitingCourses');list.replaceChildren();let count=0;
+            for(const order of orders){const items=(order.items||[]).filter(i=>i.course_held&&i.status==='confirmed'&&(!filter||(filter==='none'?i.station_id==null:String(i.station_id)===filter)));
+                if(!items.length)continue;const row=el('div','border rounded p-2 mb-2');row.append(el('strong','text-light','#'+order.order_number+' · '+(order.room_name||'Без зала')+' · '+(order.table_label||'Без стола')));
+                for(const item of items){count+=Number(item.quantity)||0;row.append(el('div','text-light','Курс '+item.course_number+' · '+item.name+' ×'+item.quantity+' · '+(item.station_name||'Без станции')));}
+                list.append(row);
+            }box.hidden=!count;
+        }
         function renderList(id, orders, emptyText, getAction) {
             const container = document.getElementById(id);
             container.replaceChildren();
@@ -196,7 +204,7 @@
             const visible=orders.filter(order => ['confirmed', 'cooking', 'ready'].includes(statusOf(order)))
                 .flatMap(order=>{
                     if(!order.items.length) return !filter||filter==='none'?[order]:[];
-                    const items=order.items.filter(i=>!['completed','cancelled'].includes(i.status||statusOf(order))&&(!filter||(filter==='none'?i.station_id==null:String(i.station_id)===filter)));
+                    const items=order.items.filter(i=>!i.course_held&&!['completed','cancelled'].includes(i.status||statusOf(order))&&(!filter||(filter==='none'?i.station_id==null:String(i.station_id)===filter)));
                     if(!items.length)return [];
                     const states=items.map(i=>i.status||statusOf(order));
                     const status=states.every(x=>x==='confirmed')?'confirmed':states.every(x=>x==='ready')?'ready':'cooking';
@@ -207,6 +215,7 @@
             const summary='Новых позиций: '+counters.confirmed+' · Готовятся: '+counters.cooking+' · Готовы: '+counters.ready;
             document.getElementById('stationStats').textContent=summary;
             renderCancellations();
+            renderWaitingCourses(orders,filter);
             renderList('ordersContainer', visible, 'Нет активных заказов', status => actions[status]);
         }
         async function loadOrders() {

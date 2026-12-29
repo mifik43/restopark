@@ -300,7 +300,9 @@ def visit_detail(visit_id):
     if current_staff().role=='waiter':
         permitted=('payment_reconciliation','refunded_total','net_recorded','recorded_gross')
         view_rows={ident:{k:row[k] for k in permitted} for ident,row in payment_rows.items()}
-    return jsonify(visit={**visit_summary(visit,orders,payment_rows),'help_count':len(pending)},orders=[{**o.to_dict(current_staff().role in ('admin','manager')),**view_rows[o.id]} for o in orders],
+    from courses import course_controls
+    controls=course_controls(orders) if visit.closed_at is None else {}
+    return jsonify(visit={**visit_summary(visit,orders,payment_rows),'help_count':len(pending)},orders=[{**o.to_dict(current_staff().role in ('admin','manager')),**view_rows[o.id],**controls.get(o.id,{})} for o in orders],
                    help_requests=[{'id':r.id,'created_at':iso_utc(r.created_at)} for r in pending],
                    operations=[op.to_dict() for op in BillOperation.query.filter_by(visit_id=visit_id).order_by(BillOperation.id.desc())])
 

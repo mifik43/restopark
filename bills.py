@@ -184,8 +184,8 @@ def cancel(visit,order,data):
     new_total=gross-line.price*line.quantity
     detail=dict(item_id=line.id,name=line.configured_name,quantity=line.quantity,previous_status=previous,
                 old_total=order.total_price,new_total=new_total,station_id=line.station_id,station_name=line.station_name,
-                order_number=order.order_number,table=visit.table_label,room=visit.room_name,recipe_state=line.recipe_state,consumption_document_id=line.consumption_document_id)
-    line.status='cancelled';line.cancelled_at=now;line.cancelled_by_id=who.id;line.cancel_reason=data['reason']
+                order_number=order.order_number,table=visit.table_label,room=visit.room_name,recipe_state=line.recipe_state,consumption_document_id=line.consumption_document_id,course_number=line.course_number,course_held=bool(line.course_held))
+    line.status='cancelled';line.course_held=False;line.cancelled_at=now;line.cancelled_by_id=who.id;line.cancel_reason=data['reason']
     db.session.add(OrderItemEvent(order_item_id=line.id,actor_id=who.id,status='cancelled',created_at=now))
     update_order(order,lines,new_total)
     db.session.add(OrderEvent(order_id=order.id,actor_id=who.id,event_type='bill_cancel',detail=str(line.id)))
@@ -206,7 +206,7 @@ def split(visit,order,data):
                 paid=False,total_price=moved,original_total_price=moved,financial_revision=1,
                 split_from_order_id=order.id,visit_id=visit.id,source=order.source,
                 created_at=order.created_at,customer_name=order.customer_name,serve_time=order.serve_time,
-                is_main_order=order.is_main_order)
+                is_main_order=order.is_main_order,course_group_key=order.course_group_key)
     db.session.add(child);db.session.flush()
     detail_lines=[];child_lines=[];remaining=[]
     for line in lines:
@@ -224,6 +224,7 @@ def split(visit,order,data):
             new_line=OrderItem(order_id=child.id,menu_item_id=line.menu_item_id,item_name=line.item_name,
                 quantity=quantity,price=line.price,base_price=line.base_price,estimated_time=line.estimated_time,
                 station_id=line.station_id,station_name=line.station_name,status=line.status,
+                course_number=line.course_number,course_held=line.course_held,course_released_at=line.course_released_at,
                 started_at=line.started_at,ready_at=line.ready_at,served_at=line.served_at,split_from_item_id=line.id)
             new_line.modifiers=[OrderItemModifier(option_id=m.option_id,group_name=m.group_name,name=m.name,price_delta=m.price_delta) for m in line.modifiers]
             copy_snapshot(line,new_line)

@@ -56,7 +56,10 @@ def print_receipt(order):
     p.close()
 
 def print_kitchen_order(order):
-    """Печать кухонного заказа (без цен, с акцентом на блюда)."""
+    """Печать активных блюд без цен; ожидающий курс не печатается."""
+    items=[item for item in order.items if item.status not in ('cancelled','completed') and not item.course_held]
+    if not items:
+        return False
     p = get_printer()
     p.set(align='center', bold=True, double_height=True)
     p.text("КУХНЯ\n")
@@ -67,9 +70,8 @@ def print_kitchen_order(order):
         p.text(f"Стол: {order.room_name} / {order.table_label}\n")
     p.text(f"Время: {order.created_at.strftime('%H:%M')}\n")
     p.text("-" * 32 + "\n")
-    for item in order.items:
-        if item.status=='cancelled':continue
+    for item in items:
         name = item.configured_name
-        p.text(f"  {item.quantity} x {name}\n")
+        p.text(f"  Курс {item.course_number}: {item.quantity} x {name}\n")
     p.cut()
     p.close()

@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 import click
 from pos import init_pos, guest_order_context, guest_table_context, lock_open_visit
 from reservations import init_reservations
+from courses import init_courses
 from kds import init_kds, change_status, resolve_modifiers
 from bills import init_bills, lock_order, integer as financial_integer
 from cash import init_cash, attach_sale, CashError, open_shift_summaries
@@ -377,7 +378,7 @@ def order_error(message, status=400):
     return jsonify(error=message), status
 
 
-def parse_order(data):
+def parse_order(data, *, allow_courses=False):
     cart = data.get('cart')
     if not isinstance(cart, list) or not 1 <= len(cart) <= 100:
         raise ValueError('Корзина должна содержать от 1 до 100 позиций')
@@ -394,6 +395,9 @@ def parse_order(data):
             any(type(opt) is not int or not 1 <= opt <= 2147483647 for opt in raw_options) or
             len(set(raw_options)) != len(raw_options)):
             raise ValueError('Некорректные модификаторы')
+        course=line.get('course_number',1)
+        if type(course) is not int or not 1<=course<=6 or (not allow_courses and course!=1):
+            raise ValueError('Курсы 1–6 доступны только в заказе сотрудника.')
         variant = (ident, tuple(sorted(raw_options)))
         if 'expected_unit_price' in line:
             quote = line['expected_unit_price']
@@ -402,7 +406,8 @@ def parse_order(data):
             if variant in quotes and quotes[variant] != quote:
                 raise ValueError('Позиции с разными ценами. Обновите корзину.')
             quotes[variant] = quote
-        counts[variant] = counts.get(variant, 0) + qty
+        course_variant=(*variant,course)
+        counts[course_variant] = counts.get(course_variant, 0) + qty
         dish_counts[ident] = dish_counts.get(ident, 0) + qty
         if dish_counts[ident] > 100: raise ValueError('Не более 100 порций одного блюда')
     if sum(counts.values()) > 300:
@@ -414,8 +419,11 @@ def parse_order(data):
         raise ValueError('Некорректные данные заказа')
     # Keep the canonical representation of old unmodified orders so their
     # pending idempotency keys still replay after deployment.
-    normalized = [(ident, qty, options) if options else (ident, qty)
-                  for (ident, options), qty in sorted(counts.items())]
+    courses={course for _,_,course in counts}
+    if max(courses)>1 and 1 not in courses:
+        raise ValueError('Для последовательной подачи назначьте хотя бы одно блюдо в курс 1.')
+    normalized = [(ident, qty, options, course) if course>1 else (ident, qty, options) if options else (ident, qty)
+                  for (ident, options, course), qty in sorted(counts.items())]
     return {'cart': normalized, 'customer_name': name.strip(), 'serve_time': serve_time, 'is_main_order': main_order}, quotes
 
 
@@ -451,10 +459,11 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
     except (ValueError, AttributeError):
         return order_error('Требуется уникальный ключ заказа')
     try:
-        values, quotes = parse_order(data)
+        values, quotes = parse_order(data,allow_courses=source=='staff')
     except ValueError as exc:
         return order_error(str(exc))
-    variants = [(line[0], line[1], line[2] if len(line) == 3 else ()) for line in values['cart']]
+    variants = [(line[0], line[1], line[2] if len(line)>=3 else (), line[3] if len(line)==4 else 1) for line in values['cart']]
+    staged=any(line[3]>1 for line in variants)
     menu_ids = {line[0] for line in variants}
     fields = {k:v for k,v in values.items() if k!='cart'}
     # The unique key is retained across retries and the visit lock is acquired
@@ -499,7 +508,7 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
         menu_by_id={item.id:item for item in items}
         lines=[]; total=0
         try:
-            for ident, quantity, options in variants:
+            for ident, quantity, options, course in variants:
                 item=menu_by_id[ident]
                 snapshots=resolve_modifiers(item, options)
                 price=item.price+sum(opt['price_delta'] for opt in snapshots)
@@ -509,20 +518,20 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
                     raise ValueError(f'Цена блюда «{item.name}» изменилась. Удалите позицию и добавьте её заново из обновлённого меню.')
                 recipe_id,ingredients=recipe_plan(item,options,quantity)
                 total+=price*quantity
-                lines.append((item,quantity,price,snapshots,recipe_id,ingredients))
+                lines.append((item,quantity,price,snapshots,recipe_id,ingredients,course))
         except ValueError as exc:
             db.session.rollback();return order_error(str(exc),409)
         if total>2147483647:
             db.session.rollback();return order_error('Слишком большая сумма заказа')
         try:
             order=Order(order_number=generate_order_number(),status='confirmed',total_price=total,original_total_price=total,
-                request_key=key,guest_scope=scope,request_digest=digest,visit_id=bound_id,source=source,**fields)
+                request_key=key,guest_scope=scope,request_digest=digest,visit_id=bound_id,source=source,course_group_key=key if staged else None,**fields)
             db.session.add(order);db.session.flush()
-            for item, quantity, price, snapshots,recipe_id,ingredients in lines:
+            for item, quantity, price, snapshots,recipe_id,ingredients,course in lines:
                 line=OrderItem(order_id=order.id,menu_item_id=item.id,item_name=item.name,
                     quantity=quantity,price=price,base_price=item.price,estimated_time=item.estimated_time or 15,
                     station_id=item.station_id,station_name=item.station.name if item.station else None,
-                    status='confirmed')
+                    status='confirmed',course_number=course,course_held=course>1)
                 line.modifiers=[OrderItemModifier(**snapshot) for snapshot in snapshots]
                 assign_snapshot(line,recipe_id,ingredients)
                 db.session.add(line)
@@ -1205,6 +1214,7 @@ def waiter_page():
 
 init_pos(app,place_order)
 init_reservations(app)
+init_courses(app)
 init_kds(app)
 init_bills(app,generate_order_number)
 init_cash(app)
