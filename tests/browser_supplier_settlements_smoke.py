@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='rp-settlements-browser-') as tmp:
                 page.goto(base+'/admin/login');page.locator('[name=username]').fill(role);page.locator('[name=password]').fill(password)
                 page.locator('button[type=submit]').click();page.wait_for_load_state('load');page.goto(base+'/supplier-returns')
                 return page
-            admin=staff('admin',390)
+            admin=staff('admin',int(os.getenv('SUPPLIER_VIEWPORT_WIDTH','390')))
             csrf=admin.locator('meta[name=csrf-token]').get_attribute('content')
             def post(path,data):
                 r=admin.request.post(base+path,data=data,headers={'X-CSRFToken':csrf,'Idempotency-Key':str(uuid.uuid4())})
@@ -63,11 +63,36 @@ with tempfile.TemporaryDirectory(prefix='rp-settlements-browser-') as tmp:
                     r=route.fetch();assert r.status==200,r.text()
                     route.abort()
                 else:route.continue_()
+            def block_storage(page):
+                page.evaluate("""() => {window.originalSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restopark-supplier-ledger-'))throw new DOMException('Synthetic quota','QuotaExceededError');return window.originalSetItem.call(this,k,v);};}""")
+            def restore_storage(page):
+                page.evaluate('() => {Storage.prototype.setItem=window.originalSetItem;}')
+            block_storage(admin)
             admin.route('**/api/supplier-returns',lost_response)
             admin.get_by_role('button',name='Провести возврат').click()
-            expect(admin.locator('#error')).to_contain_text('Нет связи')
+            expect(admin.locator('#error')).not_to_be_empty()
+            with app.app_context():
+                assert SupplierReturn.query.count()==0,'POST recorded supplier return without recoverable key'
+                assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==1000
+            expect(admin.locator('#error')).to_contain_text('Запрос не отправлен')
+            expect(admin.locator('#pending')).to_contain_text('Ключ повтора не сохранён')
+            restore_storage(admin);admin.get_by_role('button',name='Повторить запрос').click();expect(admin.locator('#error')).to_contain_text('Нет связи')
             admin.unroute('**/api/supplier-returns')
             admin.reload();expect(admin.locator('#pending')).to_be_visible()
+            # Even a successful replay is not confirmed by an unrelated
+            # allocated return ID or an unavailable verification read.
+            def wrong_return_reply(route):
+                if route.request.method=='POST':
+                    r=route.fetch();assert r.status==200
+                    data=r.json();data['return_id']+=1000;route.fulfill(status=200,json=data)
+                else:route.continue_()
+            admin.route('**/api/supplier-returns',wrong_return_reply)
+            admin.get_by_role('button',name='Повторить запрос').click()
+            expect(admin.locator('#error')).to_contain_text('Ответ операции не подтверждён');expect(admin.locator('#pending')).to_be_visible()
+            admin.unroute('**/api/supplier-returns')
+            admin.route('**/api/supplier-returns?return_id=*',lambda route:route.fulfill(status=503,content_type='application/json',body='{"error":"temporary verification outage"}'),times=1)
+            admin.get_by_role('button',name='Повторить запрос').click()
+            expect(admin.locator('#error')).to_contain_text('Ответ операции не подтверждён');expect(admin.locator('#pending')).to_be_visible()
             admin.get_by_role('button',name='Повторить запрос').click()
             expect(admin.locator('#message')).to_contain_text('повтор не создал дубля')
             expect(admin.locator('#returns')).to_contain_text('1,00 ₽')
@@ -84,7 +109,31 @@ with tempfile.TemporaryDirectory(prefix='rp-settlements-browser-') as tmp:
             admin.locator('#entryReference').fill('INV-001')
             admin.locator('#entryReason').fill('Confirmed invoice, distinct from stock price')
             admin.locator('#confirmed').check()
+            # A syntactically valid generated entry ID is not a confirmation
+            # unless the existing ledger row matches the submitted scope.
+            def wrong_entry_reply(route):
+                if route.request.method=='POST':
+                    r=route.fetch();assert r.status==200,r.text()
+                    data=r.json();data['entry_id']+=1000
+                    route.fulfill(status=200,json=data)
+                else:route.continue_()
+            block_storage(admin);admin.route('**/api/supplier-settlements/entries',wrong_entry_reply)
             admin.get_by_role('button',name='Записать в журнал').click()
+            expect(admin.locator('#error')).to_contain_text('Запрос не отправлен')
+            with app.app_context():assert SupplierEntry.query.count()==0
+            restore_storage(admin);admin.get_by_role('button',name='Повторить запрос').click()
+            expect(admin.locator('#error')).to_contain_text('Ответ операции не подтверждён')
+            with app.app_context():assert SupplierEntry.query.count()==1
+            admin.unroute('**/api/supplier-settlements/entries');admin.reload();expect(admin.locator('#pending')).to_be_visible()
+            def html_conflict(route):
+                if route.request.method=='POST':route.fulfill(status=409,content_type='text/html',body='<html>proxy conflict</html>')
+                else:route.continue_()
+            admin.route('**/api/supplier-settlements/entries',html_conflict)
+            admin.get_by_role('button',name='Повторить запрос').click()
+            expect(admin.locator('#error')).to_contain_text('409');expect(admin.locator('#pending')).to_be_visible()
+            admin.unroute('**/api/supplier-settlements/entries');admin.get_by_role('button',name='Повторить запрос').click()
+            expect(admin.locator('#message')).to_contain_text('повтор не создал дубля')
+            expect(admin.locator('#ledgerSupplier')).to_have_value(str(vendor_id))
             expect(admin.locator('#balance')).to_contain_text('10,25 ₽')
             admin.locator('#kind').select_option('credit')
             admin.locator('#creditReturn').select_option('1')
@@ -98,7 +147,22 @@ with tempfile.TemporaryDirectory(prefix='rp-settlements-browser-') as tmp:
             admin.locator('#reverseReference').fill('FIX-001')
             admin.locator('#reverseReason').fill('Correct supplier document')
             admin.locator('#reverseConfirmed').check()
+            def wrong_reversal_reply(route):
+                r=route.fetch();assert r.status==200,r.text()
+                data=r.json();data['entry_id']=1 # real invoice, not the reversal
+                route.fulfill(status=200,json=data)
+            admin.route('**/api/supplier-settlements/reversals',wrong_reversal_reply,times=1)
             admin.get_by_role('button',name='Записать сторно').click()
+            expect(admin.locator('#error')).to_contain_text('Ответ операции не подтверждён')
+            with app.app_context():assert SupplierEntry.query.count()==3
+            admin.reload();expect(admin.locator('#pending')).to_be_visible();expect(admin.locator('#ledgerSupplier')).to_have_value(str(vendor_id))
+            # Old v1 reversal requests did not store supplier context. Preserve
+            # compatibility without guessing a supplier or erasing the key.
+            admin.evaluate("""() => {const k=Object.keys(sessionStorage).find(k=>k.startsWith('restopark-supplier-ledger-')&&k.endsWith('-ledger'));const p=JSON.parse(sessionStorage.getItem(k));delete p.context;sessionStorage.setItem(k,JSON.stringify(p));}""")
+            admin.reload();expect(admin.locator('#pending')).to_be_visible()
+            admin.get_by_role('button',name='Повторить запрос').click()
+            expect(admin.locator('#error')).to_contain_text('выберите поставщика исходной записи');expect(admin.locator('#pending')).to_be_visible()
+            admin.locator('#ledgerSupplier').select_option(str(vendor_id));admin.get_by_role('button',name='Повторить запрос').click()
             expect(admin.locator('#balance')).to_contain_text('10,25 ₽')
             expect(admin.locator('#entries')).to_contain_text('Сторнировано')
             with admin.expect_download() as downloaded:
@@ -116,6 +180,6 @@ with tempfile.TemporaryDirectory(prefix='rp-settlements-browser-') as tmp:
                 assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==500
             assert not errors,errors
             browser.close()
-            print('PASS: real mobile supplier return from expired receipt, lost-response idempotency, exact stock cost and cross-links; separate invoice, confirmed credit, reversal, CSV and warehouse ACL.')
+            print('PASS: supplier browser quota blocks return/invoice, lost response and unrelated entry/reversal receipt safe replay, HTML 409 retains pending, exact stock and ledger scope, CSV and warehouse ACL.')
     finally:
         server.shutdown();thread.join()

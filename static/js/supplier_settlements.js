@@ -14,23 +14,57 @@ const date=value=>value?new Date(value).toLocaleString('ru-RU'):'—';
 const findId=value=>/^[1-9]\d{0,9}$/.test(value||'')?Number(value):null;
 const decimal=field=>field.value.trim().replace(',','.');
 function options(select,values,heading,formatter=x=>x.name){const old=select.value;select.replaceChildren(n('option',heading));select.options[0].value='';for(const val of values){const o=n('option',formatter(val));o.value=val.id;select.append(o);}if([...select.options].some(o=>o.value===old))select.value=old;}
-let busy=false,pending=null;
+let busy=false,pending=null,storageFailed=false;
 try{const p=JSON.parse(sessionStorage.getItem(storageKey)||'null');
- if(p&&typeof p.key==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.key)&&p.body&&
+ if(manager&&p&&typeof p.key==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.key)&&p.body&&
  ((view==='returns'&&p.path==='/api/supplier-returns')||(view==='ledger'&&['/api/supplier-settlements/entries','/api/supplier-settlements/reversals'].includes(p.path))))pending=p;
 }catch{}
-function syncPending(){const panel=$('pending');panel.hidden=!pending;panel.replaceChildren();if(pending)panel.append(n('strong','Результат операции не подтверждён.'),n('p','Повторите точно тот же сохранённый запрос. Новые операции заблокированы до ответа.'),button('Повторить запрос',()=>run(retry)));
- if(storageFailed&&pending)panel.append(n('p','Запрос не удалось сохранить в браузере. Не перезагружайте страницу, пока не получите подтверждение.'));for(const b of document.querySelectorAll('form button[type=submit]'))b.disabled=busy||!!pending;}
-let storageFailed=false;
-function persist(){try{if(pending)sessionStorage.setItem(storageKey,JSON.stringify(pending));else sessionStorage.removeItem(storageKey);storageFailed=false;}catch{storageFailed=true;}syncPending();}
+function syncPending(){
+ const panel=$('pending');panel.hidden=!pending;panel.replaceChildren();if(pending){
+    const retryButton=button('Повторить запрос',()=>run(retry));retryButton.disabled=busy;
+    panel.append(n('strong',storageFailed?'Ключ повтора не сохранён.':'Результат операции не подтверждён.'),n('p',storageFailed?'Восстановите хранилище браузера. Текущий запрос не отправлен; предыдущая попытка (если была) могла быть проведена. Не обновляйте страницу до сохранения.':'Повторите точно тот же сохранённый запрос. Новые операции заблокированы до ответа.'),retryButton);
+ }
+ for(const b of document.querySelectorAll('form button[type=submit]'))b.disabled=busy||!!pending;
+ // A user with a legacy reversal request may select its original supplier
+ // while pending; changing the filter mid-request is not permitted.
+ if(view==='ledger')$('ledgerSupplier').disabled=busy;
+ else for(const field of ['warehouse','supplier','product'])$(field).disabled=busy;
+}
+function persist(){const ok=FinancialPending.persist(()=>window.sessionStorage,storageKey,pending);storageFailed=!ok;syncPending();return ok;}
 function uuid(){if(crypto.randomUUID)return crypto.randomUUID();const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;const h=Array.from(b,v=>v.toString(16).padStart(2,'0')).join('');return[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');}
-async function request(path,data,key){const opt={cache:'no-store',credentials:'same-origin'};if(data!==undefined)Object.assign(opt,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf,'Idempotency-Key':key},body:JSON.stringify(data)});const r=await fetch(path,opt),d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||'Ошибка сервера '+r.status);e.status=r.status;throw e;}return d;}
+async function request(path,data,key){const opt={cache:'no-store',credentials:'same-origin'};if(data!==undefined)Object.assign(opt,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf,'Idempotency-Key':key},body:JSON.stringify(data)});const r=await fetch(path,opt),d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(typeof d?.error==='string'?d.error:'Ошибка сервера '+r.status);e.status=r.status;e.definitive=typeof d?.error==='string';throw e;}return d;}
 async function run(action){if(busy)return;busy=true;syncPending();$('error').textContent='';try{await action();}catch(e){$('error').textContent=e instanceof TypeError?'Нет связи. Если это операция, повторите сохранённый запрос.':e.message;}finally{busy=false;syncPending();}}
-async function retry(){if(!pending)return;const p=pending;let r;try{r=await request(p.path,p.body,p.key);const ident=view==='returns'?r.return_id:r.entry_id;if(!Number.isInteger(ident)||ident<=0||typeof r.replayed!=='boolean')throw new TypeError('Unconfirmed operation response');}catch(e){if(e.status>=400&&e.status<500&&![401,403,429].includes(e.status)&&!(e.status===400&&/csrf|сессия/i.test(e.message))){pending=null;persist();}throw e;}pending=null;persist();
- $('message').textContent=r.replayed?'Операция уже выполнена; повтор не создал дубля.':'Операция сохранена.';
+function pendingSupplier(p){return p?.body?.supplier_id??p?.context?.supplierId??null;}
+async function verifyReceipt(p,result,sid){
+ const ident=FinancialPending.supplierReceiptId(p,result);if(!ident)return false;
+ try{
+    // These are the existing bounded read endpoints. Verify the actual
+    // immutable row, not just a newly allocated ID in the POST response.
+    if(p.path==='/api/supplier-returns'){
+        const query=new URLSearchParams({return_id:ident});
+        if(p.context?.supplierId)query.set('supplier_id',p.context.supplierId);
+        if(p.context?.receiptId)query.set('receipt_document_id',p.context.receiptId);
+        const d=await request('/api/supplier-returns?'+query);
+        return Array.isArray(d?.returns)&&d.returns.some(row=>FinancialPending.supplierRecord(p,result,row,sid));
+    }
+    const query=new URLSearchParams({supplier_id:sid});if(ident<2147483647)query.set('before_id',ident+1);
+    const d=await request('/api/supplier-settlements/entries?'+query);
+    return Array.isArray(d?.entries)&&d.entries.some(row=>FinancialPending.supplierRecord(p,result,row,sid));
+ }catch(_){return false;}
+}
+async function retry(){if(!pending||!manager)return;const p=pending;
+ const sid=view==='ledger'?(pendingSupplier(p)??findId($('ledgerSupplier').value)):null;
+ if(view==='ledger'&&(!Number.isSafeInteger(sid)||sid<=0))throw new Error('Для подтверждения старого запроса выберите поставщика исходной записи.');
+ if(!persist())throw new Error('Запрос не отправлен: не удалось сохранить ключ повтора. Восстановите хранилище браузера и повторите без изменения операции.');
+ let r;try{r=await request(p.path,p.body,p.key);}catch(e){if(e.definitive&&([404,409,413,422].includes(e.status)||(e.status===400&&!/csrf|сессия/i.test(e.message)))){pending=null;persist();}throw e;}
+ // A read failure or unrelated success must NOT be treated as a definitive
+ // mutation error. The same key remains recoverable for the next retry.
+ if(!await verifyReceipt(p,r,sid))throw new Error('Ответ операции не подтверждён. Повторите сохранённый запрос без изменений.');
+ pending=null;persist();$('message').textContent=r.replayed?'Операция уже выполнена; повтор не создал дубля.':'Операция сохранена.';
  if(view==='returns'){if($('returnForm'))$('returnForm').hidden=true;selected=null;historyFilter={};await loadLayers(true);await loadReturns(true);}
- else{$('entryForm').reset();$('reverseForm').hidden=true;selectedEntry=null;await refreshLedger();}}
-function submit(path,body){if(pending||busy||!manager)return;pending={path,body,key:uuid()};persist();run(retry);}
+ else{$('entryForm').reset();$('reverseForm').hidden=true;selectedEntry=null;await refreshLedger(sid);}
+}
+function submit(path,body,context=null){if(pending||busy||!manager)return;pending={path,body,key:uuid(),context};persist();run(retry);}
 const qs=new URLSearchParams(location.search);
 let selected=null,layerCursor=null,returnCursor=null,historyFilter={};
 async function loadLayers(reset,specific=null){const p=new URLSearchParams();for(const [id,k] of [['warehouse','warehouse_id'],['supplier','supplier_id'],['product','product_id']])if($(id).value)p.set(k,$(id).value);
@@ -46,12 +80,13 @@ async function initReturns(){const c=await request('/api/stock/catalog');options
  const it=findId(qs.get('return_id')),rt=findId(qs.get('receipt_document_id')),ly=findId(qs.get('layer_id'));if(it)historyFilter.return_id=it;if(rt)historyFilter.receipt_document_id=rt;
  for(const id of ['warehouse','supplier','product'])$(id).onchange=()=>run(async()=>{if($('returnForm'))$('returnForm').hidden=true;selected=null;await loadLayers(true);await loadReturns(true);});$('refresh').onclick=()=>run(async()=>{selected=null;if($('returnForm'))$('returnForm').hidden=true;await loadLayers(true);await loadReturns(true);});
  $('moreLayers').onclick=()=>run(()=>loadLayers(false));$('moreReturns').onclick=()=>run(()=>loadReturns(false));$('clearHistory').onclick=()=>run(async()=>{historyFilter={};await loadReturns(true);});
- if(manager){$('cancelReturn').onclick=()=>{$('returnForm').hidden=true;selected=null;};$('returnForm').onsubmit=e=>{e.preventDefault();if(!selected||!confirm('Провести фактически переданный поставщику возврат? Остаток уменьшится.'))return;submit('/api/supplier-returns',{layer_id:selected.id,layer_revision:selected.revision,quantity:decimal($('returnQuantity')),reference:$('returnReference').value,reason:$('returnReason').value});};}
+ if(manager){$('cancelReturn').onclick=()=>{$('returnForm').hidden=true;selected=null;};$('returnForm').onsubmit=e=>{e.preventDefault();if(!selected||!confirm('Провести фактически переданный поставщику возврат? Остаток уменьшится.'))return;submit('/api/supplier-returns',{layer_id:selected.id,layer_revision:selected.revision,quantity:decimal($('returnQuantity')),reference:$('returnReference').value,reason:$('returnReason').value},{supplierId:selected.supplier_id,receiptId:selected.receipt_document_id});};}
  await loadLayers(true,ly);await loadReturns(true);
 }
 let ledgerCursor=null,selectedEntry=null,today='',supplierList=[];
 function changeKind(){const k=$('kind').value;$('directionField').hidden=k!=='opening';$('receiptField').hidden=k!=='invoice';$('creditField').hidden=k!=='credit';}
-async function refreshLedger(){const d=await request('/api/supplier-settlements/suppliers');today=d.today;supplierList=d.suppliers;options($('ledgerSupplier'),supplierList,'Выберите поставщика',x=>x.name+(x.active?'':' (неактивен)'));
+async function refreshLedger(preferredSupplier=null){const d=await request('/api/supplier-settlements/suppliers');today=d.today;supplierList=d.suppliers;options($('ledgerSupplier'),supplierList,'Выберите поставщика',x=>x.name+(x.active?'':' (неактивен)'));
+ if(supplierList.some(x=>x.id===preferredSupplier))$('ledgerSupplier').value=String(preferredSupplier);
  const s=supplierList.find(x=>String(x.id)===$('ledgerSupplier').value);$('entryForm').hidden=!s;$('export').hidden=!s;$('docDate').max=today;$('reverseDate').max=today;if(!$('docDate').value)$('docDate').value=today;changeKind();if(!s){$('balance').textContent='Выберите поставщика';blank($('entries'),6,'Выберите поставщика');return;}
  $('export').href='/api/supplier-settlements/export.csv?supplier_id='+s.id;
  $('balance').textContent=s.net_kopecks==null?'Данные взаиморасчётов не установлены.':(BigInt(s.net_kopecks)>0n?'Учтённый долг: ':BigInt(s.net_kopecks)<0n?'Учтённый аванс / превышение: ':'Учтённый итог: ')+currency(BigInt(s.net_kopecks)<0n?-BigInt(s.net_kopecks):s.net_kopecks)+' · записей '+s.entry_count;
@@ -66,5 +101,5 @@ async function initLedger(){ $('kind').onchange=changeKind;$('ledgerSupplier').o
  $('entryForm').onsubmit=e=>{e.preventDefault();const kind=$('kind').value;submit('/api/supplier-settlements/entries',{supplier_id:findId($('ledgerSupplier').value),kind,opening_direction:$('direction').value,
  amount:decimal($('amount')),document_date:$('docDate').value,reference:$('entryReference').value,reason:$('entryReason').value,confirmed:$('confirmed').checked,
  receipt_document_id:kind==='invoice'?findId($('receipt').value):null,return_id:kind==='credit'?findId($('creditReturn').value):null});};
- $('reverseForm').onsubmit=e=>{e.preventDefault();if(!selectedEntry)return;submit('/api/supplier-settlements/reversals',{entry_id:selectedEntry.id,document_date:$('reverseDate').value,reference:$('reverseReference').value,reason:$('reverseReason').value,confirmed:$('reverseConfirmed').checked});};await refreshLedger();}
+ $('reverseForm').onsubmit=e=>{e.preventDefault();if(!selectedEntry)return;submit('/api/supplier-settlements/reversals',{entry_id:selectedEntry.id,document_date:$('reverseDate').value,reference:$('reverseReference').value,reason:$('reverseReason').value,confirmed:$('reverseConfirmed').checked},{supplierId:selectedEntry.supplier_id,delta:selectedEntry.delta_kopecks});};await refreshLedger(pendingSupplier(pending));}
 run(view==='returns'?initReturns:initLedger);

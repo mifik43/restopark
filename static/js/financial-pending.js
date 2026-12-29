@@ -61,5 +61,31 @@
         if(!path||Number(path[1])!==result.card_id)return false;
         return path[2]==='post'?id(result.run_id)&&id(result.document_id):result.run_id===undefined&&result.document_id===undefined;
     }
-    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt};
+    function supplierReceiptId(pending,result){
+        if(!validBase(result))return null;
+        if(pending.path==='/api/supplier-returns')return id(result.return_id)&&result.entry_id===undefined?result.return_id:null;
+        if(['/api/supplier-settlements/entries','/api/supplier-settlements/reversals'].includes(pending.path))
+            return id(result.entry_id)&&result.return_id===undefined?result.entry_id:null;
+        return null;
+    }
+    function decimalTicks(value,places){
+        if(typeof value!=='string'||!new RegExp('^\\d{1,13}(?:\\.\\d{1,'+places+'})?$').test(value))return null;
+        const [whole,fraction='']=value.split('.');return BigInt(whole)*10n**BigInt(places)+BigInt(fraction.padEnd(places,'0'));
+    }
+    function supplierRecord(pending,result,record,supplierId){
+        const ident=supplierReceiptId(pending,result),body=pending.body,context=pending.context;
+        if(!ident||!record||record.id!==ident||!body||record.reference!==String(body.reference??'').trim()||record.reason!==String(body.reason??'').trim())return false;
+        if(pending.path==='/api/supplier-returns'){
+            const requested=decimalTicks(body.quantity,3),actual=decimalTicks(record.quantity,3);
+            return id(body.layer_id)&&record.layer_id===body.layer_id&&id(record.document_id)&&id(record.supplier_id)&&id(record.receipt_document_id)&&requested!==null&&requested===actual&&
+                (!context?.supplierId||record.supplier_id===context.supplierId)&&(!context?.receiptId||record.receipt_document_id===context.receiptId);
+        }
+        if(!id(supplierId)||record.supplier_id!==supplierId||record.document_date!==body.document_date||!Number.isSafeInteger(record.delta_kopecks))return false;
+        if(pending.path==='/api/supplier-settlements/reversals')return record.kind==='reversal'&&id(body.entry_id)&&record.reverses_id===body.entry_id&&record.receipt_document_id===null&&record.return_id===null&&
+            (!Number.isSafeInteger(context?.delta)||record.delta_kopecks===-context.delta);
+        const amount=decimalTicks(body.amount,2),sign=body.kind==='invoice'||(body.kind==='opening'&&body.opening_direction==='payable')?1n:-1n;
+        return id(body.supplier_id)&&body.supplier_id===supplierId&&record.kind===body.kind&&amount!==null&&BigInt(record.delta_kopecks)===amount*sign&&
+            record.receipt_document_id===(body.receipt_document_id??null)&&record.return_id===(body.return_id??null)&&record.reverses_id===null;
+    }
+    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt,supplierReceiptId,supplierRecord};
 })();

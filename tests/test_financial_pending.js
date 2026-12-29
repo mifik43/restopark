@@ -8,7 +8,7 @@ const vm=require('node:vm');
 const {test}=require('node:test');
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/js/financial-pending.js'),'utf8'),sandbox);
-const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt}=sandbox.window.FinancialPending;
+const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt,supplierReceiptId,supplierRecord}=sandbox.window.FinancialPending;
 const pending={url:'/api/cash/shifts/2/movement',key:'00000000-0000-4000-8000-000000000001',body:{amount:50,revision:0,kind:'deposit',reason:'Synthetic'}};
 test('financial pending write requires exact readback, handles denied access and silent discard',()=>{
     const mem=new Map();
@@ -110,4 +110,26 @@ test('production results identify a new card or exact card and posted run/docume
     assert.equal(productionReceipt(retire,{card_id:9,replayed:true}),true);
     assert.equal(productionReceipt(retire,{card_id:8,replayed:true}),false);
     assert.equal(productionReceipt(retire,{card_id:9,run_id:2,document_id:4,replayed:true}),false);
+});
+
+test('supplier acknowledgement requires exact immutable return or ledger record',()=>{
+    const ret={path:'/api/supplier-returns',body:{layer_id:3,quantity:'0.500',reference:' Return A ',reason:'Synthetic'},context:{supplierId:5,receiptId:7}};
+    const ack={return_id:2,replayed:true},row={id:2,document_id:9,layer_id:3,quantity:'0.5',supplier_id:5,receipt_document_id:7,reference:'Return A',reason:'Synthetic'};
+    assert.equal(supplierReceiptId(ret,{return_id:2}),null);
+    assert.equal(supplierRecord(ret,ack,row),true);
+    assert.equal(supplierRecord(ret,ack,{...row,layer_id:4}),false);
+    assert.equal(supplierRecord(ret,ack,{...row,receipt_document_id:8}),false);
+    assert.equal(supplierRecord(ret,ack,{...row,supplier_id:6}),false);
+    assert.equal(supplierRecord(ret,ack,{...row,quantity:'0.6'}),false);
+    const entry={path:'/api/supplier-settlements/entries',body:{supplier_id:5,kind:'invoice',amount:'10.25',document_date:'2026-01-01',reference:'INV',reason:'Synthetic',receipt_document_id:7,return_id:null}};
+    const ackEntry={entry_id:3,replayed:false},ledger={id:3,supplier_id:5,kind:'invoice',delta_kopecks:1025,document_date:'2026-01-01',reference:'INV',reason:'Synthetic',receipt_document_id:7,return_id:null,reverses_id:null};
+    assert.equal(supplierRecord(entry,ackEntry,ledger,5),true);
+    assert.equal(supplierRecord(entry,ackEntry,{...ledger,supplier_id:6},5),false);
+    assert.equal(supplierRecord(entry,ackEntry,{...ledger,delta_kopecks:1000},5),false);
+    assert.equal(supplierRecord(entry,ackEntry,{...ledger,receipt_document_id:8},5),false);
+    const reverse={path:'/api/supplier-settlements/reversals',body:{entry_id:3,document_date:'2026-01-01',reference:'FIX',reason:'Synthetic'},context:{supplierId:5,delta:1025}};
+    const ackReverse={entry_id:4,replayed:true},reversal={...ledger,id:4,kind:'reversal',reference:'FIX',delta_kopecks:-1025,receipt_document_id:null,reverses_id:3};
+    assert.equal(supplierRecord(reverse,ackReverse,reversal,5),true);
+    assert.equal(supplierRecord(reverse,ackReverse,{...reversal,reverses_id:2},5),false);
+    assert.equal(supplierRecord(reverse,ackReverse,{...reversal,delta_kopecks:-1000},5),false);
 });

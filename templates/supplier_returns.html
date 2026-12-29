@@ -18,4 +18,4 @@
 <div class="toolbar"><button type="submit" class="primary">Провести возврат</button><button type="button" id="cancelReturn">Отмена</button></div></form>{% endif %}</article>
 <article><div class="toolbar"><h2>Журнал возвратов</h2><button id="clearHistory" type="button" hidden>Показать весь журнал</button></div>
 <div class="scroll"><table><thead><tr><th>Дата / сотрудник</th><th>Документы</th><th>Поставщик / товар / склад</th><th>Количество</th>{% if current_staff().role in ('admin','manager') %}<th>Стоимость списанного запаса</th>{% endif %}<th>Основание</th></tr></thead><tbody id="returns"></tbody></table></div><button id="moreReturns" type="button" hidden>Более ранние возвраты</button></article></main>
-<script defer src="{{ url_for('static',filename='js/supplier_settlements.js') }}"></script></body></html>
+<script defer src="{{ url_for('static',filename='js/financial-pending.js') }}"></script><script defer src="{{ url_for('static',filename='js/supplier_settlements.js') }}"></script></body></html>
