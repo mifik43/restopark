@@ -60,12 +60,71 @@ with tempfile.TemporaryDirectory(prefix='rp-kds-browser-') as tmp:
             guest.route('**/api/order/create',drop_reply,times=1);guest.locator('#checkoutBtn').click();expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');guest.reload();guest.locator('#cartIcon').click();guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!')
             add_variants(admin,'#catalog button');admin.reload();expect(admin.locator('#basket')).to_contain_text('Red');expect(admin.locator('#basket')).to_contain_text('White');admin.locator('#send').click();expect(admin.locator('#detail')).to_contain_text('2 заказов')
             kitchen=staff('kitchen');expect(kitchen.locator('.order-card')).to_have_count(2);kitchen.locator('#stationFilter').select_option(label='Hot')
-            kitchen.get_by_role('button',name='Начать готовить').first.click();kitchen.get_by_role('button',name='Готово',exact=True).first.click()
-            waiter=staff('waiter');waiter.goto(base+'/waiter');expect(waiter.locator('#readyOrders .order-card')).to_have_count(1);expect(waiter.locator('#cookingOrders .order-card')).to_have_count(2)
-            waiter.locator('#readyOrders').get_by_role('button',name='Выдано').click();expect(waiter.locator('#readyOrders .order-card')).to_have_count(0)
+            expect(kitchen.locator('#queueConnection')).to_have_attribute('data-state','fresh')
+            # Keep the last queue visible, but do not allow stale preparation.
+            active='**/api/orders/active'
+            def interrupted(route):route.abort('failed')
+            kitchen.route(active,interrupted)
+            kitchen.get_by_role('button',name='Обновить очередь').click()
+            expect(kitchen.locator('#queueConnection')).to_have_attribute('data-state','stale')
+            expect(kitchen.locator('#queueConnection')).to_contain_text('Последняя подтверждённая очередь')
+            expect(kitchen.get_by_role('button',name='Начать готовить').first).to_be_disabled()
+            expect(kitchen.locator('.order-card')).to_have_count(2)
+            kitchen.unroute(active,interrupted)
+            kitchen.get_by_role('button',name='Обновить очередь').click()
+            expect(kitchen.locator('#queueConnection')).to_have_attribute('data-state','fresh')
+            first_card=kitchen.locator('.order-card').first.locator('.order-number').inner_text()
+            mutation='**/api/order/*/items/*/status'
+            recovery='**/api/kds/orders/*/items/*/status'
+            # A request lost before reaching the server must not be replayed
+            # automatically after reconnection; staff see the old actual state.
+            kitchen.route(mutation,interrupted,times=1)
+            kitchen.get_by_role('button',name='Начать готовить').first.click()
+            expect(kitchen.locator('#actionFeedback')).to_contain_text('Подтверждения действия нет')
+            expect(kitchen.locator('#queueConnection')).to_have_attribute('data-state','fresh')
+            expect(kitchen.get_by_role('button',name='Начать готовить').first).to_be_enabled()
+            with app.app_context():
+                from models import OrderItemEvent
+                assert OrderItemEvent.query.count()==0
+            # POST commits, reply is lost, and even exact lookup is initially
+            # unavailable. A fresh queue may only resume after reconciliation.
+            kitchen.route(mutation,drop_reply,times=1);kitchen.route(recovery,interrupted)
+            kitchen.get_by_role('button',name='Начать готовить').first.click()
+            expect(kitchen.locator('#actionFeedback')).to_contain_text('Ответ на изменение статуса не подтверждён')
+            expect(kitchen.locator('#queueConnection')).to_have_attribute('data-state','stale')
+            expect(kitchen.get_by_role('button',name='Начать готовить').first).to_be_disabled()
+            kitchen.unroute(recovery,interrupted)
+            kitchen.get_by_role('button',name='Обновить очередь').click()
+            expect(kitchen.locator('#actionFeedback')).to_contain_text('состояние подтверждено сервером · Готовится')
+            expect(kitchen.locator('#queueConnection')).to_have_attribute('data-state','fresh')
+            kitchen.get_by_role('button',name='Готово',exact=True).first.click()
+            waiter=staff('waiter',390);waiter.goto(base+'/waiter');expect(waiter.locator('#readyOrders .order-card')).to_have_count(1);expect(waiter.locator('#cookingOrders .order-card')).to_have_count(2)
+            waiter.route(mutation,drop_reply,times=1)
+            waiter.locator('#readyOrders').get_by_role('button',name='Выдано').click()
+            expect(waiter.locator('#actionFeedback')).to_contain_text('состояние подтверждено сервером · Выдан')
+            assert waiter.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+            expect(waiter.locator('#readyOrders .order-card')).to_have_count(0)
+            # Finish the last remaining portion of that same order, lose the
+            # response after it disappears entirely from the active endpoint.
+            card=kitchen.locator('.order-card').filter(has_text=first_card)
+            expect(card.get_by_role('button',name='Начать готовить')).to_have_count(1)
+            card.get_by_role('button',name='Начать готовить').click()
+            card.get_by_role('button',name='Готово',exact=True).click()
+            expect(waiter.locator('#readyOrders .order-card')).to_have_count(1)
+            waiter.route(mutation,drop_reply,times=1)
+            waiter.locator('#readyOrders').get_by_role('button',name='Выдано').click()
+            expect(waiter.locator('#actionFeedback')).to_contain_text('состояние подтверждено сервером · Выдан')
+            expect(waiter.locator('#queueConnection')).to_have_attribute('data-state','fresh')
+            expect(waiter.locator('#readyOrders .order-card')).to_have_count(0)
+            with app.app_context():
+                from models import OrderItemEvent
+                completed=Order.query.filter_by(order_number=first_card[1:]).one()
+                assert completed.fulfillment_status=='completed'
+                for line in completed.items:
+                    assert OrderItemEvent.query.filter_by(order_item_id=line.id).count()==3
             kitchen.goto(base+'/kds/settings');expect(kitchen.locator('#newStation')).to_have_count(0);kitchen.get_by_role('button',name='В стоп-лист').click();expect(kitchen.get_by_role('button',name='Вернуть в меню')).to_be_visible();guest.reload();expect(guest.locator('.add-to-cart')).to_have_count(0)
             assert not errors,errors
-            print('PASS: actual KDS browser station and modifier configuration, guest/POS variants and retry/reload, partial-ready waiter and stop-list.')
+            print('PASS: actual KDS browser station and modifier configuration, guest/POS variants and retry/reload, partial-ready waiter, queue recovery after network/reply loss including completed order, and stop-list.')
             browser.close()
     finally:
         server.shutdown();thread.join(timeout=3)

@@ -8,6 +8,7 @@
     <link href="/static/vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
     <style>
         body { background: #1e1e2f; color: white; padding: 20px; }
+        #queueConnection[data-state=stale] { color:#ffd966!important; font-weight:600; }
         .order-card { background: #2c2c3e; border-radius: 15px; padding: 20px; margin-bottom: 20px; }
         .order-overdue { border: 2px solid #ff4444; box-shadow: 0 0 15px rgba(255,0,0,0.3); }
         .order-number { font-size: 2rem; font-weight: bold; color: #ffd966; }
@@ -32,6 +33,11 @@
     <div class="container-fluid">
         <p id="orderError" class="text-warning" role="status"></p>
         <p id="actionError" class="text-danger" role="alert"></p>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <p id="queueConnection" class="small text-light mb-0" role="status" aria-live="polite" data-state="stale">Проверяем очередь…</p>
+            <button type="button" class="btn btn-sm btn-outline-light" id="refreshQueue">Обновить очередь</button>
+        </div>
+        <p id="actionFeedback" class="text-light small" role="status" aria-live="polite"></p>
         {% if current_staff().role in ('admin','manager') %}<a class="btn btn-outline-light mb-3" href="/pos">← Залы и счета</a>{% endif %}<h1>👨‍🍳 Кухня — Активные заказы</h1>
 
         <!-- Блок запросов помощи -->
@@ -60,6 +66,7 @@
         </div>
     </div>
 
+    <script src="/static/js/kds-connection.js"></script>
     <script nonce="{{ csp_nonce }}">
         const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
         const headers = {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken};
@@ -75,14 +82,8 @@
             if (value !== undefined) node.textContent = String(value);
             return node;
         }
-        async function json(url, options) {
-            const response = await fetch(url, {cache: 'no-store', ...options});
-            if (!response.ok) {
-                const data=await response.json().catch(()=>({}));
-                throw new Error(typeof data.error==='string'?data.error:response.status===401||response.status===403?'Нет доступа. Войдите в систему сотрудника.':'Ошибка сервера ('+response.status+')');
-            }
-            return response.json();
-        }
+        const json=KDSConnection.json;
+        const connection=KDSConnection.create(()=>loadOrders());
         function errorText(error) {
             return error instanceof TypeError ? 'Ошибка сети. Проверьте подключение.' : error.message;
         }
@@ -133,7 +134,7 @@
                 const next = state==='confirmed'?'cooking':state==='cooking'?'ready':null;
                 if(next && item.id != null) {
                     const btn=el('button','btn btn-sm ms-2 '+(next==='cooking'?'btn-primary':'btn-success'),next==='cooking'?'Начать готовить':next==='ready'?'Готово':'Выдано');
-                    btn.disabled=busy.has(order.id+':'+item.id);
+                    btn.disabled=!connection.fresh||sending||busy.has(order.id+':'+item.id);
                     btn.addEventListener('click',()=>updateOrderStatus(order.id,next,btn,item.id));
                     row.append(btn);
                 }
@@ -145,7 +146,7 @@
             node.append(heading, el('p', 'text-light mt-2', (order.room_name || 'Без зала') + ' · ' + (order.table_label || 'Без стола') + (order.visit_id ? ' · Счёт №' + order.visit_id : '') + ' · ' + (['staff','pos'].includes(order.source) ? 'Официант' : order.source === 'qr' || order.source === 'guest' ? 'Гость' : 'Без источника')), list, details);
             if (action && items.every(i=>i.id==null)) {
                 const button = el('button', 'btn btn-action mt-3 ' + action.css, action.label);
-                button.disabled = busy.has(String(order.id));
+                button.disabled = !connection.fresh||sending||busy.has(String(order.id));
                 button.addEventListener('click', () => updateOrderStatus(order.id, action.next, button));
                 node.append(button);
             }
@@ -153,10 +154,13 @@
         }
         async function updateOrderStatus(id, status, button, itemId=null) {
             const key = itemId==null?String(id):id+':'+itemId;
-            if (sending || busy.has(key)) return;
-            busy.add(key); sending = true; actionEpoch++;
+            if (sending || busy.has(key) || !connection.fresh) return;
+            busy.add(key); sending = true; actionEpoch++;connection.clearFeedback();
             document.querySelectorAll('.order-card button').forEach(b=>b.disabled=true);
-            let updated=null, failed=false;
+            let updated=null;
+            const sourceOrder=lastOrders.find(order=>order.id===id);
+            const sourceItem=sourceOrder?.items.find(item=>item.id===itemId);
+            const subject='Заказ #'+(sourceOrder?.order_number||id)+(sourceItem?' · '+sourceItem.name:'');
             try {
                 updated=await json('/api/order/' + encodeURIComponent(id) + (itemId==null?'':'/items/'+encodeURIComponent(itemId)) + '/status', {
                     method: 'POST', headers, body: JSON.stringify({status})
@@ -164,9 +168,9 @@
                 if(updated.id!==id||!Array.isArray(updated.items)){updated=null;throw new Error('Некорректный ответ сервера');}
                 showError('actionError', null);
             } catch (error) {
-                failed=true;showError('actionError', error);
+                if(connection.uncertain(id,itemId,status,error,subject))showError('actionError',null);else showError('actionError',error);
             } finally {
-                busy.delete(key); sending=false; actionEpoch++;
+                busy.delete(key); sending=false; actionEpoch++;connection.stale('Обновляем очередь после действия.');
                 if(updated){
                     const index=lastOrders.findIndex(o=>o.id===id);
                     if(index>=0)lastOrders[index]=updated;else lastOrders.unshift(updated);
@@ -174,10 +178,6 @@
                 renderFilteredOrders(lastOrders);
                 const loaded=await loadOrders();
                 if(!loaded)setTimeout(loadOrders,150);
-                if(failed&&itemId!=null){
-                    const item=lastOrders.find(o=>o.id===id)?.items.find(i=>i.id===itemId);
-                    if(item&&(item.status===status||(status==='cooking'&&['ready','completed'].includes(item.status))))showError('actionError',null);
-                }
             }
         }
         function renderWaitingCourses(orders,filter){
@@ -220,14 +220,15 @@
         }
         async function loadOrders() {
             if (loading || sending) return false;
-            loading = true; const epoch=actionEpoch;
+            loading = true; const epoch=actionEpoch, networkGeneration=connection.generation;
             try {
+                await connection.reconcile();
                 const orders = await json('/api/orders/active');
                 if (!Array.isArray(orders)) throw new Error('Некорректный ответ сервера');
-                if (sending || epoch!==actionEpoch) return false;
-                lastOrders=orders;renderFilteredOrders(orders);
+                if (sending || epoch!==actionEpoch || networkGeneration!==connection.generation || navigator.onLine===false) return false;
+                lastOrders=orders;connection.confirmed();renderFilteredOrders(orders);
                 showError('orderError', null);return true;
-            } catch (error) { showError('orderError', error); }
+            } catch (error) { connection.stale();showError('orderError', error);return false; }
             finally { loading = false; }
         }
         let helpLoading = false;

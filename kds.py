@@ -317,6 +317,27 @@ def item_status(order_id, item_id):
     return change_status(order_id, item_id)
 
 
+@bp.get('/api/kds/orders/<int:order_id>/status')
+@bp.get('/api/kds/orders/<int:order_id>/items/<int:item_id>/status')
+@staff_required('admin', 'manager', 'kitchen', 'waiter')
+def fulfillment_snapshot(order_id, item_id=None):
+    """Read the exact operation target even after it leaves the active queue.
+
+    No price, customer, payment or recipe information is returned. A line
+    moved into a different order does not match the previous order's ID.
+    No locks, events, revision increments or inventory writes on recovery.
+    """
+    if not valid_id(order_id) or (item_id is not None and not valid_id(item_id)):
+        return error('Заказ или позиция не найдены',404)
+    if item_id is not None:
+        item=OrderItem.query.filter_by(id=item_id,order_id=order_id).first()
+        if item is None:return error('Позиция не найдена в этом заказе',404)
+        return jsonify(order_id=order_id,item_id=item_id,status=item.status)
+    order=db.session.get(Order,order_id)
+    if order is None:return error('Заказ не найден',404)
+    return jsonify(order_id=order.id,item_id=None,status=order.fulfillment_status)
+
+
 @bp.get('/api/kds/cancellations')
 @staff_required(*KITCHEN)
 def recent_cancellations():

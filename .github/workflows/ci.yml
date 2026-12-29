@@ -121,6 +121,7 @@ jobs:
           node tests/test_memory_game.js
           node tests/test_tic_tac_toe.js
           node --test tests/test_odd_one_logic.js
+          node --test tests/test_kds_connection.js
       - name: Install Chromium for browser regressions
         run: |
           pip install playwright

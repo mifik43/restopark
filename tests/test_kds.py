@@ -243,3 +243,49 @@ def test_stop_list_and_checkout_are_serialized():
     with app.app_context():
         assert Order.query.count()==(1 if result.status_code==200 else 0)
         assert db.session.get(MenuItem,1).stop_listed
+
+
+def test_exact_fulfillment_snapshot_after_response_loss_and_completed_order():
+    guest=app.test_client();g=token(guest)
+    kitchen,k=login('kitchen');waiter,w=login('waiter')
+    admin,a=login('admin');manager,m=login('manager')
+    cashier,c=login('cashier');warehouse,h=login('warehouse')
+    oid=create(guest,g,cart=[{'id':1,'quantity':1}]).json['order_id']
+    other=create(guest,g,cart=[{'id':1,'quantity':1}]).json['order_id']
+    with app.app_context():
+        item=db.session.get(Order,oid).items.one()
+        iid=item.id;other_id=db.session.get(Order,other).items.one().id
+    base=f'/api/kds/orders/{oid}'
+    endpoint=f'{base}/items/{iid}/status'
+    for denied,expected in [(guest,401),(cashier,403),(warehouse,403)]:
+        assert denied.get(endpoint).status_code==expected
+        assert denied.get(base+'/status').status_code==expected
+    for permitted in (kitchen,waiter,admin,manager):
+        result=permitted.get(endpoint)
+        assert result.status_code==200 and result.headers['Cache-Control']=='no-store'
+        assert result.json==dict(order_id=oid,item_id=iid,status='confirmed')
+        assert permitted.get(base+'/status').json==dict(order_id=oid,item_id=None,status='confirmed')
+    assert waiter.get(f'{base}/items/{other_id}/status').status_code==404
+    assert waiter.get('/api/kds/orders/0/status').status_code==404
+    # Successful write whose reply was lost. Status check is read-only and
+    # does not relax role restrictions or cause another stock/event write.
+    assert move(kitchen,k,oid,iid,'cooking').status_code==200
+    assert move(waiter,w,oid,iid,'cooking').status_code==403
+    with app.app_context():
+        revision=db.session.get(Order,oid).fulfillment_revision
+        event_count=OrderItemEvent.query.count()
+    assert waiter.get(endpoint).json['status']=='cooking'
+    assert waiter.get(endpoint).json['status']=='cooking'
+    with app.app_context():
+        assert db.session.get(Order,oid).fulfillment_revision==revision
+        assert OrderItemEvent.query.count()==event_count
+    assert move(kitchen,k,oid,iid,'cooking').status_code==200
+    assert move(kitchen,k,oid,iid,'ready').status_code==200
+    assert move(waiter,w,oid,iid,'completed').status_code==200
+    assert oid not in {row['id'] for row in waiter.get('/api/orders/active').json}
+    assert waiter.get(endpoint).json==dict(order_id=oid,item_id=iid,status='completed')
+    assert waiter.get(base+'/status').json==dict(order_id=oid,item_id=None,status='completed')
+    assert move(waiter,w,oid,iid,'completed').status_code==200
+    with app.app_context():
+        assert OrderItemEvent.query.filter_by(order_item_id=iid).count()==3
+        assert OrderEvent.query.filter_by(order_id=oid,event_type='fulfillment').count()==3
