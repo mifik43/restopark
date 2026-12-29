@@ -48,5 +48,11 @@
         if(!path||Number(path[1])!==result.order_id)return false;
         return path[2]==='receive'?id(result.receipt_id)&&id(result.document_id):result.receipt_id===undefined&&result.document_id===undefined;
     }
-    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt};
+    function stockReceipt(pending,result){
+        if(!validBase(result)||!id(result.document_id))return false;
+        if(pending.url==='/api/stock/documents')return true;
+        const path=/^\/api\/stock\/documents\/([1-9]\d*)\/(edit|post|void)$/.exec(pending.url);
+        return Boolean(path&&Number(path[1])===result.document_id);
+    }
+    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt};
 })();

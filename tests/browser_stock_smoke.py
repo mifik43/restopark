@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='rp-stock-browser-') as tmp:
                 actual=route.fetch();assert actual.status in (200,201)
                 route.fulfill(status=503,content_type='application/json',body='{"error":"temporary network failure"}')
 
-            admin=staff('admin');admin.goto(base+'/stock');admin.get_by_role('button',name='Справочники').click()
+            admin=staff('admin',int(os.getenv('STOCK_VIEWPORT_WIDTH','1100')));admin.goto(base+'/stock');admin.get_by_role('button',name='Справочники').click()
             admin.locator('#productSku').fill('FLOUR');admin.locator('#productName').fill('Flour');admin.locator('#productMinimum').fill('2');admin.locator('#productForm button').click();expect(admin.locator('#productRows')).to_contain_text('Flour')
             for name in ('Main stock','Prep stock'):
                 admin.locator('#warehouseName').fill(name);admin.locator('#warehouseForm button').click();expect(admin.locator('#warehouseList')).to_contain_text(name)
@@ -84,8 +84,24 @@ with tempfile.TemporaryDirectory(prefix='rp-stock-browser-') as tmp:
             # A zero count is legitimate and must be entered anew. Save it on
             # the correct warehouse, then void this synthetic draft.
             row.get_by_label('Факт. остаток',exact=True).fill('0')
+            def block_storage(page):
+                page.evaluate("""() => {window.originalSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restopark-stock-pending-v1-'))throw new DOMException('Synthetic quota','QuotaExceededError');return window.originalSetItem.call(this,k,v);};}""")
+            def restore_storage(page):
+                page.evaluate('() => {Storage.prototype.setItem=window.originalSetItem;}')
+            block_storage(admin)
+            admin.route('**/api/stock/documents',drop_reply,times=1)
             admin.get_by_role('button',name='Сохранить черновик').click()
+            expect(admin.locator('#error')).not_to_be_empty()
+            with app.app_context():assert StockDocument.query.count()==0,'POST created stock document without recoverable retry key'
+            expect(admin.locator('#error')).to_contain_text('Запрос не отправлен')
+            expect(admin.locator('#pending')).to_contain_text('Ключ повтора не сохранён')
+            restore_storage(admin)
+            admin.get_by_role('button',name='Повторить операцию').click();expect(admin.locator('#error')).to_contain_text('temporary network failure')
+            with app.app_context():assert StockDocument.query.count()==1
+            admin.reload();expect(admin.locator('#pending')).to_be_visible()
+            admin.get_by_role('button',name='Повторить операцию').click()
             expect(admin.locator('#documentDetail')).to_contain_text('Черновик')
+            expect(admin.locator('#message')).to_contain_text('повтор не создал дубль')
             with app.app_context():
                 only=StockDocument.query.one();assert only.to_warehouse_id==2
                 assert len(only.lines)==1 and only.lines[0].quantity_base==0
@@ -95,7 +111,7 @@ with tempfile.TemporaryDirectory(prefix='rp-stock-browser-') as tmp:
             d.get_by_role('button',name='Подтвердить').click()
             expect(admin.locator('#documentDetail')).to_contain_text('Аннулирован')
             with app.app_context():assert StockMovement.query.count()==0
-            warehouse=staff('warehouse');expect(warehouse.locator('h1')).to_contain_text('Склад');expect(warehouse.locator('#productForm')).to_have_count(0)
+            warehouse=staff('warehouse',int(os.getenv('STOCK_VIEWPORT_WIDTH','1100')));expect(warehouse.locator('h1')).to_contain_text('Склад');expect(warehouse.locator('#productForm')).to_have_count(0)
             def newdoc(page,kind,qty,from_name=None,to_name=None,unit='kg',cost=None):
                 page.get_by_role('button',name='Документы',exact=True).click();page.locator('#newDocument').click();page.locator('#docType').select_option(kind)
                 if from_name: page.locator('#fromWarehouse').select_option(label=from_name)
@@ -110,7 +126,26 @@ with tempfile.TemporaryDirectory(prefix='rp-stock-browser-') as tmp:
                 page.get_by_role('button',name='Провести документ').click();d=page.locator('dialog');d.get_by_label('Причина').fill('Confirmed by fixture');d.get_by_role('button',name='Подтвердить').click()
             newdoc(warehouse,'receipt','5000',to_name='Main stock',unit='g',cost='123.45')
             warehouse.get_by_role('button',name='Редактировать').click();warehouse.locator('#docLines .line').first.get_by_label('Количество',exact=True).fill('6000');warehouse.get_by_role('button',name='Сохранить черновик').click();expect(warehouse.locator('#documentDetail')).to_contain_text('6000')
-            warehouse.route('**/api/stock/documents/*/post',drop_reply,times=1);post(warehouse);expect(warehouse.locator('#pending')).to_be_visible();warehouse.reload();warehouse.get_by_role('button',name='Повторить операцию').click();expect(warehouse.locator('#documentDetail')).to_contain_text('Проведён')
+            # Real posting may commit stock yet return an unrelated document
+            # ID. Never erase the key until the exact document is acknowledged.
+            def wrong_document_reply(route):
+                actual=route.fetch();assert actual.status==200
+                data=actual.json();data['document_id']+=1000
+                route.fulfill(status=200,json=data)
+            block_storage(warehouse)
+            warehouse.route('**/api/stock/documents/*/post',wrong_document_reply,times=1);post(warehouse)
+            expect(warehouse.locator('#error')).to_contain_text('Запрос не отправлен')
+            with app.app_context():assert StockMovement.query.count()==0
+            restore_storage(warehouse);warehouse.get_by_role('button',name='Повторить операцию').click()
+            expect(warehouse.locator('#error')).to_contain_text('Ответ операции не подтверждён')
+            with app.app_context():assert StockMovement.query.count()==1
+            expect(warehouse.locator('#pending')).to_be_visible();warehouse.reload()
+            warehouse.route('**/api/stock/documents/*/post',lambda route:route.fulfill(status=409,content_type='text/html',body='<html>proxy conflict</html>'),times=1)
+            warehouse.get_by_role('button',name='Повторить операцию').click()
+            expect(warehouse.locator('#error')).to_contain_text('409');expect(warehouse.locator('#pending')).to_be_visible()
+            warehouse.get_by_role('button',name='Повторить операцию').click();expect(warehouse.locator('#documentDetail')).to_contain_text('Проведён')
+            expect(warehouse.locator('#message')).to_contain_text('повтор не создал дубль')
+            with app.app_context():assert StockMovement.query.count()==1
             warehouse.get_by_role('button',name='Остатки').click();expect(warehouse.locator('#balanceRows')).to_contain_text(re.compile(r'6(?:\.0+)? кг'))
             newdoc(warehouse,'transfer','1.5',from_name='Main stock',to_name='Prep stock');post(warehouse);expect(warehouse.locator('#documentDetail')).to_contain_text('Проведён')
             newdoc(warehouse,'writeoff','0.5',from_name='Main stock');expect(warehouse.get_by_role('button',name='Провести документ')).to_have_count(0)
@@ -125,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix='rp-stock-browser-') as tmp:
             with warehouse.expect_download() as downloaded: warehouse.get_by_role('link',name='Скачать CSV').click()
             assert downloaded.value.suggested_filename.endswith('.csv')
             assert not errors,errors
-            print('PASS: stock browser warehouse-bound inventory after failed read, catalogs, warehouse role, receipt/edit/post/replay, transfer, controlled writeoff, zero count, void, balances/movements CSV.')
+            print('PASS: stock browser quota blocks draft/post, lost draft and wrong document acknowledgement safely replay, HTML 409 retains pending, warehouse-bound inventory, receipt/edit/post, transfer, controlled writeoff, zero count, void, balances/movements CSV.')
             browser.close()
     finally:
         server.shutdown();thread.join(timeout=3)

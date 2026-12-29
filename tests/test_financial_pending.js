@@ -8,7 +8,7 @@ const vm=require('node:vm');
 const {test}=require('node:test');
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/js/financial-pending.js'),'utf8'),sandbox);
-const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt}=sandbox.window.FinancialPending;
+const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt}=sandbox.window.FinancialPending;
 const pending={url:'/api/cash/shifts/2/movement',key:'00000000-0000-4000-8000-000000000001',body:{amount:50,revision:0,kind:'deposit',reason:'Synthetic'}};
 test('financial pending write requires exact readback, handles denied access and silent discard',()=>{
     const mem=new Map();
@@ -77,5 +77,20 @@ test('purchase receipts validate creation, exact existing order and actual recei
         assert.equal(purchaseReceipt(transition,{order_id:9,replayed:true}),true);
         assert.equal(purchaseReceipt(transition,{order_id:8,replayed:true}),false);
         assert.equal(purchaseReceipt(transition,{order_id:9,receipt_id:2,document_id:4,replayed:true}),false);
+    }
+});
+
+test('stock receipts confirm the new ID or exact existing document and replay marker',()=>{
+    const create={url:'/api/stock/documents'};
+    assert.equal(stockReceipt(create,{}),false);
+    assert.equal(stockReceipt(create,{document_id:3}),false);
+    assert.equal(stockReceipt(create,{document_id:0,replayed:false}),false);
+    assert.equal(stockReceipt(create,{document_id:3,replayed:false}),true);
+    for(const action of ['edit','post','void']) {
+        const op={url:'/api/stock/documents/9/'+action};
+        assert.equal(stockReceipt(op,{document_id:9,replayed:true}),true);
+        assert.equal(stockReceipt(op,{document_id:8,replayed:true}),false);
+        assert.equal(stockReceipt(op,{document_id:9}),false);
+        assert.equal(stockReceipt(op,{document_id:'9',replayed:true}),false);
     }
 });
