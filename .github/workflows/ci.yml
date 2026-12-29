@@ -124,6 +124,7 @@ jobs:
           node --test tests/test_kds_connection.js
           node --test tests/test_pos_drafts.js
           node --test tests/test_financial_pending.js
+          node --test tests/test_reservation_calendar.js
       - name: Install Chromium for browser regressions
         run: |
           pip install playwright

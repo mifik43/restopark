@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='rp-reservation-browser-') as tmp:
                 page=ctx.new_page();page.on('pageerror',lambda e: errors.append(str(e)));page.on('dialog',lambda d:d.accept());return page
             def staff(role,width):
                 page=new_page(width);page.goto(base+'/admin/login');page.locator('[name=username]').fill(role);page.locator('[name=password]').fill(pwd);page.locator('button[type=submit]').click();page.wait_for_load_state();return page
-            waiter=staff('waiter',390);waiter.get_by_role('link',name='Бронирования',exact=True).click();expect(waiter.locator('h1')).to_contain_text('Бронирования')
+            waiter=staff('waiter',int(os.getenv('RESERVATION_VIEWPORT_WIDTH','390')));waiter.get_by_role('link',name='Бронирования',exact=True).click();expect(waiter.locator('h1')).to_contain_text('Бронирования')
             expect(waiter.locator('#tableId option')).to_have_count(3);waiter.locator('#tableId').select_option('1')
             at=datetime.now(ZoneInfo('Europe/Moscow')).replace(second=0,microsecond=0)
             waiter.locator('#startsAt').fill(at.strftime('%Y-%m-%dT%H:%M'));waiter.locator('#endsAt').fill((at+timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M'))
@@ -61,6 +61,59 @@ with tempfile.TemporaryDirectory(prefix='rp-reservation-browser-') as tmp:
             assert waiter.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
             assert not waiter.evaluate("JSON.stringify(sessionStorage).includes('BrowserGuest')||JSON.stringify(localStorage).includes('BrowserGuest')")
             with app.app_context():assert TableReservation.query.count()==1 and ReservationEvent.query.count()==1
+            # A failed read for another day must never leave yesterday's
+            # actionable reservation visible under today's new date filter.
+            original_day=waiter.locator('#day').input_value()
+            next_day=(at+timedelta(days=2)).date().isoformat()
+            waiter.get_by_role('button',name='Отменить',exact=True).evaluate("button=>{window.oldCancel=button;}")
+            def failed_day(route):
+                route.fulfill(status=503,content_type='application/json',body='{"error":"temporary booking read failure"}')
+            waiter.route('**/api/pos/reservations?*day='+next_day+'*',failed_day,times=1)
+            waiter.locator('#day').fill(next_day);expect(waiter.locator('#day')).to_have_value(next_day)
+            expect(waiter.locator('#error')).to_contain_text('temporary booking read failure')
+            if waiter.locator('.booking').count():
+                # Actual original UI allowed cancellation of the old-day card.
+                waiter.get_by_role('button',name='Отменить',exact=True).click()
+                expect(waiter.locator('#message')).to_contain_text('Бронь обновлена')
+            with app.app_context():assert TableReservation.query.one().status=='booked','Stale booking of another day was actionable'
+            expect(waiter.locator('.booking')).to_have_count(0)
+            expect(waiter.locator('#reservations')).to_contain_text('Не удалось загрузить расписание')
+            expect(waiter.locator('#nextPage')).to_be_disabled()
+            # Detached callbacks must also be rejected, even if a component
+            # mistakenly tries to deliver one after the date changed.
+            waiter.evaluate('() => {oldCancel.disabled=false;oldCancel.click();}')
+            with app.app_context():assert TableReservation.query.one().status=='booked' and ReservationEvent.query.count()==1
+            waiter.locator('#refresh').click();expect(waiter.locator('#reservations')).to_contain_text('На выбранный день нет бронирований')
+            waiter.locator('#day').fill(original_day);expect(waiter.locator('.booking')).to_contain_text('BrowserGuest')
+            # A syntactically valid 200 from another date is not a usable list.
+            def wrong_day(route):
+                actual=route.fetch(url=base+'/api/pos/reservations?day='+original_day+'&state=all&page=1');assert actual.status==200
+                route.fulfill(response=actual)
+            waiter.route('**/api/pos/reservations?*day='+next_day+'*',wrong_day,times=1)
+            waiter.locator('#day').fill(next_day)
+            expect(waiter.locator('#error')).to_contain_text('Ответ не соответствует выбранному расписанию')
+            expect(waiter.locator('.booking')).to_have_count(0)
+            waiter.locator('#day').fill(original_day);expect(waiter.locator('.booking')).to_contain_text('BrowserGuest')
+            # Slow reads cannot expose old actions or lose a rapid filter click.
+            held=[]
+            waiter.route('**/api/pos/reservations?*day='+next_day+'*',lambda route:held.append(route),times=1)
+            waiter.locator('#day').fill(next_day)
+            expect(waiter.locator('#reservations')).to_contain_text('Загружаем расписание')
+            expect(waiter.locator('#state')).to_be_disabled();expect(waiter.locator('#day')).to_be_disabled()
+            expect(waiter.locator('.booking')).to_have_count(0)
+            assert len(held)==1
+            held[0].fulfill(response=held[0].fetch())
+            expect(waiter.locator('#reservations')).to_contain_text('На выбранный день нет бронирований')
+            waiter.locator('#day').fill(original_day);expect(waiter.locator('.booking')).to_contain_text('BrowserGuest')
+            # Same date but a different table cannot reuse an unfiltered 200.
+            def wrong_table(route):
+                actual=route.fetch(url=base+'/api/pos/reservations?day='+original_day+'&state=all&page=1');assert actual.status==200
+                route.fulfill(response=actual)
+            waiter.route('**/api/pos/reservations?*table_id=2',wrong_table,times=1)
+            waiter.locator('#tableFilter').select_option('2')
+            expect(waiter.locator('#error')).to_contain_text('Ответ не соответствует выбранному расписанию')
+            expect(waiter.locator('.booking')).to_have_count(0)
+            waiter.locator('#tableFilter').select_option('');expect(waiter.locator('.booking')).to_contain_text('BrowserGuest')
             admin=staff('admin',1100);admin.goto(base+'/pos');expect(admin.locator('.table.reserved')).to_have_count(1)
             assert 'BrowserGuest' not in admin.content() and '000-00-00' not in admin.content()
             admin.locator('.table.reserved').click();expect(admin.locator('#detail')).to_contain_text('Стол защищён бронированием');expect(admin.get_by_role('button',name='Открыть счёт')).to_have_count(0)
@@ -83,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix='rp-reservation-browser-') as tmp:
             assert not errors,errors
             with app.app_context():
                 reservation=TableReservation.query.one();assert reservation.status=='seated' and DiningVisit.query.count()==1 and Order.query.one().visit_id==reservation.visit_id
-            print('PASS: browser interval/capacity lookup, own booking edit, booking retry, protected hall, arrival, actual visit handoff, order to KDS, permission/privacy and mobile layout.')
+            print('PASS: reservation browser rejects stale calendar after failed/wrong date/table response, in-flight filter lock, detached action, refresh recovery, interval/capacity lookup, booking retry, protected hall, arrival, actual visit handoff, KDS, permission/privacy and responsive layout.')
             browser.close()
     finally:
         server.shutdown();thread.join(timeout=3)
