@@ -5,4 +5,4 @@
 {% if current_staff().role in ('admin','manager') %}<hr><h3>Настройка касс</h3><form id="registerForm" class="config"><label for="registerSelect">Касса</label><select id="registerSelect"><option value="">Новая касса</option></select><label for="registerName">Название</label><input id="registerName" maxlength="80" required><label><input id="registerActive" type="checkbox" checked> Активна</label><button class="primary">Сохранить кассу</button></form>{% endif %}
 <hr><h2>История смен</h2><div id="history"></div><button id="more" type="button" hidden>Более ранние смены</button></article>
 <article><h2 id="shiftTitle">Выберите кассу</h2><p id="error" class="error" role="alert"></p><p id="message" role="status"></p><div id="pending" class="pending" hidden></div><div id="detail"><p class="small">Выберите кассу слева, чтобы открыть или просмотреть смену.</p></div></article></main>
-<script src="{{ url_for('static', filename='js/cash.js') }}" defer></script></body></html>
+<script src="{{ url_for('static', filename='js/financial-pending.js') }}"></script><script src="{{ url_for('static', filename='js/cash.js') }}" defer></script></body></html>

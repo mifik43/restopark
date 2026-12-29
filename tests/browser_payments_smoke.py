@@ -51,7 +51,17 @@ with tempfile.TemporaryDirectory(prefix='rp-payments-browser-') as tmp:
             def lost_reply(route):
                 actual=route.fetch();assert actual.status==200,actual.text()
                 route.fulfill(status=503,content_type='application/json',body='{"error":"temporary network failure"}')
+            cashier.evaluate("""() => {window.originalSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restopark-payments-pending-'))throw new DOMException('Synthetic quota','QuotaExceededError');return window.originalSetItem.call(this,k,v);};}""")
             cashier.route('**/api/payments/orders/*/sale',lost_reply,times=1);d.get_by_role('button',name='Записать в журнал').click()
+            expect(cashier.locator('#error')).not_to_be_empty()
+            with app.app_context():
+                assert PaymentEvent.query.count()==0 and CashMovement.query.count()==0
+                assert not db.session.get(Order,oid).paid
+            expect(cashier.locator('#error')).to_contain_text('Запрос не отправлен')
+            expect(cashier.locator('#pending')).to_contain_text('Ключ повтора не сохранён')
+            cashier.evaluate('() => {Storage.prototype.setItem=window.originalSetItem;}')
+            cashier.get_by_role('button',name='Повторить запрос').click()
+            expect(cashier.locator('#error')).to_contain_text('temporary network failure')
             expect(cashier.locator('#pending')).to_be_visible();cashier.reload()
             cashier.get_by_role('button',name='Повторить запрос').click();expect(cashier.locator('#message')).to_contain_text('Дубль не создан')
             expect(cashier.locator('.payment-card')).to_have_count(1)
@@ -71,7 +81,17 @@ with tempfile.TemporaryDirectory(prefix='rp-payments-browser-') as tmp:
             d.get_by_label('Кассовая смена').select_option('1');d.get_by_label('Наличными, ₽').fill('50');d.get_by_label('Картой, ₽').fill('100')
             d.get_by_label('Уникальная ссылка на документ терминала (без номера карты)').fill('SYNTH-R1')
             d.get_by_label('Причина / пояснение (без данных карты)').fill('Confirmed synthetic refund')
-            d.get_by_role('checkbox').check();d.get_by_role('button',name='Записать в журнал').click()
+            d.get_by_role('checkbox').check()
+            def invalid_success(route):
+                actual=route.fetch();assert actual.status==200
+                route.fulfill(status=200,content_type='application/json',body='{}')
+            manager.route('**/api/payments/orders/*/refund',invalid_success,times=1)
+            d.get_by_role('button',name='Записать в журнал').click()
+            expect(manager.locator('#error')).to_contain_text('Ответ операции не подтверждён')
+            with app.app_context():assert PaymentEvent.query.filter_by(kind='refund').count()==1
+            expect(manager.locator('#pending')).to_be_visible();manager.reload()
+            manager.get_by_role('button',name='Повторить запрос').click()
+            expect(manager.locator('#message')).to_contain_text('Дубль не создан')
             expect(manager.locator('.payment-card')).to_have_count(2);expect(manager.locator('.payment-card').filter(has_text='SYNTH-R1')).to_contain_text('Возвращено')
             manager.get_by_role('link',name='Кассовые смены').click();manager.locator('.register').click()
             expect(manager.locator('#detail')).to_contain_text('Возврат наличными')
@@ -84,6 +104,6 @@ with tempfile.TemporaryDirectory(prefix='rp-payments-browser-') as tmp:
                 from cash import ledger_totals
                 assert ledger_totals(db.session.get(CashShift,1))['ledger_expected_cash']==1050
             assert not errors,errors
-            browser.close();print('PASS: 320px actual payment UI, mixed payment, lost response replay, separate card/cash, external document unverified, fulfillment-safe refund and CSV.')
+            browser.close();print('PASS: 320px actual payment UI, storage failure blocks write, malformed receipt replay, mixed payment, lost response replay, separate card/cash, external document unverified, fulfillment-safe refund and CSV.')
     finally:
         server.shutdown();thread.join(timeout=3)

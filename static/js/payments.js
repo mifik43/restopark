@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const role=document.body.dataset.role,canPay=['admin','cashier'].includes(role),manager=['admin','manager'].includes(role);
 const csrf=document.querySelector('meta[name="csrf-token"]').content;
 const storageKey='restopark-payments-pending-v1-'+document.body.dataset.staffId;
-let orders=[],chosen=null,cursor=null,detail=null,pending=null,busy=false;
+let orders=[],chosen=null,cursor=null,detail=null,pending=null,pendingDurable=false,busy=false;
 const fmt=n=>n==null?'Неизвестно':new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:0}).format(n);
 const date=s=>s?new Date(s).toLocaleString('ru-RU'):'—';
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;};
@@ -13,10 +13,10 @@ const positiveId=s=>/^[1-9]\d{0,9}$/.test(String(s));
 const statusText={confirmed:'Принят',cooking:'Готовится',ready:'Готов',completed:'Выдан',cancelled:'Отменён'};
 const paymentText={unpaid:'Не оплачен',legacy_unverified:'Старая отметка без подтверждения',recorded:'Оплата учтена'};
 function uuid(){const b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;const h=Array.from(b,v=>v.toString(16).padStart(2,'0')).join('');return[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');}
-async function api(url,body,key){const options={cache:'no-store'};if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json','X-CSRFToken':csrf,'Idempotency-Key':key};options.body=JSON.stringify(body);}const r=await fetch(url,options),data=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(data.error||'Ошибка сервера '+r.status);e.status=r.status;throw e;}return data;}
-try{const p=JSON.parse(sessionStorage.getItem(storageKey)||'null');if(p&&positiveId(p.order)&&/^\/api\/payments\/(orders\/[1-9]\d*\/(sale|refund)|events\/[1-9]\d*\/external-fiscal-document)$/.test(p.url)&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.key)&&p.body&&p.body.confirmed===true)pending=p;}catch(_){}
-function persist(){try{if(pending)sessionStorage.setItem(storageKey,JSON.stringify(pending));else sessionStorage.removeItem(storageKey);}catch(_){}renderPending();}
-function renderPending(){const n=$('pending');n.replaceChildren();n.hidden=!pending;if(pending)n.append(el('strong','Результат операции ещё не подтверждён.'),el('p','Не повторяйте фактическое движение денег. Повторите только сохранённый запрос в журнал, чтобы не создать дубль.','small'),btn('Повторить запрос',()=>run(execute),'primary'));}
+async function api(url,body,key){const options={cache:'no-store'};if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json','X-CSRFToken':csrf,'Idempotency-Key':key};options.body=JSON.stringify(body);}const r=await fetch(url,options),data=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(data?.error||'Ошибка сервера '+r.status);e.status=r.status;e.definitive=typeof data?.error==='string';throw e;}return data;}
+try{const p=JSON.parse(sessionStorage.getItem(storageKey)||'null');if(p&&positiveId(p.order)&&/^\/api\/payments\/(orders\/[1-9]\d*\/(sale|refund)|events\/[1-9]\d*\/external-fiscal-document)$/.test(p.url)&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.key)&&p.body&&p.body.confirmed===true){pending=p;pendingDurable=true;}}catch(_){}
+function persist(){const ok=FinancialPending.persist(()=>window.sessionStorage,storageKey,pending);pendingDurable=Boolean(pending&&ok);renderPending();return ok;}
+function renderPending(){const n=$('pending');n.replaceChildren();n.hidden=!pending;if(pending)n.append(el('strong',pendingDurable?'Результат операции ещё не подтверждён.':'Ключ повтора не сохранён'),el('p',pendingDurable?'Не повторяйте фактическое движение денег. Повторите только сохранённый запрос в журнал, чтобы не создать дубль.':'Восстановите хранилище браузера. Текущий запрос не отправлен; предыдущая попытка (если была) могла быть учтена. Деньги повторно не перемещайте.','small'),btn('Повторить запрос',()=>run(execute),'primary'));}
 async function run(action){if(busy)return;busy=true;$('error').textContent='';const controls=[...document.querySelectorAll('button,input,select,textarea')].filter(n=>!n.disabled);controls.forEach(n=>n.disabled=true);try{await action();}catch(e){$('error').textContent=e instanceof TypeError?'Нет связи. Если результат операции неизвестен, повторите сохранённый запрос.':e.message;}finally{controls.forEach(n=>{if(n.isConnected)n.disabled=false;});busy=false;renderOrders();renderDetail();renderPending();}}
 async function loadOrders(reset=true){const params=new URLSearchParams();const number=$('searchNumber').value.trim();if(number)params.set('number',number);if(!reset&&cursor)params.set('before_id',cursor);const d=await api('/api/payments/orders?'+params);orders=reset?d.orders:[...orders,...d.orders];cursor=d.next_before_id;renderOrders();}
 async function openOrder(id){if(pending&&pending.order!==id)throw new Error('Сначала подтвердите ожидающую операцию.');detail=await api('/api/payments/orders/'+id);chosen=id;renderDetail();}
@@ -57,6 +57,19 @@ function fiscalDialog(event){if(pending||busy)return;const {d,f}=modal('Рекв
  const submit=el('button','Сохранить реквизиты','primary');submit.type='submit';const controls=el('div',null,'toolbar');controls.append(submit,btn('Отмена',()=>d.close()));
  f.append(el('p','Запись не формирует чек, не отправляет в ОФД и не проверяет его подлинность.','warning'),field('ФН (16 цифр)',fn),field('ФД',fd),field('ФПД',fp),check,controls);
  f.onsubmit=e=>{e.preventDefault();if(!confirmed.checked)return;const body={confirmed:true,fiscal_drive:fn.value,document_number:fd.value,fiscal_sign:fp.value};d.close();submitPending('/api/payments/events/'+event.id+'/external-fiscal-document',body);};d.showModal();}
-async function execute(){const p=pending;if(!p)return;let r;try{r=await api(p.url,p.body,p.key);}catch(e){if([409,422].includes(e.status)||(e.status===400&&!/сессия|csrf/i.test(e.message))){pending=null;persist();await loadOrders(true);await openOrder(p.order);}throw e;}pending=null;persist();await loadOrders(true);await openOrder(p.order);$('message').textContent=r.replayed?'Операция уже была сохранена. Дубль не создан.':'Операция учтена в журнале. Это не фискальный чек.';}
+async function execute(){
+ const p=pending;if(!p)return;
+ if(!persist())throw new Error('Запрос не отправлен: не удалось сохранить ключ повтора. Восстановите хранилище браузера и повторите запрос, не совершая движение денег заново.');
+ let r;try{
+    r=await api(p.url,p.body,p.key);
+    if(!FinancialPending.paymentReceipt(p,r))throw new Error('Ответ операции не подтверждён. Повторите сохранённый запрос без изменения суммы.');
+ }catch(e){
+    if(e.definitive&&([409,422].includes(e.status)||(e.status===400&&!/сессия|csrf/i.test(e.message)))){pending=null;persist();await loadOrders(true);await openOrder(p.order);}
+    throw e;
+ }
+ pending=null;const cleared=persist();await loadOrders(true);await openOrder(p.order);
+ $('message').textContent=(r.replayed?'Операция уже была сохранена. Дубль не создан.':'Операция учтена в журнале. Это не фискальный чек.')+(cleared?'':' Не удалось удалить локальный ключ; повтор старого запроса не создаст дубль.');
+}
+
 $('searchForm').onsubmit=e=>{e.preventDefault();run(()=>loadOrders(true));};$('refreshOrders').onclick=()=>run(async()=>{await loadOrders(true);if(chosen)await openOrder(chosen);});$('moreOrders').onclick=()=>run(()=>loadOrders(false));
 renderPending();run(async()=>{await loadOrders(true);const id=new URLSearchParams(location.search).get('order_id');if(pending)await openOrder(pending.order);else if(id&&positiveId(id))await openOrder(Number(id));});

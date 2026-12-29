@@ -3,16 +3,16 @@ const $=id=>document.getElementById(id);
 const role=document.body.dataset.role,manager=['admin','manager'].includes(role);
 const csrf=document.querySelector('meta[name="csrf-token"]').content;
 const storageKey='restopark-cash-pending-v1-'+document.body.dataset.staffId;
-let registers=[],history=[],cursor=null,selectedRegister=null,selectedShift=null,detail=null,pending=null,busy=false,polling=false,stateEpoch=0;
+let registers=[],history=[],cursor=null,selectedRegister=null,selectedShift=null,detail=null,pending=null,pendingDurable=false,busy=false,polling=false,stateEpoch=0;
 const fmt=n=>n==null?'—':new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'}).format(Number(n));
 const date=s=>s?new Date(s).toLocaleString('ru-RU'):'—';
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;};
 const button=(text,action,cls)=>{const b=el('button',text,cls);b.type='button';b.onclick=action;return b;};
 function uuid(){const b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;const h=Array.from(b,v=>v.toString(16).padStart(2,'0')).join('');return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');}
-async function api(url,body,key){const options={cache:'no-store'};if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json','X-CSRFToken':csrf};if(key)options.headers['Idempotency-Key']=key;options.body=JSON.stringify(body);}const res=await fetch(url,options),data=await res.json().catch(()=>({}));if(!res.ok){const e=new Error(data.error||'Ошибка сервера '+res.status);e.status=res.status;throw e;}return data;}
-try{const p=JSON.parse(sessionStorage.getItem(storageKey)||'null');if(p&&/^\/api\/cash\/(registers\/\d+\/open|shifts\/\d+\/(movement|close))$/.test(p.url)&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.key)&&p.body&&typeof p.body.reason==='string')pending=p;}catch(_){}
-function persist(){try{if(pending)sessionStorage.setItem(storageKey,JSON.stringify(pending));else sessionStorage.removeItem(storageKey);}catch(_){}renderPending();}
-function renderPending(){const n=$('pending');n.replaceChildren();n.hidden=!pending;if(pending)n.append(el('strong','Операция не подтверждена'),el('p','Повторите сохранённый запрос без изменений. Другие операции заблокированы до подтверждения.','small'),button('Повторить операцию',()=>run(execute),'primary'));}
+async function api(url,body,key){const options={cache:'no-store'};if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json','X-CSRFToken':csrf};if(key)options.headers['Idempotency-Key']=key;options.body=JSON.stringify(body);}const res=await fetch(url,options),data=await res.json().catch(()=>({}));if(!res.ok){const e=new Error(data?.error||'Ошибка сервера '+res.status);e.status=res.status;e.definitive=typeof data?.error==='string';throw e;}return data;}
+try{const p=JSON.parse(sessionStorage.getItem(storageKey)||'null');if(p&&/^\/api\/cash\/(registers\/\d+\/open|shifts\/\d+\/(movement|close))$/.test(p.url)&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.key)&&p.body&&typeof p.body.reason==='string'){pending=p;pendingDurable=true;}}catch(_){}
+function persist(){const ok=FinancialPending.persist(()=>window.sessionStorage,storageKey,pending);pendingDurable=Boolean(pending&&ok);renderPending();return ok;}
+function renderPending(){const n=$('pending');n.replaceChildren();n.hidden=!pending;if(pending)n.append(el('strong',pendingDurable?'Операция не подтверждена':'Ключ повтора не сохранён'),el('p',pendingDurable?'Повторите сохранённый запрос без изменений. Другие операции заблокированы до подтверждения.':'Восстановите хранилище браузера. Текущий запрос не отправлен; предыдущая попытка (если была) могла быть учтена. Не перемещайте наличные повторно.','small'),button('Повторить операцию',()=>run(execute),'primary'));}
 async function run(action){if(busy)return;stateEpoch++;busy=true;$('error').textContent='';$('message').textContent='';const controls=[...document.querySelectorAll('button,input,select')].filter(n=>!n.disabled);controls.forEach(n=>n.disabled=true);try{await action();}catch(e){if(e.status===409){try{await refresh();}catch(_){}}$('error').textContent=e instanceof TypeError?'Нет связи. Проверьте подключение и повторите.':e.message;}finally{controls.forEach(n=>n.disabled=false);busy=false;stateEpoch++;renderRegisters();renderHistory();renderDetail();renderPending();}}
 async function loadRegisters(){registers=(await api('/api/cash/registers')).registers;}
 async function loadHistory(reset=true){const d=await api('/api/cash/shifts'+(!reset&&cursor?'?before_id='+cursor:''));history=reset?d.shifts:[...history,...d.shifts.filter(s=>!history.some(h=>h.id===s.id))];cursor=d.next_before_id;}
@@ -42,7 +42,21 @@ function renderDetail(){const n=$('detail');n.replaceChildren();const r=register
  n.append(el('h3','Операции по карте (не входят в наличные)'));for(const p of detail.card_movements||[]){const row=el('div',null,'line'),left=el('div');left.append(el('strong',p.kind==='sale'?'Получено картой':'Возврат на карту'),el('p',date(p.created_at)+' · '+p.actor+' · Заказ №'+p.order_number,'small'),el('p','Документ: '+p.card_reference,'small'));row.append(left,el('strong',(p.kind==='refund'?'−':'+')+fmt(p.card_amount)));n.append(row);}
  n.append(el('h3','Журнал действий'));for(const op of detail.operations||[]){const row=el('div',null,'line');const left=el('div');left.append(el('strong',kindNames[op.type]||op.type),el('p',date(op.created_at)+' · '+op.actor,'small'),el('p',op.reason));row.append(left);n.append(row);}
 }
-async function execute(){const p=pending;if(!p)return;let result;try{result=await api(p.url,p.body,p.key);}catch(e){if([409,422].includes(e.status)||(e.status===400&&!/сессия|csrf/i.test(e.message))||(e.status===403&&p.url.endsWith('/close')&&e.message.includes('расхождении'))){pending=null;persist();await refresh();throw new Error(e.message+(e.status===409?' Данные обновлены. Проверьте остаток и повторите.':''));}throw e;}pending=null;persist();selectedRegister=p.registerId||selectedRegister;selectedShift=result.shift_id||p.shiftId;await refresh();$('message').textContent='Операция сохранена.';}
+async function execute(){
+ const p=pending;if(!p)return;
+ if(!persist())throw new Error('Запрос не отправлен: не удалось сохранить ключ повтора. Восстановите хранилище браузера и повторите запрос, не совершая движение денег заново.');
+ let result;try{
+    result=await api(p.url,p.body,p.key);
+    if(!FinancialPending.cashReceipt(p,result))throw new Error('Ответ операции не подтверждён. Повторите сохранённый запрос без изменения суммы.');
+ }catch(e){
+    if(e.definitive&&([409,422].includes(e.status)||(e.status===400&&!/сессия|csrf/i.test(e.message))||(e.status===403&&p.url.endsWith('/close')&&e.message.includes('расхождении')))){
+        pending=null;persist();await refresh();throw new Error(e.message+(e.status===409?' Данные обновлены. Проверьте остаток и повторите.':''));
+    }throw e;
+ }
+ pending=null;const cleared=persist();selectedRegister=p.registerId||selectedRegister;selectedShift=result.shift_id||p.shiftId;await refresh();
+ $('message').textContent=(result.replayed?'Операция уже была сохранена. Дубль не создан.':'Операция сохранена.')+(cleared?'':' Не удалось удалить локальный ключ; повтор старого запроса не создаст дубль.');
+}
+
 function openDialog(kind,target){if(busy||pending)return;const d=el('dialog',null,'cash-dialog'),title=el('h2',{open:'Открыть смену',deposit:'Внести наличные',withdrawal:'Выдать наличные',close:'Закрыть смену'}[kind]);title.id='cashDialogTitle';d.setAttribute('aria-labelledby',title.id);d.append(title);const f=el('form'),amount=el('input');amount.type='number';amount.min=kind==='deposit'||kind==='withdrawal'?'1':'0';amount.step='1';amount.required=true;amount.max='2147483647';if(kind==='withdrawal')amount.max=String(target.expected_cash);amount.value='';const a=el('label',kind==='open'?'Начальный остаток, ₽':kind==='close'?'Фактически пересчитано, ₽':'Сумма, ₽');a.append(amount);f.append(a);
  if(kind==='open'||kind==='close')f.append(el('p','Пересчитайте наличные физически и введите фактическую сумму, даже если она равна нулю.','small'));else f.append(el('p','Отмечайте только фактически совершённое движение. Повтор запроса не означает повторную выдачу или внесение наличных.','small'));
  const reason=el('textarea');reason.required=true;reason.maxLength=200;reason.rows=3;const l=el('label','Причина');l.append(reason);

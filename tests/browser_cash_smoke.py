@@ -37,9 +37,34 @@ with tempfile.TemporaryDirectory(prefix='rp-cash-browser-') as tmp:
                 route.fulfill(status=503,content_type='application/json',body='{"error":"temporary network failure"}')
             admin=staff('admin');admin.goto(base+'/cash');admin.locator('#registerName').fill('Main cash');admin.locator('#registerForm button').click();expect(admin.locator('#registers')).to_contain_text('Main cash');admin.locator('#registerSelect').select_option(label='Main cash');admin.locator('#registerName').fill('Main cash desk');admin.locator('#registerForm button').click();expect(admin.locator('#registers')).to_contain_text('Main cash desk')
             admin.locator('.register').click();admin.get_by_role('button',name='Открыть смену').click();d=admin.locator('dialog');d.get_by_label('Начальный остаток, ₽').fill('1000');d.get_by_label('Причина').fill('Opening float')
-            admin.route('**/api/cash/registers/*/open',drop_reply,times=1);d.get_by_role('button',name='Подтвердить').click();expect(admin.locator('#pending')).to_be_visible();admin.reload();admin.get_by_role('button',name='Повторить операцию').click();expect(admin.locator('#detail')).to_contain_text('Начальный остаток')
+            # A failed browser write must block the financial POST itself.
+            # An ambiguous reply after the operation is sent must be recoverable.
+            admin.evaluate("""() => {window.originalSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restopark-cash-pending-'))throw new DOMException('Synthetic quota','QuotaExceededError');return window.originalSetItem.call(this,k,v);};}""")
+            admin.route('**/api/cash/registers/*/open',drop_reply,times=1)
+            d.get_by_role('button',name='Подтвердить').click()
+            expect(admin.locator('#error')).not_to_be_empty()
+            with app.app_context():assert CashShift.query.count()==0,'POST reached the ledger despite failed pending-key storage'
+            expect(admin.locator('#error')).to_contain_text('Запрос не отправлен')
+            expect(admin.locator('#pending')).to_contain_text('Ключ повтора не сохранён')
+            admin.evaluate('() => {Storage.prototype.setItem=window.originalSetItem;}')
+            admin.get_by_role('button',name='Повторить операцию').click()
+            expect(admin.locator('#error')).to_contain_text('temporary network failure')
+            expect(admin.locator('#pending')).to_be_visible();admin.reload()
+            admin.get_by_role('button',name='Повторить операцию').click()
+            expect(admin.locator('#detail')).to_contain_text('Начальный остаток')
             with app.app_context(): assert CashShift.query.count()==1
-            admin.get_by_role('button',name='Внести наличные').click();d=admin.locator('dialog');d.get_by_label('Сумма, ₽').fill('200');d.get_by_label('Причина').fill('Float top-up');d.get_by_role('button',name='Подтвердить').click();expect(admin.locator('#detail')).to_contain_text('Float top-up')
+            admin.get_by_role('button',name='Внести наличные').click();d=admin.locator('dialog');d.get_by_label('Сумма, ₽').fill('200');d.get_by_label('Причина').fill('Float top-up')
+            def malformed_reply(route):
+                actual=route.fetch();assert actual.status==200
+                route.fulfill(status=200,content_type='application/json',body='{}')
+            admin.route('**/api/cash/shifts/*/movement',malformed_reply,times=1)
+            d.get_by_role('button',name='Подтвердить').click()
+            expect(admin.locator('#error')).to_contain_text('Ответ операции не подтверждён')
+            with app.app_context():assert CashMovement.query.filter_by(kind='deposit').count()==1
+            expect(admin.locator('#pending')).to_be_visible();admin.reload()
+            admin.get_by_role('button',name='Повторить операцию').click()
+            expect(admin.locator('#detail')).to_contain_text('Float top-up')
+            with app.app_context():assert CashMovement.query.filter_by(kind='deposit').count()==1
             admin.get_by_role('button',name='Выдать наличные').click();d=admin.locator('dialog');d.get_by_label('Сумма, ₽').fill('100');d.get_by_label('Причина').fill('Cash removal');d.get_by_role('button',name='Подтвердить').click();expect(admin.locator('#detail')).to_contain_text('Cash removal')
             admin.goto(base+'/pos');admin.locator('#roomName').fill('Main');admin.locator('#roomForm button').click();expect(admin.locator('#hall')).to_contain_text('Main');admin.locator('#tableLabel').fill('Table 1');admin.locator('#tableForm button').click();admin.locator('.table').click();admin.get_by_role('button',name='Открыть счёт').click();admin.locator('#catalog button').first.click();admin.locator('#send').click();expect(admin.locator('#detail')).to_contain_text('1 заказов')
             pay=admin.get_by_role('button',name='Учесть полученные наличные');expect(pay).to_be_disabled();admin.locator('#paymentShift').select_option('1');pay.click();expect(admin.locator('#detail')).to_contain_text('Кассовая смена №1')
@@ -52,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix='rp-cash-browser-') as tmp:
                 shift=CashShift.query.one();assert shift.counted_cash==1340 and shift.difference==-10 and shift.expected_at_close==1350
                 assert CashMovement.query.count()==3 and Order.query.one().cash_shift_id==shift.id
             assert not errors,errors
-            print('PASS: cash browser register, ambiguous opening retry, deposit/withdrawal, explicit POS shift selection, discrepancy role, history and CSV.')
+            print('PASS: cash browser storage failure blocks write, malformed receipt retains retry key, register, ambiguous opening retry, deposit/withdrawal, explicit POS shift selection, discrepancy role, history and CSV.')
             browser.close()
     finally:
         server.shutdown();thread.join(timeout=3)
