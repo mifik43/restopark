@@ -42,6 +42,59 @@ with tempfile.TemporaryDirectory(prefix='rp-stock-browser-') as tmp:
             for name in ('Main stock','Prep stock'):
                 admin.locator('#warehouseName').fill(name);admin.locator('#warehouseForm button').click();expect(admin.locator('#warehouseList')).to_contain_text(name)
             admin.locator('#supplierName').fill('Synthetic supplier');admin.locator('#supplierForm button').click();expect(admin.locator('#supplierList')).to_contain_text('Synthetic supplier')
+            # Both warehouses are still empty and their balance revisions are
+            # equal (0). A failed GET of B used to leave A's count and revision
+            # in the form, so the server accepted the wrong warehouse's count.
+            from stock_models import StockDocument, StockMovement
+            admin.get_by_role('button',name='Документы',exact=True).click()
+            admin.locator('#newDocument').click();admin.locator('#docType').select_option('inventory')
+            admin.locator('#toWarehouse').select_option(label='Main stock')
+            admin.locator('#docReason').fill('Synthetic warehouse-scoped count')
+            admin.locator('#addLine').click();row=admin.locator('#docLines .line').first
+            row.get_by_label('Товар',exact=True).select_option(label='FLOUR · Flour')
+            row.get_by_label('Факт. остаток',exact=True).fill('7')
+            def fail_new_warehouse(route):
+                route.fulfill(status=503,content_type='application/json',body='{"error":"temporary balance read failure"}')
+            admin.route(re.compile(r'/api/stock/balances\?warehouse_id=2$'),fail_new_warehouse,times=1)
+            admin.locator('#toWarehouse').select_option(label='Prep stock')
+            expect(admin.locator('#error')).to_contain_text('temporary balance read failure')
+            # Try to save despite the read failure. The new form must refuse
+            # even if both server-side revisions happen to match.
+            admin.get_by_role('button',name='Сохранить черновик').click()
+            try:
+                expect(admin.locator('#error')).to_contain_text('Зафиксируйте учётный остаток выбранного склада')
+            except AssertionError:
+                with app.app_context():
+                    # Diagnostic uses only the isolated test database.
+                    print('BEFORE FIX: documents=',[(d.to_warehouse_id,[(l.input_quantity,l.expected_revision) for l in d.lines]) for d in StockDocument.query.all()])
+                raise
+            with app.app_context():assert StockDocument.query.count()==StockMovement.query.count()==0
+            expect(row.get_by_label('Факт. остаток',exact=True)).to_have_value('')
+            expect(row.get_by_label('Факт. остаток',exact=True)).to_be_disabled()
+            # Even a stale DOM event or component restoring the old text must
+            # not bypass the independent warehouse-snapshot payload guard.
+            row.get_by_label('Факт. остаток',exact=True).evaluate("(input)=>{input.disabled=false;input.value='7';input.dispatchEvent(new Event('input',{bubbles:true}));}")
+            admin.get_by_role('button',name='Сохранить черновик').click()
+            expect(admin.locator('#error')).to_contain_text('Зафиксируйте учётный остаток выбранного склада')
+            with app.app_context():assert StockDocument.query.count()==StockMovement.query.count()==0
+            admin.locator('#refresh').click()
+            expect(row.get_by_label('Факт. остаток',exact=True)).to_be_enabled()
+            expect(row.get_by_label('Факт. остаток',exact=True)).to_have_value('')
+            expect(row.locator('.baseline')).to_contain_text('0')
+            # A zero count is legitimate and must be entered anew. Save it on
+            # the correct warehouse, then void this synthetic draft.
+            row.get_by_label('Факт. остаток',exact=True).fill('0')
+            admin.get_by_role('button',name='Сохранить черновик').click()
+            expect(admin.locator('#documentDetail')).to_contain_text('Черновик')
+            with app.app_context():
+                only=StockDocument.query.one();assert only.to_warehouse_id==2
+                assert len(only.lines)==1 and only.lines[0].quantity_base==0
+                assert StockMovement.query.count()==0
+            admin.get_by_role('button',name='Аннулировать черновик').click()
+            d=admin.locator('dialog');d.get_by_label('Причина').fill('End synthetic scope test')
+            d.get_by_role('button',name='Подтвердить').click()
+            expect(admin.locator('#documentDetail')).to_contain_text('Аннулирован')
+            with app.app_context():assert StockMovement.query.count()==0
             warehouse=staff('warehouse');expect(warehouse.locator('h1')).to_contain_text('Склад');expect(warehouse.locator('#productForm')).to_have_count(0)
             def newdoc(page,kind,qty,from_name=None,to_name=None,unit='kg',cost=None):
                 page.get_by_role('button',name='Документы',exact=True).click();page.locator('#newDocument').click();page.locator('#docType').select_option(kind)
@@ -72,7 +125,7 @@ with tempfile.TemporaryDirectory(prefix='rp-stock-browser-') as tmp:
             with warehouse.expect_download() as downloaded: warehouse.get_by_role('link',name='Скачать CSV').click()
             assert downloaded.value.suggested_filename.endswith('.csv')
             assert not errors,errors
-            print('PASS: stock browser catalogs, warehouse role, receipt/edit/post/replay, transfer, controlled writeoff, zero count, void, balances/movements CSV.')
+            print('PASS: stock browser warehouse-bound inventory after failed read, catalogs, warehouse role, receipt/edit/post/replay, transfer, controlled writeoff, zero count, void, balances/movements CSV.')
             browser.close()
     finally:
         server.shutdown();thread.join(timeout=3)
