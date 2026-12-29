@@ -74,7 +74,6 @@
         const statusOf = order => order.status === 'paid' ? 'confirmed' : order.status;
         const busy = new Set();
         let sending = false;
-        let loading = false;
         let actionEpoch = 0;
         function el(tag, classes, value) {
             const node = document.createElement(tag);
@@ -83,7 +82,9 @@
             return node;
         }
         const json=KDSConnection.json;
-        const connection=KDSConnection.create(()=>loadOrders());
+        const queue=KDSConnection.refreshQueue(fetchOrders,()=>sending);
+        const connection=KDSConnection.create(()=>queue.request());
+        const loadOrders=()=>queue.poll();
         function errorText(error) {
             return error instanceof TypeError ? 'Ошибка сети. Проверьте подключение.' : error.message;
         }
@@ -176,8 +177,7 @@
                     if(index>=0)lastOrders[index]=updated;else lastOrders.unshift(updated);
                 }
                 renderFilteredOrders(lastOrders);
-                const loaded=await loadOrders();
-                if(!loaded)setTimeout(loadOrders,150);
+                await queue.request();
             }
         }
         function renderWaitingCourses(orders,filter){
@@ -218,18 +218,16 @@
             renderWaitingCourses(orders,filter);
             renderList('ordersContainer', visible, 'Нет активных заказов', status => actions[status]);
         }
-        async function loadOrders() {
-            if (loading || sending) return false;
-            loading = true; const epoch=actionEpoch, networkGeneration=connection.generation;
+        async function fetchOrders() {
+            const epoch=actionEpoch, networkGeneration=connection.generation;
             try {
                 await connection.reconcile();
                 const orders = await json('/api/orders/active');
                 if (!Array.isArray(orders)) throw new Error('Некорректный ответ сервера');
-                if (sending || epoch!==actionEpoch || networkGeneration!==connection.generation || navigator.onLine===false) return false;
+                if (sending || epoch!==actionEpoch || networkGeneration!==connection.generation || queue.pending || navigator.onLine===false) return false;
                 lastOrders=orders;connection.confirmed();renderFilteredOrders(orders);
                 showError('orderError', null);return true;
             } catch (error) { connection.stale();showError('orderError', error);return false; }
-            finally { loading = false; }
         }
         let helpLoading = false;
         const helpBusy = new Set();

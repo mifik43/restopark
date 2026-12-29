@@ -21,6 +21,26 @@
             throw error;
         } finally {clearTimeout(timer);}
     }
+    // Passive polling may skip an in-flight read; an explicit refresh (manual,
+    // reconnect, or after a mutation) must not disappear. Coalesce any number
+    // of requests into one newer read when the current request settles.
+    function refreshQueue(read, blocked) {
+        let running=false,pending=false;
+        async function drain(){
+            if(running||blocked())return false;
+            running=true;pending=false;
+            try{return await read();}
+            finally{
+                running=false;
+                if(pending&&!blocked())void drain();
+            }
+        }
+        return {
+            get pending(){return pending;},
+            poll:drain,
+            request(){pending=true;return drain();}
+        };
+    }
     function create(refresh) {
         let fresh=false,last=null,pending=null,generation=0;
         const banner=document.getElementById('queueConnection'), feedback=document.getElementById('actionFeedback');
@@ -78,5 +98,5 @@
         window.addEventListener('online',refresh);
         return {get fresh(){return fresh;},get generation(){return generation;},stale,confirmed,uncertain,reconcile,clearFeedback(){feedback.textContent='';}};
     }
-    window.KDSConnection={json,create};
+    window.KDSConnection={json,create,refreshQueue};
 })();

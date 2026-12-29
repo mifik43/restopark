@@ -29,3 +29,26 @@ test('KDS JSON requests abort after bounded read and mutation waits',async()=>{
     assert.equal(requests.length,2);
     assert.ok(requests.every(x=>x.signal.aborted));
 });
+
+test('explicit refresh survives a slow read; passive polling does not create a backlog',async()=>{
+    const sandbox={window:{}};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/js/kds-connection.js'),'utf8'),sandbox);
+    const reads=[];let sending=false;
+    const queue=sandbox.window.KDSConnection.refreshQueue(()=>new Promise(resolve=>reads.push(resolve)),()=>sending);
+    const first=queue.poll();assert.equal(reads.length,1);
+    assert.equal(await queue.poll(),false);assert.equal(queue.pending,false);
+    assert.equal(await queue.request(),false);assert.equal(await queue.request(),false);
+    assert.equal(queue.pending,true);assert.equal(reads.length,1);
+    reads[0](true);await first;
+    assert.equal(reads.length,2);assert.equal(queue.pending,false);
+    reads[1](true);await Promise.resolve();await Promise.resolve();
+    assert.equal(reads.length,2);
+    // A previous GET can finish during a staff mutation. The mandatory refresh
+    // stays queued until the action releases the gate, even after 150ms.
+    const older=queue.poll();assert.equal(reads.length,3);
+    sending=true;assert.equal(await queue.request(),false);
+    reads[2](false);await older;assert.equal(queue.pending,true);assert.equal(reads.length,3);
+    sending=false;const after=queue.request();assert.equal(reads.length,4);assert.equal(queue.pending,false);
+    assert.equal(await queue.poll(),false);reads[3](true);assert.equal(await after,true);
+    assert.equal(reads.length,4);
+});

@@ -2,6 +2,8 @@
 import os
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
+from time import monotonic
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
@@ -73,7 +75,6 @@ with tempfile.TemporaryDirectory(prefix='rp-kds-browser-') as tmp:
             kitchen.unroute(active,interrupted)
             kitchen.get_by_role('button',name='Обновить очередь').click()
             expect(kitchen.locator('#queueConnection')).to_have_attribute('data-state','fresh')
-            first_card=kitchen.locator('.order-card').first.locator('.order-number').inner_text()
             mutation='**/api/order/*/items/*/status'
             recovery='**/api/kds/orders/*/items/*/status'
             # A request lost before reaching the server must not be replayed
@@ -97,8 +98,23 @@ with tempfile.TemporaryDirectory(prefix='rp-kds-browser-') as tmp:
             kitchen.get_by_role('button',name='Обновить очередь').click()
             expect(kitchen.locator('#actionFeedback')).to_contain_text('состояние подтверждено сервером · Готовится')
             expect(kitchen.locator('#queueConnection')).to_have_attribute('data-state','fresh')
-            kitchen.get_by_role('button',name='Готово',exact=True).first.click()
-            waiter=staff('waiter',390);waiter.goto(base+'/waiter');expect(waiter.locator('#readyOrders .order-card')).to_have_count(1);expect(waiter.locator('#cookingOrders .order-card')).to_have_count(2)
+            with kitchen.expect_response(lambda r:r.request.method=='POST' and '/items/' in r.url and r.url.endswith('/status') and r.request.post_data_json.get('status')=='ready') as first_ready:
+                kitchen.get_by_role('button',name='Готово',exact=True).first.click()
+            assert first_ready.value.status==200
+            first_ready_order=first_ready.value.json()
+            assert any(line['status']=='ready' for line in first_ready_order['items'])
+            first_card='#'+first_ready_order['order_number']
+            waiter=staff('waiter',390)
+            # Pause only the waiter browser's periodic timer. Explicit refresh
+            # and network responses still use the real synthetic Flask server.
+            # The assertion below must not depend on a 5s polling interval or
+            # Playwright's equally long default assertion deadline.
+            clock_start=datetime.now(timezone.utc)
+            waiter.clock.install(time=clock_start)
+            waiter.clock.pause_at(clock_start+timedelta(seconds=5))
+            waiter.goto(base+'/waiter')
+            expect(waiter.locator('#readyOrders .order-card')).to_have_count(1)
+            expect(waiter.locator('#cookingOrders .order-card')).to_have_count(2)
             waiter.route(mutation,drop_reply,times=1)
             waiter.locator('#readyOrders').get_by_role('button',name='Выдано').click()
             expect(waiter.locator('#actionFeedback')).to_contain_text('состояние подтверждено сервером · Выдан')
@@ -106,11 +122,43 @@ with tempfile.TemporaryDirectory(prefix='rp-kds-browser-') as tmp:
             expect(waiter.locator('#readyOrders .order-card')).to_have_count(0)
             # Finish the last remaining portion of that same order, lose the
             # response after it disappears entirely from the active endpoint.
+            # Capture a real pre-ready queue response without delivering it.
+            # Pressing refresh while it is in flight must enqueue another read,
+            # even if the old response arrives after the kitchen has finished.
+            held=[]
+            def hold_old_queue(route):
+                actual=route.fetch();assert actual.status==200
+                held.append((route,actual))
+            waiter.route(active,hold_old_queue,times=1)
+            with waiter.expect_request(lambda req:req.url.endswith('/api/orders/active')):
+                waiter.get_by_role('button',name='Обновить очередь').click()
+            deadline=monotonic()+5
+            while not held and monotonic()<deadline:waiter.wait_for_timeout(20)
+            assert held,'The real pre-ready GET was not captured'
+            old_route,old_response=held[0]
+            old_order=next(o for o in old_response.json() if '#'+o['order_number']==first_card)
+            remaining=next(i for i in old_order['items'] if i['status']=='confirmed')
             card=kitchen.locator('.order-card').filter(has_text=first_card)
             expect(card.get_by_role('button',name='Начать готовить')).to_have_count(1)
             card.get_by_role('button',name='Начать готовить').click()
-            card.get_by_role('button',name='Готово',exact=True).click()
+            with kitchen.expect_response(lambda response:response.request.method=='POST' and response.url.endswith('/items/'+str(remaining['id'])+'/status') and response.request.post_data_json.get('status')=='ready') as ready_reply:
+                card.get_by_role('button',name='Готово',exact=True).click()
+            result=ready_reply.value
+            assert result.status==200
+            assert next(i for i in result.json()['items'] if i['id']==remaining['id'])['status']=='ready'
+            with app.app_context():
+                from models import OrderItem
+                assert db.session.get(OrderItem,remaining['id']).status=='ready'
+            responses=[]
+            waiter.on('response',lambda r:responses.append(r) if r.url.endswith('/api/orders/active') else None)
+            # Request refresh while the captured GET is still outstanding.
+            waiter.get_by_role('button',name='Обновить очередь').click()
+            old_route.fulfill(response=old_response)
             expect(waiter.locator('#readyOrders .order-card')).to_have_count(1)
+            assert len(responses)>=2,'Manual refresh was dropped while an older read was in flight'
+            fresh_order=next(o for o in responses[-1].json() if o['id']==old_order['id'])
+            assert next(i for i in fresh_order['items'] if i['id']==remaining['id'])['status']=='ready'
+            expect(waiter.locator('#queueConnection')).to_have_attribute('data-state','fresh')
             waiter.route(mutation,drop_reply,times=1)
             waiter.locator('#readyOrders').get_by_role('button',name='Выдано').click()
             expect(waiter.locator('#actionFeedback')).to_contain_text('состояние подтверждено сервером · Выдан')
@@ -124,7 +172,7 @@ with tempfile.TemporaryDirectory(prefix='rp-kds-browser-') as tmp:
                     assert OrderItemEvent.query.filter_by(order_item_id=line.id).count()==3
             kitchen.goto(base+'/kds/settings');expect(kitchen.locator('#newStation')).to_have_count(0);kitchen.get_by_role('button',name='В стоп-лист').click();expect(kitchen.get_by_role('button',name='Вернуть в меню')).to_be_visible();guest.reload();expect(guest.locator('.add-to-cart')).to_have_count(0)
             assert not errors,errors
-            print('PASS: actual KDS browser station and modifier configuration, guest/POS variants and retry/reload, partial-ready waiter, queue recovery after network/reply loss including completed order, and stop-list.')
+            print('PASS: actual KDS browser station and modifier configuration, guest/POS variants and retry/reload, partial-ready waiter, queue recovery after network/reply loss including completed order, queued refresh after a delayed old GET, and stop-list.')
             browser.close()
     finally:
         server.shutdown();thread.join(timeout=3)
