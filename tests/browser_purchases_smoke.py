@@ -25,12 +25,16 @@ with tempfile.TemporaryDirectory(prefix='rp-purchases-browser-') as tmp:
             db.session.add(StaffUser(username=role,role=role,password_hash=generate_password_hash(password)))
         main=StockWarehouse(name='Main',name_key='main',active=True);vendor=StockSupplier(name='Vendor',name_key='vendor',active=True)
         flour=StockProduct(sku='FLOUR',sku_key='flour',name='Flour',base_unit='kg',minimum_base=3000,active=True,expiry_required=False)
-        db.session.add_all([main,vendor,flour]);db.session.flush()
+        reserve=StockWarehouse(name='Reserve',name_key='reserve',active=True)
+        db.session.add_all([main,reserve,vendor,flour]);db.session.flush()
         db.session.add(StockBalance(warehouse_id=main.id,product_id=flour.id,quantity_base=1000,revision=1))
         db.session.add(StockCostLayer(warehouse_id=main.id,product_id=flour.id,origin='opening',
             original_quantity_base=1000,remaining_quantity_base=1000,original_cost_kopecks=100,remaining_cost_kopecks=100))
+        db.session.add(StockBalance(warehouse_id=reserve.id,product_id=flour.id,quantity_base=5000,revision=1))
+        db.session.add(StockCostLayer(warehouse_id=reserve.id,product_id=flour.id,origin='opening',
+            original_quantity_base=5000,remaining_quantity_base=5000,original_cost_kopecks=500,remaining_cost_kopecks=500))
         db.session.commit()
-        flour_id,main_id,vendor_id=flour.id,main.id,vendor.id
+        flour_id,main_id,vendor_id,reserve_id=flour.id,main.id,vendor.id,reserve.id
         expires=(business_date()+timedelta(days=5)).isoformat()
     server=make_server('127.0.0.1',0,app,threaded=True)
     thread=Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -52,6 +56,63 @@ with tempfile.TemporaryDirectory(prefix='rp-purchases-browser-') as tmp:
             admin=staff('admin',390)
             assert admin.evaluate('document.documentElement.scrollWidth <= innerWidth')
             expect(admin.locator('#needsRows tr').filter(has_text='Flour')).to_contain_text('2 кг')
+            # Main needs 2 kg, Reserve already has 5 kg and needs nothing.
+            # Capture a checkbox from the original recommendation response;
+            # it must not be usable under a later warehouse selection.
+            admin.get_by_role('checkbox',name='Выбрать Flour').check()
+            admin.get_by_role('checkbox',name='Выбрать Flour').evaluate("box => {window.oldNeedsBox=box;}")
+            def failed_needs(route):
+                route.fulfill(status=503,content_type='application/json',body='{"error":"temporary purchase needs failure"}')
+            admin.route('**/api/purchases/needs?warehouse_id='+str(reserve_id),failed_needs,times=1)
+            admin.locator('#needsWarehouse').select_option(str(reserve_id))
+            expect(admin.locator('#error')).to_contain_text('temporary purchase needs failure')
+            # The original runtime left the old checkbox actionable, even
+            # while the selected warehouse now pointed to Reserve.
+            admin.evaluate("() => {oldNeedsBox.checked=false;oldNeedsBox.dispatchEvent(new Event('change',{bubbles:true}));oldNeedsBox.checked=true;oldNeedsBox.dispatchEvent(new Event('change',{bubbles:true}));}")
+            if admin.locator('#newFromNeeds').is_enabled():
+                # On the broken version this is a real, incorrect order draft.
+                admin.locator('#newFromNeeds').click()
+                expect(admin.locator('#draftWarehouse')).to_have_value(str(reserve_id))
+                expect(admin.locator('#draftLines input').first).to_have_value('2')
+                admin.locator('#draftSupplier').select_option(str(vendor_id))
+                admin.locator('#draftReason').fill('Synthetic wrong-warehouse recommendation')
+                admin.get_by_role('button',name='Сохранить черновик').click()
+                expect(admin.locator('#detailTitle')).to_contain_text('Черновик')
+                with app.app_context():
+                    print('BEFORE FIX: orders=',[(o.warehouse_id,[(l.product_id,l.ordered_base) for l in o.lines]) for o in PurchaseOrder.query.all()])
+            with app.app_context():assert PurchaseOrder.query.count()==0,'Recommendation from Main was saved against Reserve'
+            expect(admin.locator('#needsRows')).not_to_contain_text('Flour')
+            expect(admin.locator('#needsRows')).to_contain_text('Не удалось рассчитать')
+            expect(admin.locator('#newFromNeeds')).to_be_disabled()
+            # Even a stale DOM handler forcing the button must fail the
+            # independent draft-context guard before a form is opened.
+            admin.locator('#newFromNeeds').evaluate("button=>{button.disabled=false;button.click();}")
+            expect(admin.locator('#error')).to_contain_text('Рассчитайте потребность выбранного склада')
+            expect(admin.locator('#orderForm')).to_be_hidden()
+            admin.locator('#refreshNeeds').click()
+            expect(admin.locator('#needsRows')).to_contain_text('Нет потребности')
+            admin.locator('#onlyNeed').uncheck()
+            expect(admin.locator('#needsRows')).to_contain_text('5 / 5 кг')
+            expect(admin.get_by_role('checkbox',name='Выбрать Flour')).to_be_disabled()
+            # A syntactically valid 200 must also belong to the requested
+            # warehouse. Replay the real Main payload to a Reserve request.
+            def wrong_warehouse(route):
+                actual=route.fetch(url=base+'/api/purchases/needs?warehouse_id='+str(main_id))
+                assert actual.status==200 and actual.json()['warehouse_id']==main_id
+                route.fulfill(response=actual)
+            admin.route('**/api/purchases/needs?warehouse_id='+str(reserve_id),wrong_warehouse,times=1)
+            admin.locator('#refreshNeeds').click()
+            expect(admin.locator('#error')).to_contain_text('Ответ не соответствует потребности выбранного склада')
+            expect(admin.locator('#needsRows')).not_to_contain_text('Flour')
+            expect(admin.locator('#newFromNeeds')).to_be_disabled()
+            with app.app_context():assert PurchaseOrder.query.count()==0
+            admin.locator('#onlyNeed').check()
+            admin.locator('#needsWarehouse').select_option(str(main_id))
+            expect(admin.locator('#needsRows tr').filter(has_text='Flour')).to_contain_text('2 кг')
+            # Even if the older detached event is delivered after returning
+            # to Main, its generation is no longer the current snapshot.
+            admin.evaluate("() => {oldNeedsBox.checked=true;oldNeedsBox.dispatchEvent(new Event('change',{bubbles:true}));}")
+            expect(admin.locator('#newFromNeeds')).to_be_disabled()
             admin.get_by_role('checkbox',name='Выбрать Flour').check()
             admin.locator('#newFromNeeds').click()
             expect(admin.locator('#draftLines input').first).to_have_value('2')
@@ -113,6 +174,6 @@ with tempfile.TemporaryDirectory(prefix='rp-purchases-browser-') as tmp:
                 assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==3000
             assert not errors,errors
             browser.close()
-            print('PASS: real mobile procurement recommendation to draft/approval, warehouse ACL, partial receipt, lost response/reload idempotency, exact cost, received lots and stock links.')
+            print('PASS: real mobile procurement warehouse-bound recommendation after failed read, recommendation to draft/approval, warehouse ACL, partial receipt, lost response/reload idempotency, exact cost, received lots and stock links.')
     finally:
         server.shutdown();thread.join()
