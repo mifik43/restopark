@@ -196,11 +196,13 @@ def hall():
             help_counts[help_req.visit_id]+=1
     from payments import order_payment_projections
     payment_rows=order_payment_projections(o for group in by_visit.values() for o in group)
+    from reservations import hall_holds
+    reservations=hall_holds([t.id for t in tables])
     by_room={r.id:[] for r in rooms}
     for t in tables:
         visit=by_table.get(t.id)
         by_room[t.room_id].append(dict(id=t.id,room_id=t.room_id,label=t.label,seats=t.seats,x=t.x,y=t.y,
-                                     active=t.active,visit={**visit_summary(visit,by_visit[visit.id],payment_rows),'help_count':help_counts[visit.id]} if visit else None))
+                                     active=t.active,reservation=reservations.get(t.id),visit={**visit_summary(visit,by_visit[visit.id],payment_rows),'help_count':help_counts[visit.id]} if visit else None))
     return jsonify(rooms=[dict(id=r.id,name=r.name,tables=by_room[r.id]) for r in rooms])
 
 
@@ -251,6 +253,9 @@ def edit_table(table_id):
         values=table_values(json_body())
         if active_visit(table.id) and (not values['active'] or values['room_id']!=table.room_id or values['label']!=table.label):
             return error('Сначала закройте счёт перед отключением, переносом или переименованием стола',409)
+        from reservations import table_configuration_conflict
+        conflict=table_configuration_conflict(table,values)
+        if conflict:return error(conflict,409)
         for key,value in values.items():setattr(table,key,value)
         db.session.commit()
     except ValueError as exc:return error(str(exc))
@@ -268,6 +273,8 @@ def open_visit(table_id):
     existing=active_visit(table.id)
     if existing:
         ident=existing.id;db.session.rollback();return jsonify(visit_id=ident)
+    from reservations import protected_now
+    if protected_now(table.id):return error('Стол забронирован. Выполните посадку через раздел бронирований.',409)
     try:
         visit=DiningVisit(table_id=table.id,table_label=table.label,room_name=room.name,opened_by_id=current_staff().id)
         db.session.add(visit);db.session.flush();visit_event(visit,'opened');db.session.commit()

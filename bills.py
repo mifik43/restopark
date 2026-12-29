@@ -145,6 +145,9 @@ def transfer(visit,data):
     target=tables[target_id]
     if not target or not tables[visit.table_id]: raise BillError('Стол отключён или не найден',409)
     if active_visit(target_id): raise BillError('На новом столе уже открыт счёт',409)
+    from reservations import protected_now, transfer_capacity
+    if protected_now(target_id): raise BillError('Новый стол защищён бронированием',409)
+    if not transfer_capacity(visit.id,target): raise BillError('На новом столе недостаточно мест для гостей брони',409)
     room=lock_room(target.room_id)
     if not room: raise BillError('Зал не найден',409)
     detail=dict(from_table_id=visit.table_id,from_table=visit.table_label,from_room=visit.room_name,

@@ -21,6 +21,7 @@ from security import configure_production, production_errors, same_origin_write,
 from urllib.parse import urlsplit
 import click
 from pos import init_pos, guest_order_context, guest_table_context, lock_open_visit
+from reservations import init_reservations
 from kds import init_kds, change_status, resolve_modifiers
 from bills import init_bills, lock_order, integer as financial_integer
 from cash import init_cash, attach_sale, CashError, open_shift_summaries
@@ -1203,6 +1204,7 @@ def waiter_page():
     return render_template('waiter.html')
 
 init_pos(app,place_order)
+init_reservations(app)
 init_kds(app)
 init_bills(app,generate_order_number)
 init_cash(app)

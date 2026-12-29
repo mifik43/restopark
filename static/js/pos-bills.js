@@ -55,7 +55,7 @@ function openBillDialog(kind,order=null,item=null){
     const label=(text,control)=>{const l=node('label',text);l.append(control);fields.append(l);};
     let read;
     if(kind==='transfer'){
-        const targets=tables().filter(t=>t.active&&!t.visit&&t.id!==selected);
+        const targets=tables().filter(t=>t.active&&!t.visit&&!t.reservation&&t.id!==selected);
         if(!targets.length){$('detailError').textContent='Нет свободных активных столов.';return;}
         const target=node('select');targets.forEach(t=>target.append(new Option(t.room_name+' · '+t.label,t.id)));
         label('Новый стол',target);fields.append(node('p','Счёт, заказы и итог сохранятся. Старый QR перестанет действовать. Несохранённые блюда останутся в этом счёте.','small'));
