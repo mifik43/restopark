@@ -54,5 +54,12 @@
         const path=/^\/api\/stock\/documents\/([1-9]\d*)\/(edit|post|void)$/.exec(pending.url);
         return Boolean(path&&Number(path[1])===result.document_id);
     }
-    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt};
+    function productionReceipt(pending,result){
+        if(!validBase(result)||!id(result.card_id))return false;
+        if(pending.url==='/api/production/cards')return result.run_id===undefined&&result.document_id===undefined;
+        const path=/^\/api\/production\/cards\/([1-9]\d*)\/(post|retire)$/.exec(pending.url);
+        if(!path||Number(path[1])!==result.card_id)return false;
+        return path[2]==='post'?id(result.run_id)&&id(result.document_id):result.run_id===undefined&&result.document_id===undefined;
+    }
+    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt};
 })();

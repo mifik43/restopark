@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix='rp-production-browser-') as tmp:
     from models import db,StaffUser
     from stock_models import StockWarehouse,StockProduct,StockBalance,StockDocument
     from cost_models import StockCostLayer
-    from production_models import ProductionRun
+    from production_models import ProductionRun,ProductionCard
     from batch_policy import business_date
     password='synthetic-browser-password'
     with app.app_context():
@@ -27,9 +27,9 @@ with tempfile.TemporaryDirectory(prefix='rp-production-browser-') as tmp:
         flour=StockProduct(sku='FLOUR',sku_key='flour',name='Flour',base_unit='kg',minimum_base=0,active=True)
         dough=StockProduct(sku='DOUGH',sku_key='dough',name='Dough',base_unit='kg',minimum_base=0,active=True)
         db.session.add_all([main,prep,flour,dough]);db.session.flush()
-        db.session.add(StockBalance(warehouse_id=main.id,product_id=flour.id,quantity_base=3000,revision=1))
+        db.session.add(StockBalance(warehouse_id=main.id,product_id=flour.id,quantity_base=6000,revision=1))
         db.session.add(StockCostLayer(warehouse_id=main.id,product_id=flour.id,origin='opening',
-            original_quantity_base=3000,remaining_quantity_base=3000,original_cost_kopecks=100,remaining_cost_kopecks=100))
+            original_quantity_base=6000,remaining_quantity_base=6000,original_cost_kopecks=200,remaining_cost_kopecks=200))
         db.session.commit()
         flour_id,dough_id,main_id,prep_id=flour.id,dough.id,main.id,prep.id
         expires=(business_date()+timedelta(days=2)).isoformat()
@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix='rp-production-browser-') as tmp:
                 page.get_by_role('link',name='Производство').click()
                 expect(page.locator('#productSelect option').filter(has_text='Dough')).to_have_count(1)
                 return page
-            admin=staff('admin',390)
+            admin=staff('admin',int(os.getenv('PRODUCTION_VIEWPORT_WIDTH','390')))
             assert admin.evaluate('document.documentElement.scrollWidth <= innerWidth')
             admin.locator('#productSelect').select_option(str(dough_id))
             expect(admin.locator('#newCard')).to_be_enabled()
@@ -59,7 +59,25 @@ with tempfile.TemporaryDirectory(prefix='rp-production-browser-') as tmp:
             admin.locator('#cardIngredients input').fill('2')
             admin.locator('#instructions').fill('Mix and rest')
             admin.locator('#cardReason').fill('Synthetic production recipe')
+            def block_storage(page):
+                page.evaluate("""() => {window.originalSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restopark-production-pending-v1-'))throw new DOMException('Synthetic quota','QuotaExceededError');return window.originalSetItem.call(this,k,v);};}""")
+            def restore_storage(page):
+                page.evaluate('() => {Storage.prototype.setItem=window.originalSetItem;}')
+            def lost_response(route):
+                response=route.fetch();assert response.status==200
+                route.abort()
+            block_storage(admin)
+            admin.route('**/api/production/cards',lost_response,times=1)
             admin.get_by_role('button',name='Утвердить версию').click()
+            expect(admin.locator('#error')).not_to_be_empty()
+            with app.app_context():assert ProductionCard.query.count()==0,'POST published a recipe despite missing recoverable key'
+            expect(admin.locator('#error')).to_contain_text('Запрос не отправлен')
+            expect(admin.locator('#pending')).to_contain_text('Ключ повтора не сохранён')
+            restore_storage(admin);admin.get_by_role('button',name='Повторить запрос').click();expect(admin.locator('#error')).to_contain_text('Нет связи')
+            with app.app_context():assert ProductionCard.query.count()==1
+            admin.reload();expect(admin.locator('#pending')).to_be_visible()
+            admin.get_by_role('button',name='Повторить запрос').click();expect(admin.locator('#message')).to_contain_text('повтор не создал дубль')
+            expect(admin.locator('#productSelect')).to_have_value(str(dough_id))
             expect(admin.locator('#versions')).to_contain_text('Версия 1 · Действует')
             expect(admin.locator('#runForm')).to_be_visible()
             admin.locator('#source').select_option(str(main_id));admin.locator('#destination').select_option(str(prep_id))
@@ -67,20 +85,32 @@ with tempfile.TemporaryDirectory(prefix='rp-production-browser-') as tmp:
             expect(admin.locator('#actualOutput')).to_have_value('1.5')
             admin.locator('#actualOutput').fill('1.4')
             admin.locator('#expiry').fill(expires);admin.locator('#runReason').fill('Actual weighed yield')
-            # Simulate lost response AFTER the server committed. Reload must retain
-            # the exact UUID/payload, not silently post a duplicate batch.
-            def lost_response(route):
-                response=route.fetch()
-                assert response.status==200
-                route.abort()
-            admin.route('**/api/production/cards/*/post',lost_response,times=1)
+            # Enough input remains for a duplicate run; a lost key could
+            # cause a second batch, not merely an expected stock conflict.
+            def wrong_card_reply(route):
+                response=route.fetch();assert response.status==200
+                data=response.json();data['card_id']+=1000
+                route.fulfill(status=200,json=data)
+            block_storage(admin)
+            admin.route('**/api/production/cards/*/post',wrong_card_reply,times=1)
             admin.get_by_role('button',name='Провести выпуск').click()
-            expect(admin.locator('#pending')).to_be_visible()
-            expect(admin.locator('#error')).to_contain_text('Нет связи')
-            admin.reload()
-            expect(admin.locator('#pending')).to_be_visible()
+            expect(admin.locator('#error')).not_to_be_empty()
+            with app.app_context():
+                assert ProductionRun.query.count()==0,'POST consumed raw material despite missing recoverable key'
+                assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==6000
+            expect(admin.locator('#error')).to_contain_text('Запрос не отправлен')
+            restore_storage(admin);admin.get_by_role('button',name='Повторить запрос').click()
+            expect(admin.locator('#error')).to_contain_text('Ответ операции не подтверждён')
+            with app.app_context():
+                assert ProductionRun.query.count()==1
+                assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==4000
+            expect(admin.locator('#pending')).to_be_visible();admin.reload()
+            admin.route('**/api/production/cards/*/post',lambda route:route.fulfill(status=409,content_type='text/html',body='<html>proxy conflict</html>'),times=1)
+            admin.get_by_role('button',name='Повторить запрос').click()
+            expect(admin.locator('#error')).to_contain_text('409');expect(admin.locator('#pending')).to_be_visible()
             admin.get_by_role('button',name='Повторить запрос').click()
             expect(admin.locator('#message')).to_contain_text('повтор не создал дубль')
+            expect(admin.locator('#productSelect')).to_have_value(str(dough_id))
             expect(admin.locator('#runDetail')).to_contain_text('факт 1.4')
             expect(admin.locator('#runDetail')).to_contain_text('0,66')
             assert admin.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -100,10 +130,10 @@ with tempfile.TemporaryDirectory(prefix='rp-production-browser-') as tmp:
             assert warehouse.evaluate('document.documentElement.scrollWidth <= innerWidth')
             with app.app_context():
                 assert ProductionRun.query.count()==1 and StockDocument.query.filter_by(origin='production').count()==1
-                assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==1000
+                assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==4000
                 assert db.session.get(StockBalance,(prep_id,dough_id)).quantity_base==1400
             assert not errors,errors
             browser.close()
-            print('PASS: production from stock navigation, card approval, mobile, facts, lost response/reload replay, exact cost, lot trace, warehouse read-only.')
+            print('PASS: production browser quota blocks publication and actual batch, lost publication and wrong card acknowledgement exact replay, HTML 409 retains pending, product/card context restored, exact cost, lot trace, warehouse read-only.')
     finally:
         server.shutdown();thread.join()

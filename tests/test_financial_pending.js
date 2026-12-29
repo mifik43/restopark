@@ -8,7 +8,7 @@ const vm=require('node:vm');
 const {test}=require('node:test');
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/js/financial-pending.js'),'utf8'),sandbox);
-const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt}=sandbox.window.FinancialPending;
+const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt}=sandbox.window.FinancialPending;
 const pending={url:'/api/cash/shifts/2/movement',key:'00000000-0000-4000-8000-000000000001',body:{amount:50,revision:0,kind:'deposit',reason:'Synthetic'}};
 test('financial pending write requires exact readback, handles denied access and silent discard',()=>{
     const mem=new Map();
@@ -93,4 +93,21 @@ test('stock receipts confirm the new ID or exact existing document and replay ma
         assert.equal(stockReceipt(op,{document_id:9}),false);
         assert.equal(stockReceipt(op,{document_id:'9',replayed:true}),false);
     }
+});
+
+test('production results identify a new card or exact card and posted run/document',()=>{
+    const publish={url:'/api/production/cards'};
+    assert.equal(productionReceipt(publish,{}),false);
+    assert.equal(productionReceipt(publish,{card_id:3}),false);
+    assert.equal(productionReceipt(publish,{card_id:3,replayed:false}),true);
+    assert.equal(productionReceipt(publish,{card_id:3,run_id:1,document_id:4,replayed:false}),false);
+    const post={url:'/api/production/cards/9/post'};
+    assert.equal(productionReceipt(post,{card_id:8,run_id:2,document_id:4,replayed:true}),false);
+    assert.equal(productionReceipt(post,{card_id:9,document_id:4,replayed:true}),false);
+    assert.equal(productionReceipt(post,{card_id:9,run_id:2,replayed:true}),false);
+    assert.equal(productionReceipt(post,{card_id:9,run_id:2,document_id:4,replayed:true}),true);
+    const retire={url:'/api/production/cards/9/retire'};
+    assert.equal(productionReceipt(retire,{card_id:9,replayed:true}),true);
+    assert.equal(productionReceipt(retire,{card_id:8,replayed:true}),false);
+    assert.equal(productionReceipt(retire,{card_id:9,run_id:2,document_id:4,replayed:true}),false);
 });
