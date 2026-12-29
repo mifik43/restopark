@@ -8,7 +8,7 @@ const vm=require('node:vm');
 const {test}=require('node:test');
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/js/financial-pending.js'),'utf8'),sandbox);
-const {persist,cashReceipt,paymentReceipt,billReceipt}=sandbox.window.FinancialPending;
+const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt}=sandbox.window.FinancialPending;
 const pending={url:'/api/cash/shifts/2/movement',key:'00000000-0000-4000-8000-000000000001',body:{amount:50,revision:0,kind:'deposit',reason:'Synthetic'}};
 test('financial pending write requires exact readback, handles denied access and silent discard',()=>{
     const mem=new Map();
@@ -57,5 +57,25 @@ test('bill receipts confirm exact visit, order and target before clearing a pend
         const op={url:'/api/pos/visits/1/orders/5/'+kind,visitId:1,kind};
         assert.equal(billReceipt(op,{visit_id:1,order_id:5,replayed:true}),true);
         assert.equal(billReceipt(op,{visit_id:1,order_id:5}),false);
+    }
+});
+
+test('purchase receipts validate creation, exact existing order and actual receipt identifiers',()=>{
+    const create={url:'/api/purchases/orders'};
+    assert.equal(purchaseReceipt(create,{}),false);
+    assert.equal(purchaseReceipt(create,{order_id:3}),false);
+    assert.equal(purchaseReceipt(create,{order_id:0,replayed:false}),false);
+    assert.equal(purchaseReceipt(create,{order_id:3,receipt_id:1,document_id:4,replayed:false}),false);
+    assert.equal(purchaseReceipt(create,{order_id:3,replayed:false}),true);
+    const receive={url:'/api/purchases/orders/9/receive'};
+    assert.equal(purchaseReceipt(receive,{order_id:8,receipt_id:2,document_id:4,replayed:true}),false);
+    assert.equal(purchaseReceipt(receive,{order_id:9,document_id:4,replayed:true}),false);
+    assert.equal(purchaseReceipt(receive,{order_id:9,receipt_id:2,replayed:true}),false);
+    assert.equal(purchaseReceipt(receive,{order_id:9,receipt_id:2,document_id:4,replayed:true}),true);
+    for(const action of ['edit','approve','close','cancel']) {
+        const transition={url:'/api/purchases/orders/9/'+action};
+        assert.equal(purchaseReceipt(transition,{order_id:9,replayed:true}),true);
+        assert.equal(purchaseReceipt(transition,{order_id:8,replayed:true}),false);
+        assert.equal(purchaseReceipt(transition,{order_id:9,receipt_id:2,document_id:4,replayed:true}),false);
     }
 });

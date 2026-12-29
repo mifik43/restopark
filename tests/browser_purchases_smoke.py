@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='rp-purchases-browser-') as tmp:
                 page.get_by_role('link',name='Закупки').click()
                 expect(page.locator('#needsRows')).to_contain_text('Flour')
                 return page
-            admin=staff('admin',390)
+            admin=staff('admin',int(os.getenv('PURCHASE_ADMIN_WIDTH','390')))
             assert admin.evaluate('document.documentElement.scrollWidth <= innerWidth')
             expect(admin.locator('#needsRows tr').filter(has_text='Flour')).to_contain_text('2 кг')
             # Main needs 2 kg, Reserve already has 5 kg and needs nothing.
@@ -119,13 +119,33 @@ with tempfile.TemporaryDirectory(prefix='rp-purchases-browser-') as tmp:
             admin.locator('#draftSupplier').select_option(str(vendor_id))
             admin.locator('#draftLines input').nth(1).fill('19.99')
             admin.locator('#draftReason').fill('Replenish minimum')
+            # The exact request must be safely recoverable before any creation.
+            def lost_response(route):
+                r=route.fetch();assert r.status==200,r.text()
+                route.abort()
+            def block_storage(page):
+                page.evaluate("""() => {window.originalSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restopark-purchase-pending-v1-'))throw new DOMException('Synthetic quota','QuotaExceededError');return window.originalSetItem.call(this,k,v);};}""")
+            def restore_storage(page):
+                page.evaluate('() => {Storage.prototype.setItem=window.originalSetItem;}')
+            block_storage(admin)
+            admin.route('**/api/purchases/orders',lost_response,times=1)
             admin.get_by_role('button',name='Сохранить черновик').click()
+            expect(admin.locator('#error')).not_to_be_empty()
+            with app.app_context():assert PurchaseOrder.query.count()==0,'POST created purchase order without recoverable retry key'
+            expect(admin.locator('#error')).to_contain_text('Запрос не отправлен')
+            expect(admin.locator('#pending')).to_contain_text('Ключ повтора не сохранён')
+            restore_storage(admin)
+            admin.get_by_role('button',name='Повторить запрос').click();expect(admin.locator('#error')).to_contain_text('Нет связи')
+            with app.app_context():assert PurchaseOrder.query.count()==1
+            admin.reload();expect(admin.locator('#pending')).to_be_visible()
+            admin.get_by_role('button',name='Повторить запрос').click()
+            expect(admin.locator('#message')).to_contain_text('повтор не создал дубль')
             expect(admin.locator('#detailTitle')).to_contain_text('Черновик')
             admin.get_by_role('button',name='Утвердить заказ').click()
             expect(admin.locator('#detailTitle')).to_contain_text('Утверждён')
             admin.locator('[data-tab=needs]').click()
             expect(admin.locator('#needsRows tr').filter(has_text='Flour')).to_contain_text('2 / 0 кг')
-            warehouse=staff('warehouse',320)
+            warehouse=staff('warehouse',int(os.getenv('PURCHASE_WAREHOUSE_WIDTH','320')))
             expect(warehouse.locator('#newOrder')).to_have_count(0)
             warehouse.locator('[data-tab=orders]').click()
             warehouse.locator('#orderList button').first.click()
@@ -139,14 +159,30 @@ with tempfile.TemporaryDirectory(prefix='rp-purchases-browser-') as tmp:
             warehouse.locator('#receiptLines input').nth(1).fill('4.01')
             warehouse.locator('#receiptLines input').nth(2).fill('LOT-A')
             warehouse.locator('#receiptLines input').nth(4).fill(expires)
-            def lost_response(route):
+            # A different valid order ID and HTML conflict do not prove this
+            # receipt failed; retain the exact idempotency request until replay.
+            def wrong_receipt(route):
                 r=route.fetch();assert r.status==200,r.text()
-                route.abort()
-            warehouse.route('**/api/purchases/orders/*/receive',lost_response,times=1)
+                data=r.json();data['order_id']+=1000
+                route.fulfill(status=200,json=data)
+            block_storage(warehouse)
+            warehouse.route('**/api/purchases/orders/*/receive',wrong_receipt,times=1)
             warehouse.get_by_role('button',name='Провести приёмку').click()
-            expect(warehouse.locator('#error')).to_contain_text('Нет связи')
+            expect(warehouse.locator('#error')).to_contain_text('Запрос не отправлен')
+            with app.app_context():
+                assert PurchaseReceipt.query.count()==0 and StockDocument.query.filter_by(doc_type='receipt').count()==0
+                assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==1000
+            restore_storage(warehouse)
+            warehouse.get_by_role('button',name='Повторить запрос').click()
+            expect(warehouse.locator('#error')).to_contain_text('Ответ операции не подтверждён')
+            with app.app_context():
+                assert PurchaseReceipt.query.count()==1 and StockDocument.query.filter_by(doc_type='receipt').count()==1
+                assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==1750
             warehouse.reload()
             expect(warehouse.locator('#pending')).to_be_visible()
+            warehouse.route('**/api/purchases/orders/*/receive',lambda route:route.fulfill(status=409,content_type='text/html',body='<html>proxy conflict</html>'),times=1)
+            warehouse.get_by_role('button',name='Повторить запрос').click()
+            expect(warehouse.locator('#error')).to_contain_text('409');expect(warehouse.locator('#pending')).to_be_visible()
             warehouse.get_by_role('button',name='Повторить запрос').click()
             expect(warehouse.locator('#message')).to_contain_text('повтор не создал дубль')
             expect(warehouse.locator('#detailTitle')).to_contain_text('Частично принят')
@@ -174,6 +210,6 @@ with tempfile.TemporaryDirectory(prefix='rp-purchases-browser-') as tmp:
                 assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==3000
             assert not errors,errors
             browser.close()
-            print('PASS: real mobile procurement warehouse-bound recommendation after failed read, recommendation to draft/approval, warehouse ACL, partial receipt, lost response/reload idempotency, exact cost, received lots and stock links.')
+            print('PASS: real procurement browser: warehouse context guard, quota blocks draft/receipt writes, lost creation and wrong receipt acknowledgment replay, HTML 409 retains pending, warehouse ACL, exact cost, received lots and stock links.')
     finally:
         server.shutdown();thread.join()

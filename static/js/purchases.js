@@ -5,7 +5,7 @@ const headers={'Content-Type':'application/json','X-CSRFToken':document.querySel
 const keyName='restopark-purchase-pending-v1-'+document.body.dataset.staffId;
 const units={kg:'кг',l:'л',pcs:'шт.',g:'г',ml:'мл'},statuses={draft:'Черновик',approved:'Утверждён',partial:'Частично принят',received:'Получен полностью',closed:'Закрыт с недопоставкой',cancelled:'Отменён'},ops={create:'Создан',edit:'Изменён',approve:'Утверждён',receive:'Принято',close:'Закрыт остаток',cancel:'Отменён'};
 let needsWarehouseId=null,needsGeneration=0,needsState='unconfirmed';
-let catalog={products:[],warehouses:[],suppliers:[],today:''},needs=[],selectedNeeds=new Set(),orders=[],cursor=null,chosen=null,detail=null,editing=null,receiving=false,draftLines=[],receiptLines=[],receiptCursor=null,operationCursor=null,busy=false,pending=null;
+let catalog={products:[],warehouses:[],suppliers:[],today:''},needs=[],selectedNeeds=new Set(),orders=[],cursor=null,chosen=null,detail=null,editing=null,receiving=false,draftLines=[],receiptLines=[],receiptCursor=null,operationCursor=null,busy=false,pending=null,pendingDurable=false;
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;};
 const btn=(text,action,cls)=>{const b=el('button',text,cls);b.type='button';b.onclick=action;return b;};
 const link=(text,url)=>{const a=el('a',text,'link');a.href=url;return a;};
@@ -17,12 +17,25 @@ const label=x=>x.sku+' · '+x.name+(x.active?'':' (неактивен)');
 function uuid(){const b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;const h=Array.from(b,v=>v.toString(16).padStart(2,'0')).join('');return[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');}
 function numeric(value,places=3,zero=false){const s=String(value??'').trim().replace(',','.');if(!new RegExp('^\\d{1,13}(?:\\.\\d{1,'+places+'})?$').test(s)||(!zero&&Number(s)<=0))throw new Error('Проверьте количество и сумму.');return s;}
 function optionalCost(value){return String(value??'').trim()?numeric(value,2,true):null;}
-async function api(url,body,key){const opt={cache:'no-store'};if(body!==undefined){opt.method='POST';opt.headers={...headers,'Idempotency-Key':key};opt.body=JSON.stringify(body);}const r=await fetch(url,opt),data=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(data.error||'Ошибка сервера '+r.status);e.status=r.status;throw e;}return data;}
-try{const p=JSON.parse(sessionStorage.getItem(keyName)||'null');if(p&&/^\/api\/purchases\/orders(?:\/[1-9]\d*\/(edit|approve|receive|close|cancel))?$/.test(p.url)&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.key)&&p.body&&(manager||p.url.endsWith('/receive')))pending=p;}catch(_){}
-function persist(){try{if(pending)sessionStorage.setItem(keyName,JSON.stringify(pending));else sessionStorage.removeItem(keyName);}catch(_){}renderPending();}
-function renderPending(){const n=$('pending');n.hidden=!pending;n.replaceChildren();if(pending)n.append(el('strong','Результат операции ещё не подтверждён.'),el('p','Повторите сохранённый запрос. Новые операции заблокированы до ответа.'),btn('Повторить запрос',()=>run(execute),'primary'));if(manager){$('newOrder').disabled=!!pending;$('newFromNeeds').disabled=!!pending||busy||!needsContextValid()||!selectedNeeds.size;}$('receiveForm').querySelector('button[type=submit]').disabled=!!pending;if(manager)$('orderForm').querySelector('button[type=submit]').disabled=!!pending;document.querySelectorAll('[data-mutation]').forEach(x=>x.disabled=!!pending);}
+async function api(url,body,key){const opt={cache:'no-store'};if(body!==undefined){opt.method='POST';opt.headers={...headers,'Idempotency-Key':key};opt.body=JSON.stringify(body);}const r=await fetch(url,opt),data=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(typeof data?.error==='string'?data.error:'Ошибка сервера '+r.status);e.status=r.status;e.definitive=typeof data?.error==='string';throw e;}return data;}
+try{const p=JSON.parse(sessionStorage.getItem(keyName)||'null');if(p&&/^\/api\/purchases\/orders(?:\/[1-9]\d*\/(edit|approve|receive|close|cancel))?$/.test(p.url)&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.key)&&p.body&&(manager||p.url.endsWith('/receive'))){pending=p;pendingDurable=true;}}catch(_){}
+function persist(){const ok=FinancialPending.persist(()=>window.sessionStorage,keyName,pending);pendingDurable=Boolean(pending&&ok);renderPending();return ok;}
+function renderPending(){
+ const n=$('pending'),blocked=Boolean(pending)||busy;
+ n.hidden=!pending;n.replaceChildren();if(pending){
+    const retry=btn('Повторить запрос',()=>run(execute),'primary');retry.disabled=busy;
+    n.append(el('strong',pendingDurable?'Результат операции ещё не подтверждён.':'Ключ повтора не сохранён.'),el('p',pendingDurable?'Повторите сохранённый запрос. Новые операции заблокированы до ответа.':'Восстановите хранилище браузера. Текущий запрос не отправлен; предыдущая попытка (если была) могла быть проведена. Не обновляйте страницу до сохранения.'),retry);
+ }
+ if(manager){$('newOrder').disabled=blocked;$('newFromNeeds').disabled=blocked||!needsContextValid()||!selectedNeeds.size;$('orderForm').querySelector('button[type=submit]').disabled=blocked;}
+ $('receiveForm').querySelector('button[type=submit]').disabled=blocked;
+ document.querySelectorAll('[data-mutation]').forEach(x=>x.disabled=blocked);
+}
 async function run(action){if(busy)return;busy=true;$('error').textContent='';const controls=[...document.querySelectorAll('button,input,select,textarea')].filter(n=>!n.disabled);controls.forEach(n=>n.disabled=true);try{await action();}catch(e){$('error').textContent=e instanceof TypeError?'Нет связи. Если это операция, повторите сохранённый запрос.':e.message;}finally{controls.forEach(n=>{if(n.isConnected)n.disabled=false;});busy=false;renderPending();}}
-async function execute(){if(!pending)return;const p=pending;let r;try{r=await api(p.url,p.body,p.key);}catch(e){if(e.status>=400&&e.status<500&&![401,403,429].includes(e.status)&&!(e.status===400&&/сессия|csrf/i.test(e.message))){pending=null;persist();}throw e;}pending=null;persist();editing=null;receiving=false;hideForms();$('message').textContent=r.replayed?'Операция уже выполнена; повтор не создал дубль.':'Операция сохранена.';await loadCatalog();await loadOrders(true);await openOrder(r.order_id);if($('needsWarehouse').value)await loadNeeds();}
+async function execute(){if(!pending)return;const p=pending;
+ if(!persist())throw new Error('Запрос не отправлен: не удалось сохранить ключ повтора. Восстановите хранилище браузера и повторите без изменения операции.');
+ let r;try{r=await api(p.url,p.body,p.key);if(!FinancialPending.purchaseReceipt(p,r))throw new Error('Ответ операции не подтверждён. Повторите сохранённый запрос без изменений.');}
+ catch(e){if(e.definitive&&([404,409,413,422].includes(e.status)||(e.status===400&&!/сессия|csrf/i.test(e.message)))){pending=null;persist();}throw e;}
+ pending=null;persist();editing=null;receiving=false;hideForms();$('message').textContent=r.replayed?'Операция уже выполнена; повтор не создал дубль.':'Операция сохранена.';await loadCatalog();await loadOrders(true);await openOrder(r.order_id);if($('needsWarehouse').value)await loadNeeds();}
 function submit(url,body){if(pending||busy)return;pending={url,body,key:uuid()};persist();run(execute);}
 function options(select,items,first,old=select.value,formatter=x=>x.name){select.replaceChildren(new Option(first,''));for(const x of items)select.append(new Option(formatter(x),x.id));if([...select.options].some(o=>o.value===String(old)))select.value=old;}
 function row(values,cls){const tr=el('tr',null,cls);for(const v of values){const td=el('td');if(v instanceof Node)td.append(v);else td.textContent=v??'—';tr.append(td);}return tr;}

@@ -39,5 +39,14 @@
         if(pending.kind!==path[4]||!id(order)||result.order_id!==order)return false;
         return path[4]!=='split'||(id(result.new_order_id)&&result.new_order_id!==order);
     }
-    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt};
+    function purchaseReceipt(pending,result){
+        if(!validBase(result)||!id(result.order_id))return false;
+        // Creation allocates an ID on the server; every subsequent mutation
+        // must acknowledge the exact order already encoded in the request.
+        if(pending.url==='/api/purchases/orders')return result.receipt_id===undefined&&result.document_id===undefined;
+        const path=/^\/api\/purchases\/orders\/([1-9]\d*)\/(edit|approve|receive|close|cancel)$/.exec(pending.url);
+        if(!path||Number(path[1])!==result.order_id)return false;
+        return path[2]==='receive'?id(result.receipt_id)&&id(result.document_id):result.receipt_id===undefined&&result.document_id===undefined;
+    }
+    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt};
 })();
