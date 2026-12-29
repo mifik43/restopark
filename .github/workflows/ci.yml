@@ -122,6 +122,7 @@ jobs:
           node tests/test_tic_tac_toe.js
           node --test tests/test_odd_one_logic.js
           node --test tests/test_kds_connection.js
+          node --test tests/test_pos_drafts.js
       - name: Install Chromium for browser regressions
         run: |
           pip install playwright
@@ -130,6 +131,7 @@ jobs:
         run: |
           python tests/browser_smoke.py
           python tests/browser_pos_smoke.py
+          python tests/browser_pos_drafts_smoke.py
           python tests/browser_reservations_smoke.py
           python tests/browser_kds_smoke.py
           python tests/browser_courses_smoke.py

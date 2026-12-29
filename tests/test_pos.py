@@ -248,3 +248,21 @@ def test_guest_rate_limit_does_not_block_safe_retry_or_pos():
     assert guest_order(guest,g,v,key).json['order_id']==first.json['order_id']
     assert staff_order(admin,a,v).status_code==200
     with app.app_context():assert Order.query.count()==9
+
+
+def test_staff_retry_key_never_rebinds_to_other_account_or_actor():
+    admin,a,_,tables=setup_hall();waiter,w=login('waiter');kitchen,k=login('kitchen')
+    v1=open_table(waiter,w,tables[0]);v2=open_table(waiter,w,tables[1])
+    key=str(uuid.uuid4());cart=[{'id':1,'quantity':2,'course_number':1}]
+    first=staff_order(waiter,w,v1,key,cart=cart)
+    assert first.status_code==200
+    assert staff_order(waiter,w,v2,key,cart=cart).status_code==409
+    assert staff_order(admin,a,v1,key,cart=cart).status_code==409
+    assert staff_order(kitchen,k,v1,key,cart=cart).status_code==403
+    assert staff_order(waiter,w,v1,key,cart=cart).json['order_id']==first.json['order_id']
+    second=staff_order(waiter,w,v2,str(uuid.uuid4()),cart=[{'id':1,'quantity':1}])
+    assert second.status_code==200
+    with app.app_context():
+        assert sorted((o.visit_id,o.total_price) for o in Order.query.all())==sorted([(v1,500),(v2,250)])
+        assert OrderEvent.query.filter_by(event_type='created').count()==2
+        assert Order.query.filter_by(paid=True).count()==0
