@@ -8,7 +8,7 @@ const vm=require('node:vm');
 const {test}=require('node:test');
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/js/financial-pending.js'),'utf8'),sandbox);
-const {persist,cashReceipt,paymentReceipt}=sandbox.window.FinancialPending;
+const {persist,cashReceipt,paymentReceipt,billReceipt}=sandbox.window.FinancialPending;
 const pending={url:'/api/cash/shifts/2/movement',key:'00000000-0000-4000-8000-000000000001',body:{amount:50,revision:0,kind:'deposit',reason:'Synthetic'}};
 test('financial pending write requires exact readback, handles denied access and silent discard',()=>{
     const mem=new Map();
@@ -40,4 +40,22 @@ test('payment and external document receipts must confirm exact order/event and 
     const fiscal={url:'/api/payments/events/2/external-fiscal-document',order:1};
     assert.equal(paymentReceipt(fiscal,{event_id:3,evidence_id:1,status:'external_document_recorded_unverified',replayed:true}),false);
     assert.equal(paymentReceipt(fiscal,{event_id:2,evidence_id:1,status:'external_document_recorded_unverified',replayed:true}),true);
+});
+
+test('bill receipts confirm exact visit, order and target before clearing a pending key',()=>{
+    const transfer={url:'/api/pos/visits/1/transfer',visitId:1,kind:'transfer',body:{target_table_id:2}};
+    assert.equal(billReceipt(transfer,{}),false);
+    assert.equal(billReceipt(transfer,{visit_id:1,table_id:9,replayed:true}),false);
+    assert.equal(billReceipt(transfer,{visit_id:1,table_id:2,replayed:true}),true);
+    const split={url:'/api/pos/visits/1/orders/5/split',visitId:1,kind:'split'};
+    assert.equal(billReceipt(split,{visit_id:2,order_id:5,new_order_id:6,replayed:false}),false);
+    assert.equal(billReceipt(split,{visit_id:1,order_id:9,new_order_id:6,replayed:false}),false);
+    assert.equal(billReceipt(split,{visit_id:1,order_id:5,new_order_id:5,replayed:false}),false);
+    assert.equal(billReceipt(split,{visit_id:1,order_id:5,replayed:false}),false);
+    assert.equal(billReceipt(split,{visit_id:1,order_id:5,new_order_id:6,replayed:false}),true);
+    for(const kind of ['discount','cancel']) {
+        const op={url:'/api/pos/visits/1/orders/5/'+kind,visitId:1,kind};
+        assert.equal(billReceipt(op,{visit_id:1,order_id:5,replayed:true}),true);
+        assert.equal(billReceipt(op,{visit_id:1,order_id:5}),false);
+    }
 });

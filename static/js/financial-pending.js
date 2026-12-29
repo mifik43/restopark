@@ -30,5 +30,14 @@
         const fiscal=/^\/api\/payments\/events\/([1-9]\d*)\/external-fiscal-document$/.exec(pending.url);
         return Boolean(fiscal&&result.event_id===Number(fiscal[1])&&id(result.evidence_id)&&result.status==='external_document_recorded_unverified');
     }
-    window.FinancialPending={persist,cashReceipt,paymentReceipt};
+    function billReceipt(pending,result){
+        if(!validBase(result)||!id(pending.visitId)||result.visit_id!==pending.visitId)return false;
+        const path=/^\/api\/pos\/visits\/([1-9]\d*)\/(transfer|orders\/([1-9]\d*)\/(split|discount|cancel))$/.exec(pending.url);
+        if(!path||Number(path[1])!==pending.visitId)return false;
+        if(path[2]==='transfer')return pending.kind==='transfer'&&id(result.table_id)&&result.table_id===pending.body?.target_table_id;
+        const order=Number(path[3]);
+        if(pending.kind!==path[4]||!id(order)||result.order_id!==order)return false;
+        return path[4]!=='split'||(id(result.new_order_id)&&result.new_order_id!==order);
+    }
+    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt};
 })();

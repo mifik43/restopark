@@ -1,33 +1,38 @@
 'use strict';
 // POS bill operations share the existing authenticated API and visit state.
 const operationStorageKey='restopark-pos-operation-v1-'+document.body.dataset.staffId;
-let pendingOperation=null;
+let pendingOperation=null,pendingOperationDurable=false;
 try {
     const p=JSON.parse(sessionStorage.getItem(operationStorageKey)||'null');
     if(p&&/^\/api\/pos\/visits\/\d+\/(transfer|orders\/\d+\/(split|discount|cancel))$/.test(p.url)&&
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.key)&&
-        Number.isSafeInteger(p.visitId)&&p.body&&typeof p.body.reason==='string')pendingOperation=p;
+        Number.isSafeInteger(p.visitId)&&p.body&&typeof p.body.reason==='string'){pendingOperation=p;pendingOperationDurable=true;}
 } catch (_) {}
 function persistOperation(){
-    try{if(pendingOperation)sessionStorage.setItem(operationStorageKey,JSON.stringify(pendingOperation));else sessionStorage.removeItem(operationStorageKey);}catch(_){}
-    renderPendingOperation();
+    const ok=FinancialPending.persist(()=>window.sessionStorage,operationStorageKey,pendingOperation);
+    pendingOperationDurable=Boolean(pendingOperation&&ok);
+    renderPendingOperation();return ok;
 }
 function renderPendingOperation(){
     const area=$('pendingBillOperation');area.replaceChildren();area.hidden=!pendingOperation;
     if(!pendingOperation)return;
     const label={transfer:'Перенос стола',split:'Разделение заказа',discount:'Скидка',cancel:'Отмена позиции'}[pendingOperation.kind]||'Изменение счёта';
-    area.append(node('strong','Не подтверждено: '+label+' · счёт №'+pendingOperation.visitId),
-        node('p','Повторите точно ту же операцию, чтобы узнать результат без дубля. До подтверждения другие изменения счёта заблокированы.','small'),
+    area.append(node('strong',(pendingOperationDurable?'Не подтверждено: ':'Ключ повтора не сохранён: ')+label+' · счёт №'+pendingOperation.visitId),
+        node('p',pendingOperationDurable?'Повторите точно ту же операцию, чтобы узнать результат без дубля. До подтверждения другие изменения счёта заблокированы.':'Восстановите хранилище браузера. Текущий запрос не отправлен; предыдущая попытка (если была) могла быть учтена. Не обновляйте страницу до сохранения.','small'),
         button('Повторить операцию',()=>run(executeOperation),'primary'));
 }
 async function executeOperation(){
     const op=pendingOperation;if(!op)return;
+    if(!persistOperation())throw new Error('Запрос не отправлен: не удалось сохранить ключ повтора. Восстановите хранилище браузера и повторите без изменения операции.');
     let result;
-    try{result=await api(op.url,op.body,op.key);}
+    try{
+        result=await api(op.url,op.body,op.key);
+        if(!FinancialPending.billReceipt(op,result))throw new Error('Ответ операции не подтверждён. Повторите сохранённый запрос без изменений.');
+    }
     catch(e){
         // A definitive client error did not commit this operation. An ambiguous
         // server/network error retains the exact request for idempotent replay.
-        if([409,422].includes(e.status)||(e.status===400&&!/сессия|csrf/i.test(e.message))){
+        if(e.definitive&&([409,422].includes(e.status)||(e.status===400&&!/сессия|csrf/i.test(e.message)))){
             pendingOperation=null;persistOperation();
             await getHall();await refreshDetail();
             throw new Error(e.message+(e.status===409?' Данные обновлены. Проверьте счёт перед повторной операцией.':''));
