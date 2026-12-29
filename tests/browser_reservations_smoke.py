@@ -42,6 +42,16 @@ with tempfile.TemporaryDirectory(prefix='rp-reservation-browser-') as tmp:
             at=datetime.now(ZoneInfo('Europe/Moscow')).replace(second=0,microsecond=0)
             waiter.locator('#startsAt').fill(at.strftime('%Y-%m-%dT%H:%M'));waiter.locator('#endsAt').fill((at+timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M'))
             waiter.locator('#guestName').fill('BrowserGuest');waiter.locator('#phone').fill('+7 000 000-00-00');waiter.locator('#partySize').fill('3')
+            waiter.get_by_role('button',name='Подобрать столы по времени и числу гостей').click()
+            expect(waiter.locator('.availability-row[data-available=true]')).to_have_count(2)
+            assert waiter.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+            waiter.locator('.availability-row').first.get_by_role('button',name='Выбрать').click()
+            expect(waiter.locator('#tableId')).to_have_value('1')
+            waiter.locator('#partySize').fill('5')
+            expect(waiter.locator('.availability-row')).to_have_count(0)
+            waiter.get_by_role('button',name='Подобрать столы по времени и числу гостей').click()
+            expect(waiter.locator('#availabilityResults')).to_contain_text('Нет активных столов нужной вместимости')
+            waiter.locator('#partySize').fill('3')
             def lost_reply(route):
                 actual=route.fetch();assert actual.status==201
                 route.fulfill(status=503,content_type='application/json',body='{"error":"temporary network failure"}')
@@ -55,6 +65,16 @@ with tempfile.TemporaryDirectory(prefix='rp-reservation-browser-') as tmp:
             assert 'BrowserGuest' not in admin.content() and '000-00-00' not in admin.content()
             admin.locator('.table.reserved').click();expect(admin.locator('#detail')).to_contain_text('Стол защищён бронированием');expect(admin.get_by_role('button',name='Открыть счёт')).to_have_count(0)
             admin.get_by_role('link',name='Перейти к бронированиям для посадки').click();expect(admin.locator('#tableFilter')).to_have_value('1');expect(admin.locator('.booking')).to_have_count(1)
+            admin.locator('#startsAt').fill(at.strftime('%Y-%m-%dT%H:%M'));admin.locator('#endsAt').fill((at+timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M'))
+            admin.get_by_role('button',name='Подобрать столы по времени и числу гостей').click()
+            expect(admin.locator('.availability-row[data-state=reserved]')).to_have_count(1)
+            expect(admin.locator('.availability-row[data-state=available]')).to_have_count(1)
+            expect(admin.locator('.availability-row[data-state=reserved] button')).to_have_count(0)
+            assert 'BrowserGuest' not in admin.locator('#availabilityResults').inner_text()
+            waiter.get_by_role('button',name='Изменить',exact=True).click()
+            waiter.get_by_role('button',name='Подобрать столы по времени и числу гостей').click()
+            expect(waiter.locator('.availability-row[data-available=true]')).to_have_count(2)
+            waiter.get_by_role('button',name='Сбросить',exact=True).click()
             waiter.get_by_role('button',name='Гости прибыли').click();expect(waiter.locator('.booking[data-state=arrived]')).to_have_count(1)
             waiter.get_by_role('button',name='Посадить и открыть счёт').click();expect(waiter.locator('#visitTitle')).to_contain_text('Table 1');expect(waiter.locator('#detail')).to_contain_text('Счёт №')
             expect(waiter.locator('#catalog button')).to_have_count(1);waiter.locator('#catalog button').first.click();waiter.get_by_role('button',name='Отправить на кухню').click();expect(waiter.locator('#detail')).to_contain_text('1 заказов')
@@ -63,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix='rp-reservation-browser-') as tmp:
             assert not errors,errors
             with app.app_context():
                 reservation=TableReservation.query.one();assert reservation.status=='seated' and DiningVisit.query.count()==1 and Order.query.one().visit_id==reservation.visit_id
-            print('PASS: browser booking retry, protected hall, arrival, actual visit handoff, order to KDS, permission/privacy and mobile layout.')
+            print('PASS: browser interval/capacity lookup, own booking edit, booking retry, protected hall, arrival, actual visit handoff, order to KDS, permission/privacy and mobile layout.')
             browser.close()
     finally:
         server.shutdown();thread.join(timeout=3)

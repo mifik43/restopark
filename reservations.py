@@ -105,18 +105,28 @@ def cleaned(data, field, limit, required=False):
     return value or None
 
 
-def values(data, *, validate_time=True):
-    tid, guests = data.get('table_id'), data.get('party_size')
-    if not valid_id(tid) or type(guests) is not int or not 1<=guests<=30:
-        raise BookingError('Укажите стол и количество гостей от 1 до 30.')
+def period(data, *, validate_time=True, at=None):
+    """The same venue-time and party validation for lookup and actual writes."""
+    guests = data.get('party_size')
+    if type(guests) is not int or not 1<=guests<=30:
+        raise BookingError('Укажите количество гостей от 1 до 30.')
     try:
         start, end = parse_local(data.get('starts_at')), parse_local(data.get('ends_at'))
     except ShiftError as exc:
         raise BookingError(str(exc)) from None
     if end-start < timedelta(minutes=15) or end-start > timedelta(hours=8):
         raise BookingError('Бронь должна длиться от 15 минут до 8 часов.')
-    if validate_time and (end <= now_utc() or start < now_utc()-timedelta(minutes=15) or start > now_utc()+timedelta(days=180)):
+    at = at or now_utc()
+    if validate_time and (end <= at or start < at-timedelta(minutes=15) or start > at+timedelta(days=180)):
         raise BookingError('Укажите время не более чем на 180 дней вперёд; прошлые брони создать нельзя.')
+    return guests,start,end
+
+
+def values(data, *, validate_time=True):
+    tid = data.get('table_id')
+    if not valid_id(tid):
+        raise BookingError('Выберите стол.')
+    guests,start,end = period(data,validate_time=validate_time)
     name = cleaned(data,'guest_name',80,True)
     phone = cleaned(data,'phone',32)
     if phone and (not re.fullmatch(r'[+0-9() .-]{5,32}',phone,flags=re.ASCII) or not 5<=sum(c.isdigit() for c in phone)<=20):
@@ -141,14 +151,14 @@ def audit(reservation, action):
         ends_at=reservation.ends_at,party_size=reservation.party_size))
 
 
-def projection(r, *, occupied=False, at=None):
+def projection(r, *, occupied=False, earlier_hold=False, at=None):
     at = at or now_utc()
     visit = r.visit
     return dict(id=r.id,table_id=r.table_id,table=r.table.label,room=r.table.room.name,
         starts_at=local_input(r.starts_at),ends_at=local_input(r.ends_at),party_size=r.party_size,
         guest_name=r.guest_name,phone=r.phone,note=r.note,status='completed' if visit and visit.closed_at else r.status,
-        revision=r.revision,visit_id=r.visit_id,occupied=occupied,
-        can_seat=(r.status in PENDING and r.starts_at-EARLY<=at<r.ends_at and not occupied and r.table.active),
+        revision=r.revision,visit_id=r.visit_id,occupied=occupied,earlier_hold=earlier_hold,
+        can_seat=(r.status in PENDING and r.starts_at-EARLY<=at<r.ends_at and not occupied and not earlier_hold and r.table.active),
         can_no_show=(r.status=='booked' and at>=r.starts_at+EARLY))
 
 
@@ -211,11 +221,82 @@ def list_reservations():
     occupied=set(db.session.scalars(db.select(DiningVisit.table_id).where(DiningVisit.closed_at.is_(None),
         DiningVisit.table_id.in_([r.table_id for r in rows]+[t.id for t in all_tables]))))
     at=now_utc()
+    # Early seating must not displace a preceding still-protected reservation.
+    # Mirror the final seat check so adjacent appointments do not display a
+    # misleading enabled button. No guest identity is exposed by hall_holds.
+    current_holds=hall_holds(list({r.table_id for r in rows}))
     return jsonify(day=day.isoformat(),local_now=local_input(at),timezone=current_app.config['RESTAURANT_TIMEZONE'],
-        reservations=[projection(r,occupied=r.table_id in occupied,at=at) for r in rows[:PAGE_SIZE]],
+        reservations=[projection(r,occupied=r.table_id in occupied,
+            earlier_hold=(r.table_id in current_holds and current_holds[r.table_id]['starts_at']<iso_utc(r.starts_at)),
+            at=at) for r in rows[:PAGE_SIZE]],
         page=page_num,more=len(rows)>PAGE_SIZE,table_limit=len(all_tables)>1000,
         tables=[dict(id=t.id,room=t.room.name,label=t.label,seats=t.seats,occupied=t.id in occupied) for t in all_tables[:1000]])
 
+
+
+def query_int(name, minimum=1, maximum=2147483647):
+    value=request.args.get(name,'')
+    if not value.isascii() or not value.isdigit() or len(value)>10 or not minimum<=int(value)<=maximum:
+        raise BookingError('Некорректные параметры подбора.')
+    return int(value)
+
+
+@bp.get('/api/pos/reservations/availability')
+@staff_required(*POS_ROLES)
+def availability():
+    """Advisory bounded snapshot only; no lock, guest data, or table mutation.
+
+    Reuse the exact half-open overlap and occupied-near-now rules of ensure_slot.
+    Existing reservations may exclude only themselves, with their current revision.
+    The actual write still takes stable table locks and repeats all checks.
+    """
+    try:
+        at=now_utc()
+        query=dict(starts_at=request.args.get('starts_at'),ends_at=request.args.get('ends_at'),
+                   party_size=query_int('party_size',maximum=30))
+        guests,start,end=period(query,validate_time=False,at=at)
+        own=None
+        if 'reservation_id' in request.args or 'revision' in request.args:
+            own=get_reservation(query_int('reservation_id'))
+            if own.status not in PENDING:
+                raise BookingError('Бронь уже изменилась или закрыта.',409)
+            check_revision(own,dict(revision=query_int('revision',minimum=0)))
+        if not own or start!=own.starts_at:
+            period(query,at=at)
+        elif end<=at:
+            raise BookingError('Бронь завершилась. Укажите новый интервал.',409)
+        # Match the configured table limit of the booking page and never query
+        # an unbounded IN list. Most restaurants have far fewer than 1000 tables.
+        tables=(DiningTable.query.options(joinedload(DiningTable.room))
+            .filter(DiningTable.active.is_(True),DiningTable.seats>=guests)
+            .order_by(DiningTable.seats,DiningTable.room_id,DiningTable.label_key,DiningTable.id).limit(1001).all())
+        truncated=len(tables)>1000;tables=tables[:1000]
+        ids=[t.id for t in tables]
+        conflicts=set()
+        occupied=set()
+        if ids:
+            q=hold_query().with_entities(TableReservation.table_id).filter(
+                TableReservation.table_id.in_(ids),TableReservation.starts_at<end,TableReservation.ends_at>start)
+            if own:
+                q=q.filter(TableReservation.id!=own.id)
+            conflicts={row[0] for row in q.distinct().all()}
+            occupied=set(db.session.scalars(db.select(DiningVisit.table_id).where(
+                DiningVisit.table_id.in_(ids),DiningVisit.closed_at.is_(None))))
+        rows=[]
+        for t in tables:
+            same_slot=bool(own and t.id==own.table_id and start==own.starts_at and end==own.ends_at)
+            busy=t.id in occupied
+            state=('reserved' if t.id in conflicts else
+                   'occupied' if busy and start<=at+EARLY and not same_slot else
+                   'occupied_future' if busy and start>at+EARLY else
+                   'current_slot' if busy and same_slot else 'available')
+            rows.append(dict(id=t.id,room=t.room.name,label=t.label,seats=t.seats,
+                state=state,selectable=state not in ('reserved','occupied')))
+        rows.sort(key=lambda t:(not t['selectable'],t['state']=='occupied_future',t['seats'],t['room'],t['label'],t['id']))
+        return jsonify(tables=rows,more=truncated,checked_at=local_input(at),
+                       available_count=sum(row['selectable'] for row in rows))
+    except BookingError as exc:
+        return error(str(exc),exc.status)
 
 def create_replay(key,digest):
     previous=TableReservation.query.filter_by(request_key=key).one_or_none()
