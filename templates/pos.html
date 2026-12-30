@@ -14,6 +14,10 @@
   body:not(.kiosk-pos) .form-grid label{min-width:0}
   body:not(.kiosk-pos) main :is(button,input,select),body:not(.kiosk-pos) .bill-dialog :is(button,input,select,textarea){min-width:0;max-width:100%}
   body:not(.kiosk-pos) main button,body:not(.kiosk-pos) .bill-dialog button{white-space:normal;overflow-wrap:anywhere;touch-action:manipulation}
+  /* A native select can keep its intrinsic option width inside a wrapping
+     flex row, despite max-width. Give the cash-shift control a definite
+     width so longer system fonts or register names cannot widen the page. */
+  #paymentShift{width:100%;flex:0 1 100%;min-width:0;max-width:100%}
   body:not(.kiosk-pos) .room-config-form{display:grid;gap:8px}
 }
 @media (max-width:600px){

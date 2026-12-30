@@ -232,8 +232,29 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
                 b_order=Order.query.filter_by(visit_id=v2).one().id
                 assert Order.query.count()==2 and OrderEvent.query.filter_by(event_type='created').count()==2 and Order.query.filter_by(paid=True).count()==0
             expect(cashier.locator('#detail a[href^="/payments?order_id="]')).to_have_attribute('href','/payments?order_id='+str(b_order))
+            def check_cashier_width(page):
+                expect(page.locator('#detail a[href^="/payments?order_id="]')).to_have_attribute('href','/payments?order_id='+str(b_order));check_pos_width(page)
+                if width<=600:
+                    # Native select intrinsic width differs with font/browser.
+                    # This actual unpaid bill must fit even with a wider font;
+                    # preserve the full option, label and accessible payment link.
+                    page.add_style_tag(content='body{font-family:DejaVu Sans,sans-serif}')
+                    check_pos_width(page)
+                    shift=page.get_by_label('Кассовая смена',exact=True)
+                    expect(shift).to_be_visible();expect(shift).to_be_enabled()
+                    expect(shift.locator('option[value=""]')).to_have_text('Выберите открытую смену')
+                    assert shift.evaluate("""e=>{
+                        const r=e.getBoundingClientRect(),p=e.parentElement.getBoundingClientRect();
+                        return r.left>=p.left && r.right<=p.right+1 && r.height>=44 && e.tabIndex===0;
+                    }""")
+                    expect(page.locator('#detail a[href^="/payments?order_id="]')).to_have_attribute('href','/payments?order_id='+str(b_order))
             cashier.goto(base+'/pos?visit_id='+str(v2));expect(cashier.locator('#detail')).to_contain_text('Счёт №'+str(v2))
-            expect(cashier.locator('#detail a[href^="/payments?order_id="]')).to_have_attribute('href','/payments?order_id='+str(b_order));check_pos_width(cashier);cashier.close()
+            # Kiosk mode stays in the session across working-section links.
+            expect(cashier.locator('body')).to_have_class('kiosk-pos');check_cashier_width(cashier);cashier.close()
+            # A separate staff session really uses ordinary POS styling.
+            ordinary=staff('cashier',width);ordinary.goto(base+'/pos?visit_id='+str(v2));expect(ordinary.locator('#detail')).to_contain_text('Счёт №'+str(v2))
+            assert not ordinary.locator('body').evaluate("e=>e.classList.contains('kiosk-pos')")
+            check_cashier_width(ordinary);ordinary.close()
             print('PASS: kiosk manual table and refresh context failures retain independent draft, no old bill/payment actions or extra orders.')
             # Physical transfer is not a new account. Draft follows its visit.
             add(waiter,'Synthetic Soup');waiter.get_by_role('button',name='Перенести счёт').click()
