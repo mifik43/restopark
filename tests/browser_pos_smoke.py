@@ -46,7 +46,13 @@ with tempfile.TemporaryDirectory(prefix='rp-pos-browser-') as tmp:
             assert not waiter.evaluate("token => JSON.stringify(localStorage).includes(token) || JSON.stringify(sessionStorage).includes(token)",urlsplit(url).fragment)
             guest=new_page(390);guest.goto(base+'/menu');guest.locator('.add-to-cart').first.click();expect(guest.locator('#toast')).to_contain_text('QR-код')
             guest.goto(url);expect(guest).to_have_url(base+'/menu');expect(guest.locator('body')).to_contain_text('Ваш стол: Table 1');assert '#' not in guest.url
-            guest.locator('.add-to-cart').first.click();guest.locator('#cartIcon').click();guest.route('**/api/order/create',drop_reply,times=1);guest.locator('#checkoutBtn').click();expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');guest.reload();guest.locator('#cartIcon').click();guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');guest.locator('#checkoutBtn').click()
+            guest.locator('.add-to-cart').first.click();guest.locator('#cartIcon').click()
+            guest_keys=[];guest.on('request',lambda r:guest_keys.append(r.headers.get('idempotency-key')) if r.method=='POST' and r.url.endswith('/api/order/create') else None)
+            guest.route('**/api/order/create',lambda route:route.fulfill(status=200,json={'order_id':987,'order_number':'FAKE','total_price':250,'request_key':'00000000-0000-4000-8000-000000000000','visit_id':987,'replayed':False}),times=1)
+            with guest.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/api/order/create')):guest.locator('#checkoutBtn').click()
+            expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');expect(guest.locator('#checkoutBtn')).to_be_enabled();expect(guest.locator('.cart-item')).to_have_count(1)
+            with app.app_context():assert Order.query.count()==0
+            guest.route('**/api/order/create',drop_reply,times=1);guest.locator('#checkoutBtn').click();expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');guest.reload();guest.locator('#cartIcon').click();guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');assert len(guest_keys)==3 and guest_keys[0]==guest_keys[1]==guest_keys[2] and guest_keys[0];guest.locator('#checkoutBtn').click()
             guest.locator('#callWaiterBtn').click();guest.locator('#sendHelpBtn').click();expect(guest.locator('#toast')).to_contain_text('Запрос отправлен')
             waiter.locator('#refresh').click();expect(waiter.locator('#detail')).to_contain_text('Гость вызвал официанта');waiter.get_by_role('button',name='Принять вызов').click()
             # POS's own ambiguous network reply survives a full reload too.

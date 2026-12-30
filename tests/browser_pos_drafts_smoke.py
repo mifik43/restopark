@@ -118,13 +118,33 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
             expect(waiter.locator('#basket')).to_contain_text('Synthetic Soup')
             # First request commits but response is lost. Both local drafts and
             # their distinct visit bindings survive switching and reload.
+            # A successful HTTP status without a matching order receipt must not erase the order.
+            sent_keys=[]
+            waiter.on('request',lambda r:sent_keys.append(r.headers.get('idempotency-key')) if r.method=='POST' and r.url.endswith('/orders') else None)
+            waiter.route('**/api/pos/visits/*/orders',lambda route:route.fulfill(status=200,content_type='application/json',body='{}'),times=1)
+            with waiter.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/orders')):waiter.locator('#send').click()
+            expect(waiter.locator('#send')).to_have_text('Повторить отправку');expect(waiter.locator('#send')).to_be_enabled();expect(waiter.locator('#basket')).to_contain_text('Synthetic Soup')
+            with app.app_context():assert Order.query.count()==0
+            # Real checkout commits, but a different request's receipt is returned.
+            def wrong_receipt(route):
+                actual=route.fetch();assert actual.status==200
+                data=actual.json();data['request_key']='00000000-0000-4000-8000-000000000000';data['visit_id']=v2
+                route.fulfill(status=200,json=data)
+            waiter.route('**/api/pos/visits/*/orders',wrong_receipt,times=1)
+            with waiter.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/orders')):waiter.locator('#send').click()
+            expect(waiter.locator('#send')).to_have_text('Повторить отправку');expect(waiter.locator('#send')).to_be_enabled()
+            assert len(sent_keys)==2 and sent_keys[0]==sent_keys[1] and sent_keys[0]
+            with app.app_context():assert Order.query.count()==1
+            # A replay can also lose its response; keep the exact original key.
             waiter.route('**/api/pos/visits/*/orders',drop_reply,times=1)
-            waiter.locator('#send').click();expect(waiter.locator('#send')).to_have_text('Повторить отправку')
+            with waiter.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/orders')):waiter.locator('#send').click()
+            expect(waiter.locator('#send')).to_have_text('Повторить отправку');expect(waiter.locator('#send')).to_be_enabled();assert sent_keys[0]==sent_keys[2]
             expect(waiter.locator('.table').filter(has_text='Table 1').locator('.draft-indicator')).to_contain_text('не подтверждена')
             table(waiter,2);expect(waiter.locator('#basket')).to_contain_text('Synthetic Salad')
             waiter.reload();expect(waiter.locator('#visitTitle')).to_contain_text('Table 2');expect(waiter.locator('#basket')).to_contain_text('Synthetic Salad')
             waiter.locator('#send').click();expect(waiter.locator('#detail')).to_contain_text('1 заказов')
             table(waiter,1);expect(waiter.locator('#send')).to_have_text('Повторить отправку');waiter.locator('#send').click();expect(waiter.locator('#detail')).to_contain_text('1 заказов')
+            assert len(sent_keys)==5 and sent_keys[0]==sent_keys[1]==sent_keys[2]==sent_keys[4] and sent_keys[3]!=sent_keys[0]
             with app.app_context():
                 assert Order.query.count()==2
                 assert sorted((o.visit_id,o.total_price) for o in Order.query.all())==sorted([(v1,500),(v2,150)])

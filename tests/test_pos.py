@@ -129,7 +129,8 @@ def test_qr_binding_no_unassigned_guests_and_stale_tabs():
     assert guest_order(guest,g).status_code==409 # explicit visit assertion needed
     assert guest_order(guest,g,v2).status_code==409
     key=str(uuid.uuid4());r=guest_order(guest,g,v1,key,visit_id=v2,source='staff');assert r.status_code==200
-    oid=r.json['order_id'];assert guest_order(guest,g,v1,key).json['order_id']==oid
+    oid=r.json['order_id'];assert r.json['request_key']==key and r.json['visit_id']==v1 and r.json['total_price']==500 and not r.json['replayed']
+    replay=guest_order(guest,g,v1,key);assert replay.json['order_id']==oid and replay.json['request_key']==key and replay.json['visit_id']==v1 and replay.json['total_price']==500 and replay.json['replayed']
     with app.app_context():
         order=db.session.get(Order,oid);assert order.visit_id==v1 and order.source=='guest' and order.total_price==500
         assert order.table_label=='Стол 1' and order.room_name=='Основной зал'
@@ -163,7 +164,8 @@ def test_pos_and_guest_one_bill_payment_serve_close():
     admin,a,_,tables=setup_hall();waiter,w=login('waiter');kitchen,k=login('kitchen');cashier,c=login('cashier')
     v=open_table(waiter,w,tables[0]);q=issue(waiter,w,v);guest=app.test_client();g=join(guest,q)
     key=str(uuid.uuid4());s=staff_order(waiter,w,v,key);assert s.status_code==200
-    assert staff_order(waiter,w,v,key).json['order_id']==s.json['order_id']
+    assert s.json['request_key']==key and s.json['visit_id']==v and s.json['total_price']==250 and not s.json['replayed']
+    replay=staff_order(waiter,w,v,key);assert replay.json['order_id']==s.json['order_id'] and replay.json['request_key']==key and replay.json['visit_id']==v and replay.json['total_price']==250 and replay.json['replayed']
     assert staff_order(waiter,w,v,key,cart=[{'id':1,'quantity':2}]).status_code==409
     assert staff_order(kitchen,k,v).status_code==403
     p=guest_order(guest,g,v);assert p.status_code==200

@@ -52,3 +52,16 @@ test('interrupted legacy cleanup cannot resurrect already removed migrated draft
     const b=create(store,'1');assert.equal(b.get(7).key,key);assert.equal(store.getItem('restopark-pos-draft-v1-1'),null);
     assert.equal(b.clear(),true);assert.equal(create(store,'1').list().length,0);
 });
+
+test('order receipt binds the frozen UUID, exact visit, original total, order identity and replay marker',()=>{
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/js/order-receipt.js'),'utf8'),sandbox);
+    const matches=sandbox.window.OrderReceipt.matches, pending={key,visitId:7,expectedTotal:500};
+    const valid={request_key:key,visit_id:7,total_price:500,order_id:3,order_number:'SYNTH',replayed:false};
+    assert.equal(matches(valid,pending),true);
+    assert.equal(matches({...valid,replayed:true},pending),true);
+    for(const invalid of [{},{...valid,request_key:'22222222-2222-4222-8222-222222222222'}, {...valid,visit_id:8},{...valid,visit_id:null},
+        {...valid,total_price:501},{...valid,total_price:'500'},{...valid,order_id:0},{...valid,order_id:'3'},{...valid,order_number:''},{...valid,replayed:null}])assert.equal(matches(invalid,pending),false);
+    assert.equal(matches({...valid,visit_id:null},{...pending,visitId:null}),true);
+    assert.equal(matches({...valid,total_price:0},{...pending,expectedTotal:0}),true);
+    assert.equal(matches({...valid,request_key:undefined},{...pending,key:undefined}),false);
+});

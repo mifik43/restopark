@@ -168,8 +168,8 @@ def test_invalid_json_and_key():
 
 def test_price_idempotency_scope_and_snapshot():
     c=app.test_client();t=token(c);key=str(uuid.uuid4())
-    first=create(c,t,key=key);assert first.status_code==200 and first.json['total_price']==500
-    second=create(c,t,key=key);assert second.status_code==200 and second.json['order_id']==first.json['order_id'] and second.json['replayed']
+    first=create(c,t,key=key);assert first.status_code==200 and first.json['total_price']==500 and first.json['request_key']==key and first.json['visit_id'] is None
+    second=create(c,t,key=key);assert second.status_code==200 and second.json['order_id']==first.json['order_id'] and second.json['replayed'] and second.json['request_key']==key and second.json['visit_id'] is None and second.json['total_price']==500
     assert create(c,t,key=key,cart=[{'id':1,'quantity':1}]).status_code==409
     assert create(key=key).status_code==409
     with app.app_context():

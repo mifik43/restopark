@@ -428,8 +428,11 @@ def parse_order(data, *, allow_courses=False):
 
 
 def order_response(order, replayed=False):
+    # A successful checkout/replay acknowledges exactly the caller's stored
+    # request and its visit, not just an arbitrary order number and amount.
     return jsonify(order_number=order.order_number, order_id=order.id,
-                   total_price=order.original_total, replayed=replayed)
+                   total_price=order.original_total, replayed=replayed,
+                   request_key=order.request_key, visit_id=order.visit_id)
 
 
 def existing_order(key, scope, digest):

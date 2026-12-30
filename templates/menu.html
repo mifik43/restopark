@@ -313,6 +313,7 @@
     <div class="toast" id="toast"></div>
 
     <script src="{{ url_for('static', filename='js/modifier-picker.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/order-receipt.js') }}"></script>
     <script nonce="{{ csp_nonce }}">
         // --- Тема ---
         function toggleTheme() {
@@ -633,7 +634,8 @@
                     return;
                 }
                 const data = await response.json();
-                if (data.order_id == null || data.order_number == null || data.total_price == null) throw new Error('Некорректный ответ');
+                const expectedTotal=cart.reduce((sum,item)=>sum+item.price*item.quantity,0);
+                if (!OrderReceipt.matches(data,{key:pendingKey,visitId:tableContext?Number(visitScope):null,expectedTotal})) throw new Error('Некорректное подтверждение заказа');
                 lastOrder = data;
                 cart = []; pendingKey = null;
                 saveCart(); persistKey(); updateCartCount();
