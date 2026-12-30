@@ -5,6 +5,7 @@ const headers={'Content-Type':'application/json','X-CSRFToken':document.querySel
 const keyName='restopark-purchase-pending-v1-'+document.body.dataset.staffId;
 const units={kg:'кг',l:'л',pcs:'шт.',g:'г',ml:'мл'},statuses={draft:'Черновик',approved:'Утверждён',partial:'Частично принят',received:'Получен полностью',closed:'Закрыт с недопоставкой',cancelled:'Отменён'},ops={create:'Создан',edit:'Изменён',approve:'Утверждён',receive:'Принято',close:'Закрыт остаток',cancel:'Отменён'};
 let needsWarehouseId=null,needsGeneration=0,needsState='unconfirmed';
+let forecastOrigin=null; // Only the unsaved draft created from a verified forecast.
 let catalog={products:[],warehouses:[],suppliers:[],today:''},needs=[],selectedNeeds=new Set(),orders=[],cursor=null,chosen=null,detail=null,editing=null,receiving=false,draftLines=[],receiptLines=[],receiptCursor=null,operationCursor=null,busy=false,pending=null,pendingDurable=false;
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;};
 const btn=(text,action,cls)=>{const b=el('button',text,cls);b.type='button';b.onclick=action;return b;};
@@ -40,7 +41,26 @@ function submit(url,body){if(pending||busy)return;pending={url,body,key:uuid()};
 function options(select,items,first,old=select.value,formatter=x=>x.name){select.replaceChildren(new Option(first,''));for(const x of items)select.append(new Option(formatter(x),x.id));if([...select.options].some(o=>o.value===String(old)))select.value=old;}
 function row(values,cls){const tr=el('tr',null,cls);for(const v of values){const td=el('td');if(v instanceof Node)td.append(v);else td.textContent=v??'—';tr.append(td);}return tr;}
 function showTab(name){document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===name)));['needs','orders'].forEach(x=>$('tab-'+x).hidden=x!==name);}
-function hideForms(){if(manager)$('orderForm').hidden=true;$('receiveForm').hidden=true;}
+function leaveForecast(nextWarehouse){
+ if(!forecastOrigin)return;
+ forecastOrigin=null;
+ // A deliberate switch/cancel/save leaves the forecast link so reload cannot
+ // resurrect its old quantities. No server draft is written by this action.
+ const url=new URL(location.href);
+ for(const name of ['forecast_history','forecast_horizon','forecast_product'])url.searchParams.delete(name);
+ if(nextWarehouse!==undefined){if(nextWarehouse)url.searchParams.set('warehouse_id',nextWarehouse);else url.searchParams.delete('warehouse_id');}
+ window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);
+}
+function changeForecastWarehouse(){
+ const wh=$('draftWarehouse').value,origin=forecastOrigin;
+ if(!origin||wh===origin.warehouse)return;
+ if(!confirm('Расчёт сделан для склада «'+origin.name+'». При смене склада количества и суммы будут очищены, список товаров сохранится. Продолжить?')){$('draftWarehouse').value=origin.warehouse;return;}
+ draftLines=draftLines.map(l=>({...l,quantity:'',cost:''}));
+ if($('draftReason').value===origin.reason)$('draftReason').value='';
+ leaveForecast(wh);renderDraft();
+ $('message').textContent='Склад изменён. Количества и суммы очищены; список товаров сохранён. Укажите количества для нового склада.';
+}
+function hideForms(){if(manager)$('orderForm').hidden=true;$('receiveForm').hidden=true;leaveForecast();}
 async function loadCatalog(){catalog=await api('/api/purchases/catalog');const warehouses=catalog.warehouses.filter(x=>x.active);const old=$('needsWarehouse').value;options($('needsWarehouse'),warehouses,'Выберите склад',old);if(!$('needsWarehouse').value&&warehouses.length)$('needsWarehouse').value=warehouses[0].id;if($('needsWarehouse').value!==old)invalidateNeeds();options($('orderWarehouse'),catalog.warehouses,'Все склады');if(manager){options($('draftWarehouse'),warehouses,'Выберите склад');options($('draftSupplier'),catalog.suppliers.filter(x=>x.active),'Выберите поставщика');$('draftDue').min=catalog.today;}}
 function needsContextValid(){
  const wh=$('needsWarehouse').value;
@@ -123,7 +143,7 @@ function startReceipt(){if(pending)return;if((editing||receiving)&&!confirm('З�
 function renderReceipt(){const root=$('receiptLines'),o=detail.order;root.replaceChildren();receiptLines.forEach((v,i)=>{const box=el('div',null,'receipt-line'),select=el('select');select.required=true;const available=o.lines.filter(l=>Number(l.remaining)>0).map(l=>({...l,id:l.product_id,name:l.sku+' · '+l.name+' · осталось '+l.remaining+' '+units[l.unit]}));options(select,available,'Выберите товар',v.product_id);select.onchange=()=>{const l=o.lines.find(l=>l.product_id===Number(select.value));Object.assign(v,blank(),{product_id:l?.product_id||null,unit:l?.unit||''});renderReceipt();};const p=product(v.product_id);const unit=el('select');unit.required=true;for(const u of p?.units||[])unit.append(new Option(u.label,u.code));unit.value=v.unit;unit.onchange=()=>v.unit=unit.value;const f=field('Товар',select);f.className='wide';const qty=input('Фактическое количество',v.quantity,x=>v.quantity=x),cost=input('Фактическая сумма ₽ (необязательно)',v.cost,x=>v.cost=x);qty.querySelector('input').inputMode='decimal';cost.querySelector('input').inputMode='decimal';const made=input('Произведено',v.made,x=>v.made=x,'date');made.querySelector('input').max=catalog.today;box.append(f,field('Единица',unit),qty,cost,input('Номер партии'+(p?.expiry_required?' *':''),v.batch,x=>v.batch=x),made,input('Годен до'+(p?.expiry_required?' *':''),v.expiry,x=>v.expiry=x,'date'),btn('Удалить строку',()=>{receiptLines.splice(i,1);renderReceipt();},'danger'));root.append(box);});}
 $('needsWarehouse').onchange=()=>{invalidateNeeds();run(loadNeeds);};$('refreshNeeds').onclick=()=>run(loadNeeds);$('onlyNeed').onchange=renderNeeds;$('statusFilter').onchange=()=>run(()=>loadOrders(true));$('orderWarehouse').onchange=()=>run(()=>loadOrders(true));$('refreshOrders').onclick=()=>run(()=>loadOrders(true));$('moreOrders').onclick=()=>run(()=>loadOrders(false));
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
-if(manager){$('newOrder').onclick=()=>startDraft();$('newFromNeeds').onclick=()=>startDraft(null,true);$('cancelDraft').onclick=()=>{editing=null;$('orderForm').hidden=true;};$('addDraftLine').onclick=()=>{if(draftLines.length<100){draftLines.push({product_id:null,quantity:'',cost:''});renderDraft();}};$('orderForm').onsubmit=e=>{e.preventDefault();try{if(!editing)return;const data={warehouse_id:Number($('draftWarehouse').value),supplier_id:Number($('draftSupplier').value),due_on:$('draftDue').value,reason:$('draftReason').value,lines:draftLines.map(l=>({product_id:l.product_id,quantity:numeric(l.quantity),planned_cost:optionalCost(l.cost)}))};if(editing.id)data.revision=editing.revision;submit('/api/purchases/orders'+(editing.id?'/'+editing.id+'/edit':''),data);}catch(e){$('error').textContent=e.message;}};}
+if(manager){$('newOrder').onclick=()=>startDraft();$('newFromNeeds').onclick=()=>startDraft(null,true);$('cancelDraft').onclick=()=>{editing=null;$('orderForm').hidden=true;leaveForecast();};$('draftWarehouse').onchange=changeForecastWarehouse;$('addDraftLine').onclick=()=>{if(draftLines.length<100){draftLines.push({product_id:null,quantity:'',cost:''});renderDraft();}};$('orderForm').onsubmit=e=>{e.preventDefault();try{if(!editing)return;if(forecastOrigin&&$('draftWarehouse').value!==forecastOrigin.warehouse)throw new Error('Склад черновика не соответствует прогнозу. Выберите склад заново.');const data={warehouse_id:Number($('draftWarehouse').value),supplier_id:Number($('draftSupplier').value),due_on:$('draftDue').value,reason:$('draftReason').value,lines:draftLines.map(l=>({product_id:l.product_id,quantity:numeric(l.quantity),planned_cost:optionalCost(l.cost)}))};if(editing.id)data.revision=editing.revision;submit('/api/purchases/orders'+(editing.id?'/'+editing.id+'/edit':''),data);}catch(e){$('error').textContent=e.message;}};}
 $('cancelReceive').onclick=()=>{receiving=false;$('receiveForm').hidden=true;};$('addReceiptLine').onclick=()=>{if(receiptLines.length<100){receiptLines.push(blank());renderReceipt();}};$('fillRemaining').onclick=()=>{if(receiptLines.some(x=>x.product_id||x.quantity)&&!confirm('Заменить введённые строки остатками заказа?'))return;receiptLines=detail.order.lines.filter(l=>Number(l.remaining)>0).map(l=>({...blank(),product_id:l.product_id,unit:l.unit,quantity:l.remaining}));renderReceipt();};
 $('receiveForm').onsubmit=e=>{e.preventDefault();try{if(!receiving)return;const o=detail.order,data={revision:o.revision,reference:$('invoice').value,reason:$('receiptReason').value,lines:receiptLines.map(l=>({product_id:l.product_id,unit:l.unit,quantity:numeric(l.quantity),receipt_cost:optionalCost(l.cost),batch_code:l.batch,manufactured_on:l.made,expires_on:l.expiry}))};if(confirm('Провести фактическую поставку? Остатки увеличатся, документ станет неизменяемым.'))submit('/api/purchases/orders/'+o.id+'/receive',data);}catch(e){$('error').textContent=e.message;}};
 // Forecast handoff only fills an unsaved draft. Quantities are recalculated
@@ -131,16 +151,42 @@ $('receiveForm').onsubmit=e=>{e.preventDefault();try{if(!receiving)return;const 
 // or quantities. The regular draft endpoint still validates every line.
 async function draftFromForecast(params){
  const wh=params.get('warehouse_id'),history=params.get('forecast_history'),horizon=params.get('forecast_horizon'),raw=params.getAll('forecast_product');
- if(!manager||pending||!history||!horizon)return;
- if(!catalog.warehouses.some(w=>w.active&&String(w.id)===wh)||!raw.length||raw.length>100||new Set(raw).size!==raw.length||raw.some(id=>!(/^[1-9]\d{0,9}$/.test(id))))throw new Error('Выберите от 1 до 100 товаров в актуальном прогнозе.');
+ const hasForecast=params.has('forecast_history')||params.has('forecast_horizon')||params.has('forecast_product');
+ if(!manager||pending||!hasForecast)return;
+ const warehouse=catalog.warehouses.find(w=>w.active&&String(w.id)===wh);
+ if(!warehouse||!raw.length||raw.length>100||new Set(raw).size!==raw.length||raw.some(id=>!(/^[1-9]\d{0,9}$/.test(id))))throw new Error('Выберите от 1 до 100 товаров в актуальном прогнозе.');
+ if(!/^[1-9]\d?$/.test(history||'')||Number(history)<7||Number(history)>90||!/^([1-9]|[12]\d|30)$/.test(horizon||''))throw new Error('Некорректный диапазон прогноза. Вернитесь к планированию.');
  const d=await api('/api/planning/forecast?'+new URLSearchParams({warehouse_id:wh,history,horizon}));
- const selected=d.rows.filter(r=>raw.includes(String(r.product_id))&&r.draftable&&product(r.product_id)?.active);
- if(selected.length!==raw.length)throw new Error('Потребность изменилась. Вернитесь к прогнозу и заново выберите товары.');
+ // The response must acknowledge this warehouse and scenario; another
+ // syntactically valid calculation may carry different quantities of the same products.
+ if(!d||d.warehouse_id!==warehouse.id||d.history_days!==Number(history)||d.horizon!==Number(horizon)||!Array.isArray(d.rows)||!Array.isArray(d.exclusions)||!Array.isArray(d.unseen)||
+    ![d.start,d.history_end,d.horizon_start,d.horizon_end].every(day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day))||
+    d.rows.some(r=>!r||!Number.isSafeInteger(r.product_id)||r.product_id<=0)||new Set(d.rows.map(r=>r.product_id)).size!==d.rows.length)
+     throw new Error('Ответ не соответствует выбранному прогнозу. Обновите страницу для повторного расчёта.');
+ const selected=d.rows.filter(r=>raw.includes(String(r.product_id)));
+ if(selected.length!==raw.length||selected.some(r=>{
+     const p=product(r.product_id);
+     return r.draftable!==true||!p?.active||r.unit!==p.base_unit||typeof r.suggestion!=='string'||!(r.unit==='pcs'?/^\d{1,13}$/:/^\d{1,13}(?:\.\d{1,3})?$/).test(r.suggestion)||Number(r.suggestion)<=0||Number(r.suggestion)>(r.unit==='pcs'?1e12:1e9);
+ }))throw new Error('Потребность изменилась. Вернитесь к прогнозу и заново выберите товары.');
  startDraft();$('draftWarehouse').value=wh;
- $('draftReason').value='Прогноз по выдачам '+d.start+' – '+d.history_end+'; горизонт до '+d.horizon_end;
+ const reason='Прогноз по выдачам '+d.start+' – '+d.history_end+'; горизонт до '+d.horizon_end;
+ $('draftReason').value=reason;forecastOrigin={warehouse:wh,name:warehouse.name,reason};
  draftLines=selected.map(r=>({product_id:r.product_id,quantity:r.suggestion,cost:''}));renderDraft();
- $('message').textContent='Прогноз пересчитан. Черновик не сохранён. Проверьте количества, поставщика и сроки.'+(d.exclusions.length||d.unseen.length?' Покрытие истории неполное: проверьте исключения в прогнозе.':'');
+ $('message').textContent='Прогноз пересчитан для склада «'+warehouse.name+'». Черновик не сохранён. Проверьте количества, поставщика и сроки.'+(d.exclusions.length||d.unseen.length?' Покрытие истории неполное: проверьте исключения в прогнозе.':'');
  $('orderForm').scrollIntoView({block:'start'});
 }
-renderPending();run(async()=>{await loadCatalog();const params=new URLSearchParams(location.search),wh=params.get('warehouse_id');if(catalog.warehouses.some(w=>w.active&&String(w.id)===wh))$('needsWarehouse').value=wh;
- await loadNeeds();await loadOrders(true);const id=params.get('order_id');if(id&&/^[1-9]\d{0,9}$/.test(id))await openOrder(Number(id));else if(!pending)await draftFromForecast(params);if(pending)showTab('orders');});
+renderPending();run(async()=>{
+ await loadCatalog();
+ const params=new URLSearchParams(location.search),wh=params.get('warehouse_id');if(catalog.warehouses.some(w=>w.active&&String(w.id)===wh))$('needsWarehouse').value=wh;
+ // The calculation/explicit order is the requested destination; unrelated
+ // ordinary needs and list reads must not stop that handoff. Preserve
+ // their own errors and leave the independently verified draft available.
+ const errors=[];
+ async function read(label,action,hint=''){try{await action();}catch(e){const retryable=e instanceof TypeError||e.status>=500||e.status===429;errors.push(label+': '+(e instanceof TypeError?'Нет связи.':e.message)+(hint&&retryable?' '+hint:''));}}
+ const id=params.get('order_id');
+ if(id&&/^[1-9]\d{0,9}$/.test(id))await read('Заказ',()=>openOrder(Number(id)));
+ else if(!pending)await read('Прогноз',()=>draftFromForecast(params),'Для повторного расчёта обновите страницу.');
+ if(pending)showTab('orders');
+ await read('Обычная потребность',loadNeeds);await read('Список заказов',()=>loadOrders(true));
+ if(errors.length)$('error').textContent=errors.join(' · ');
+});
