@@ -105,6 +105,16 @@ with tempfile.TemporaryDirectory(prefix='rp-recipes-browser-') as tmp:
             add_cheese(admin,'#catalog button');admin.locator('#basket').get_by_role('button',name='+',exact=True).click();admin.locator('#send').click();expect(admin.locator('#detail')).to_contain_text('2 заказов')
             kitchen=staff('kitchen');expect(kitchen.locator('.order-card')).to_have_count(2);old=kitchen.locator('.order-card').filter(has_text='Техкарта · версия 1');new=kitchen.locator('.order-card').filter(has_text='Техкарта · версия 2')
             old.locator('summary').click();expect(old).to_contain_text('Fixture cook v1');expect(old).to_contain_text('0.75')
+            # Reading an open recipe via keyboard continues across the next
+            # actual queue refresh; its controls must not move to another dish.
+            summary=old.locator('summary');summary.focus();expect(summary).to_be_focused()
+            kitchen.evaluate("""()=>{window.recipeRefresh=0;new MutationObserver(()=>window.recipeRefresh++)
+                .observe(document.getElementById('ordersContainer'),{childList:true})}""")
+            with kitchen.expect_response(lambda r:r.url.endswith('/api/orders/active') and r.status==200,timeout=10000):
+                pass
+            kitchen.wait_for_function('window.recipeRefresh>0')
+            expect(summary).to_be_focused();expect(old.locator('details')).to_have_attribute('open','')
+            expect(old).to_contain_text('Fixture cook v1')
             kitchen.route('**/api/order/*/items/*/status',drop_reply,times=1);old.get_by_role('button',name='Начать готовить').click();expect(old).to_contain_text('Сырьё списано')
             new.get_by_role('button',name='Начать готовить').click();expect(kitchen.locator('#actionError')).to_contain_text('Недостаточный остаток');expect(new.get_by_role('button',name='Начать готовить')).to_be_visible()
             warehouse=staff('warehouse');expect(warehouse.locator('h1')).to_contain_text('Склад');warehouse.get_by_role('button',name='Движения').click();expect(warehouse.locator('#movementRows tr')).to_have_count(2);expect(warehouse.locator('#movementRows')).to_contain_text('Автосписание по техкарте')

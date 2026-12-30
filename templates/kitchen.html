@@ -49,7 +49,7 @@
             </div>
             <div class="card-body" id="cancelNoticeBox" hidden><h5 class="text-warning">Отмены за последние 30 минут</h5><p id="cancelError" class="text-danger" role="alert"></p><div id="cancelNotices" aria-live="polite"></div></div>
             <div class="card-body" id="waitingCourseBox" hidden><h5 class="text-warning">Ожидающие курсы · без приготовления</h5><p class="text-light small">Официант разрешит следующий курс после выдачи предыдущего.</p><div id="waitingCourses"></div></div>
-            <div class="card-body" id="ordersContainer">
+            <div class="card-body" id="ordersContainer" role="region" aria-label="Активные заказы" tabindex="-1">
                 <p class="text-muted">Загрузка...</p>
             </div>
         </div>
@@ -81,14 +81,16 @@
             document.getElementById(id).textContent = error ? errorText(error) : '';
         }
         const openRecipes=new Set();
-        function recipeInfo(item) {
+        function recipeInfo(item, orderId) {
             const box=el('div','mt-2 mb-2');
             if(item.recipe_state==='legacy'||item.recipe_state==='missing'||!item.recipe_state){
                 box.append(el('div','text-warning',item.recipe_state==='missing'?'⚠ Техкарта отсутствовала при принятии заказа. Автосписание не будет выполнено.':'⚠ Заказ без снимка техкарты. Автосписание не выполняется.'));
                 return box;
             }
             const details=el('details','border rounded p-2');const id=String(item.id);details.open=openRecipes.has(id);details.addEventListener('toggle',()=>{if(details.open)openRecipes.add(id);else openRecipes.delete(id);});
-            details.append(el('summary','text-light','Техкарта · версия '+item.recipe_version_number),el('p','text-light mb-1','Склад: '+(item.recipe_warehouse_name||'—')+' · Выход: '+(item.recipe_output_label||'—')));
+            const summary=el('summary','text-light','Техкарта · версия '+item.recipe_version_number);
+            if(item.id!=null)summary.dataset.kdsFocus=JSON.stringify([orderId,item.id,'recipe']);
+            details.append(summary,el('p','text-light mb-1','Склад: '+(item.recipe_warehouse_name||'—')+' · Выход: '+(item.recipe_output_label||'—')));
             if(item.recipe_instructions){const text=el('p','text-light mb-1',item.recipe_instructions);text.style.whiteSpace='pre-wrap';details.append(text);}
             details.append(el('p','text-light mb-1','Нормы на одну порцию (брутто / нетто):'));
             const units={kg:'кг',l:'л',pcs:'шт'};
@@ -117,13 +119,14 @@
                     el('span', '', (Number(item.price) * Number(item.quantity)) + ' ₽'));
                 row.append(title, el('div','text-light', (item.station_name || 'Без станции') + ' · Курс ' + (item.course_number||1) + ' · ' + (statusLabels[state] || state)));
                 if (item.modifiers?.length) row.append(el('div','text-warning',item.modifiers.map(m=>m.group_name + ': ' + m.name).join(' · ')));
-                row.append(recipeInfo(item));
+                row.append(recipeInfo(item,order.id));
                 const since=state==='confirmed'?(item.course_released_at||order.created_at):state==='cooking'?item.started_at:state==='ready'?item.ready_at:item.served_at;
                 if(since && state!=='completed') row.append(el('small','text-light','В статусе: '+Math.max(0,Math.floor((Date.now()-new Date(since))/60000))+' мин'));
                 if(overdueLine(item)) row.append(el('div','text-warning','⚠ Дольше планового времени: '+item.estimated_time+' мин'));
                 const next = state==='confirmed'?'cooking':state==='cooking'?'ready':null;
                 if(next && item.id != null) {
                     const btn=el('button','btn btn-sm ms-2 '+(next==='cooking'?'btn-primary':'btn-success'),next==='cooking'?'Начать готовить':next==='ready'?'Готово':'Выдано');
+                    btn.dataset.kdsFocus=JSON.stringify([order.id,item.id,next]);
                     btn.disabled=!connection.fresh||sending||busy.has(order.id+':'+item.id);
                     btn.addEventListener('click',()=>updateOrderStatus(order.id,next,btn,item.id));
                     row.append(btn);
@@ -136,6 +139,7 @@
             node.append(heading, el('p', 'text-light mt-2', (order.room_name || 'Без зала') + ' · ' + (order.table_label || 'Без стола') + (order.visit_id ? ' · Счёт №' + order.visit_id : '') + ' · ' + (['staff','pos'].includes(order.source) ? 'Официант' : order.source === 'qr' || order.source === 'guest' ? 'Гость' : 'Без источника')), list, details);
             if (action && items.every(i=>i.id==null)) {
                 const button = el('button', 'btn btn-action mt-3 ' + action.css, action.label);
+                button.dataset.kdsFocus=JSON.stringify([order.id,null,action.next]);
                 button.disabled = !connection.fresh||sending||busy.has(String(order.id));
                 button.addEventListener('click', () => updateOrderStatus(order.id, action.next, button));
                 node.append(button);
@@ -179,9 +183,20 @@
         }
         function renderList(id, orders, emptyText, getAction) {
             const container = document.getElementById(id);
+            // Periodic queue refresh replaces cards. Retain the exact focused
+            // operation (including its intended status), not its list index.
+            // If it vanished or is no longer available, focus the non-action
+            // region so pressing a key cannot activate a different operation.
+            const active=document.activeElement;
+            const key=container.contains(active)?active.dataset.kdsFocus:null;
             container.replaceChildren();
             if (!orders.length) container.append(el('p', 'text-light', emptyText));
             for (const order of orders) container.append(card(order, getAction(statusOf(order))));
+            if(key){
+                const replacement=Array.from(container.querySelectorAll('[data-kds-focus]'))
+                    .find(control=>control.dataset.kdsFocus===key&&!control.disabled);
+                (replacement||container).focus({preventScroll:true});
+            }
         }
         const actions = {
             confirmed: {label: 'Начать готовить', next: 'cooking', css: 'btn-primary'},
