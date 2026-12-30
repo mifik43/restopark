@@ -134,6 +134,7 @@ jobs:
         run: |
           python tests/browser_smoke.py
           python tests/browser_menu_categories_smoke.py
+          python tests/browser_kiosk_header_smoke.py
           python tests/browser_pos_smoke.py
           python tests/browser_pos_drafts_smoke.py
           POS_DRAFT_VIEWPORT_WIDTH=320 python tests/browser_pos_drafts_smoke.py

@@ -50,6 +50,13 @@ body.kiosk-guest, body.kiosk-pos, body.kiosk-login { font-size: 18px; }
   .kiosk-pos main { flex: 1 1 auto; min-height: 0; width: 100%; overflow: hidden; align-items: stretch; }
   .kiosk-pos main > article { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 }
+@media (max-width: 768px) {
+  /* Do not let the title shrink its sibling over the category button. */
+  .kiosk-guest .header-content { flex-wrap: wrap; gap: 8px 16px; }
+  .kiosk-guest .logo-area { flex: 0 0 auto; }
+  .kiosk-guest .mobile-menu-btn { min-width: 48px; }
+  .kiosk-guest .kiosk-mode-label { flex: 1 1 155px; min-width: 0; }
+}
 @media (max-width: 600px) {
   .kiosk-guest .nav-container { display: flex; }
   .kiosk-guest .category-nav { flex-basis: 100%; }
