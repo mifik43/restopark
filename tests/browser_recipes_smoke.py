@@ -69,6 +69,55 @@ with tempfile.TemporaryDirectory(prefix='rp-recipes-browser-') as tmp:
             warehouse.goto(base+'/recipes');warehouse.locator('#menuItem').select_option(label='Synthetic Soup');warehouse.locator('#versions button').first.click();expect(warehouse.locator('#recipeForm')).to_have_count(0)
             manager.get_by_role('button',name='Снять с публикации').click();d=manager.locator('dialog');expect(d).to_contain_text('будут заблокированы');d.get_by_label('Причина').fill('Temporary stop');d.get_by_role('button',name='Подтвердить').click();expect(manager.locator('#menuStatus')).to_contain_text('заблокированы')
             guest.reload();add_cheese(guest,'.add-to-cart');guest.locator('#cartIcon').click();guest.locator('#checkoutBtn').click();expect(guest.locator('#toast')).to_contain_text('снята с публикации')
+            # After the normal kitchen/stock workflow, test recipe context using a second dish.
+            with app.app_context():
+                db.session.add(MenuItem(name='Synthetic Salad',price=150,category_id=Category.query.one().id,is_available=True));db.session.commit()
+            for width in (320,1100):
+                page=staff('manager',width);page.goto(base+'/recipes');page.locator('#menuItem').select_option(label='Synthetic Soup')
+                expect(page.locator('#versions button')).to_have_count(2)
+                page.locator('#versions button').first.click();expect(page.locator('#recipeTitle')).to_contain_text('Версия 2')
+                # Failed version read must not leave the previous version editable/copyable.
+                page.route('**/api/recipes/versions/*',lambda route:route.fulfill(status=503,content_type='application/json',body='{"error":"version unavailable"}'),times=1)
+                page.locator('#versions button').last.click();expect(page.locator('#error')).to_contain_text('version unavailable')
+                expect(page.locator('#recipeDetail button')).to_have_count(0)
+                expect(page.locator('#recipeDetail')).not_to_contain_text('Fixture cook v2')
+                page.locator('#refresh').click();expect(page.locator('#recipeTitle')).to_contain_text('Версия 1');expect(page.locator('#recipeDetail')).to_contain_text('Fixture cook v1')
+                # Failure switching to another dish must not expose the old dish's versions or allow copying its recipe into this dish.
+                page.route('**/api/recipes/versions?menu_item_id=*',lambda route:route.fulfill(status=503,content_type='application/json',body='{"error":"list unavailable"}'),times=1)
+                page.locator('#menuItem').select_option(label='Synthetic Salad');expect(page.locator('#error')).to_contain_text('list unavailable')
+                expect(page.locator('#versions button')).to_have_count(0);expect(page.locator('#recipeDetail button')).to_have_count(0)
+                expect(page.locator('#newRecipe')).to_be_disabled();expect(page.locator('#recipeDetail')).not_to_contain_text('Fixture cook v1')
+                page.locator('#refresh').click();expect(page.locator('#versions')).to_contain_text('Техкарты ещё не созданы');expect(page.locator('#newRecipe')).to_be_enabled()
+                page.locator('#newRecipe').click();expect(page.locator('#recipeForm')).to_be_visible();expect(page.locator('#instructions')).to_have_value('')
+                page.locator('#cancelEdit').click();page.locator('#menuItem').select_option(label='Synthetic Soup');expect(page.locator('#versions button')).to_have_count(2)
+                # 200 response with another version must not be used, even if it is from the same dish.
+                page.locator('#versions button').first.click();expect(page.locator('#recipeTitle')).to_contain_text('Версия 2')
+                ids=page.evaluate("fetch('/api/recipes/versions?menu_item_id='+document.querySelector('#menuItem').value).then(r=>r.json()).then(d=>d.versions.map(v=>v.id))")
+                old=page.request.get(base+'/api/recipes/versions/'+str(ids[0])).json()
+                page.route('**/api/recipes/versions/'+str(ids[1]),lambda route:route.fulfill(status=200,json=old),times=1)
+                page.locator('#versions button').last.click();expect(page.locator('#error')).to_contain_text('не соответствует')
+                expect(page.locator('#recipeDetail button')).to_have_count(0)
+                page.locator('#refresh').click();expect(page.locator('#recipeTitle')).to_contain_text('Версия 1')
+                # Even a successful but mismatched dish list cannot populate the new dish.
+                soup=page.locator('#menuItem').input_value()
+                salad=page.locator('#menuItem option').filter(has_text='Synthetic Salad').get_attribute('value')
+                soup_list=page.request.get(base+'/api/recipes/versions?menu_item_id='+soup).json()
+                page.route('**/api/recipes/versions?menu_item_id='+salad,lambda route:route.fulfill(status=200,json=soup_list),times=1)
+                page.locator('#menuItem').select_option(label='Synthetic Salad');expect(page.locator('#error')).to_contain_text('не соответствует выбранному блюду')
+                expect(page.locator('#versions button')).to_have_count(0);expect(page.locator('#newRecipe')).to_be_disabled()
+                page.locator('#refresh').click();expect(page.locator('#newRecipe')).to_be_enabled();page.locator('#newRecipe').click()
+                page.locator('#instructions').fill('Unsaved salad notes')
+                page.route('**/api/recipes/catalog',lambda route:route.fulfill(status=503,content_type='application/json',body='{"error":"catalog unavailable"}'),times=1)
+                page.locator('#refresh').click();expect(page.locator('#error')).to_contain_text('catalog unavailable')
+                expect(page.locator('#recipeForm')).to_be_visible();expect(page.locator('#instructions')).to_have_value('Unsaved salad notes')
+                expect(page.locator('#recipeForm button[type=submit]')).to_be_disabled()
+                page.locator('#refresh').click();expect(page.locator('#recipeForm button[type=submit]')).to_be_enabled();expect(page.locator('#instructions')).to_have_value('Unsaved salad notes')
+                page.locator('#cancelEdit').click();expect(page.locator('#recipeForm')).to_be_hidden();expect(page.locator('#newRecipe')).to_be_enabled()
+                page.close()
+            from recipe_models import RecipeVersion
+            with app.app_context():
+                assert RecipeVersion.query.count()==2, 'Read failures must not produce new versions'
+            print('PASS: recipe context after failed/mismatched version and failed dish list, recovery at 320px and 1100px, no extra versions.')
             assert not errors,errors
             print('PASS: recipe browser publish versions, stock receipt, guest modifiers snapshot, KDS consumption replay and shortage, automatic origin and warehouse read-only.')
             browser.close()
