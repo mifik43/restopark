@@ -196,6 +196,20 @@ def render_guest_menu(kiosk):
                 result.append(cat_data)
         return result
     menu_tree = build_tree(categories)
+
+    # A category may have its own dishes as well as nested subcategories.
+    # Each non-empty group appears once, with its path distinguishing deeper groups.
+    def dish_groups(category, path=()):
+        if category['dishes']:
+            yield dict(slug=category['slug'], name=' / '.join(path) or category['name'],
+                       dishes=category['dishes'])
+        for child in category['subcategories']:
+            yield from dish_groups(child, (*path, child['name']))
+
+    for category in menu_tree:
+        category['dish_groups'] = list(dish_groups(category))
+        category['dish_count'] = sum(len(group['dishes']) for group in category['dish_groups'])
+
     return render_template('menu.html', menu_tree=menu_tree, table_context=guest_table_context(), kiosk=kiosk,
                            allow_unassigned_orders=not kiosk and bool(app.config.get('ALLOW_UNASSIGNED_GUEST_ORDERS')))
 

@@ -206,19 +206,19 @@
             <section id="category-{{ cat.slug }}" class="category-section {% if loop.first %}active{% endif %}">
                 <div class="category-title">
                     <h2>{{ cat.name }}</h2>
-                    <span>{{ cat.dishes|length }} позиций</span>
+                    <span>{{ cat.dish_count }} позиций</span>
                 </div>
-                {% if cat.subcategories %}
+                {% if cat.subcategories and cat.dish_groups %}
                     <div class="drinks-tabs-container">
                         <div class="drinks-tabs">
-                            {% for sub in cat.subcategories %}
-                                <div class="drinks-tab" data-subgroup="{{ sub.slug }}" data-category="{{ cat.slug }}">
+                            {% for sub in cat.dish_groups %}
+                                <button type="button" class="drinks-tab{% if loop.first %} active{% endif %}" data-subgroup="{{ sub.slug }}" data-category="{{ cat.slug }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">
                                     {{ sub.name }}
-                                </div>
+                                </button>
                             {% endfor %}
                         </div>
                         <div class="drinks-content">
-                            {% for sub in cat.subcategories %}
+                            {% for sub in cat.dish_groups %}
                                 <div class="menu-grid subgroup-grid" id="subgroup-{{ cat.slug }}-{{ sub.slug }}" style="display: {% if loop.first %}grid{% else %}none{% endif %};">
                                     {% for item in sub.dishes %}
                                         <div class="menu-card" data-id="{{ item.id }}">
@@ -250,6 +250,7 @@
                         </div>
                     </div>
                 {% else %}
+                    {% if not cat.dishes %}<p>В этом разделе пока нет доступных блюд.</p>{% endif %}
                     <div class="menu-grid">
                         {% for item in cat.dishes %}
                             <div class="menu-card" data-id="{{ item.id }}">
@@ -360,7 +361,9 @@
             const target = document.getElementById('subgroup-' + catSlug + '-' + subSlug);
             if (target) target.style.display = 'grid';
             section.querySelectorAll('.drinks-tab').forEach(tab => {
-                tab.classList.toggle('active', tab.dataset.subgroup === subSlug);
+                const active = tab.dataset.subgroup === subSlug;
+                tab.classList.toggle('active', active);
+                tab.setAttribute('aria-pressed', String(active));
             });
         }
 
