@@ -20,7 +20,7 @@ from staff import authenticate, current_staff, guest_scope, home_endpoint, init_
 from security import configure_production, production_errors, same_origin_write, public_allowed, guest_cookie_scope
 from urllib.parse import urlsplit
 import click
-from pos import init_pos, guest_order_context, guest_table_context, lock_open_visit
+from pos import POS_ROLES, init_pos, guest_order_context, guest_table_context, lock_open_visit
 from reservations import init_reservations
 from courses import init_courses
 from kds import init_kds, change_status, resolve_modifiers
@@ -87,7 +87,7 @@ def request_security():
         request_size = request.content_length
         if request.path.startswith('/api/game/'):
             max_request_size = 1024
-        elif request.path=='/admin/login':
+        elif request.path in ('/admin/login','/kiosk/pos'):
             max_request_size = 8192
         elif request.path.startswith('/api/'):
             max_request_size = 131072
@@ -110,9 +110,9 @@ if not os.environ.get('SECRET_KEY'):
 
 @app.after_request
 def response_security(response):
-    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/costs','/production','/purchases','/planning','/losses','/workspace','/personnel','/suppliers','/supplier-returns','/supplier-settlements','/payments','/table/join','/healthz')) or request.path == '/menu':
+    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/costs','/production','/purchases','/planning','/losses','/workspace','/personnel','/suppliers','/supplier-returns','/supplier-settlements','/payments','/table/join','/kiosk','/healthz')) or request.path == '/menu':
         response.headers['Cache-Control'] = 'no-store'
-    if request.path.startswith(('/table/join','/api/table/join','/pos','/api/pos')):
+    if request.path.startswith(('/table/join','/api/table/join','/pos','/api/pos','/kiosk','/api/kiosk')):
         response.headers['X-Robots-Tag']='noindex, nofollow'
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
@@ -173,6 +173,15 @@ def index():
 
 @app.route('/menu')
 def menu_page():
+    return render_guest_menu(False)
+
+
+@app.route('/kiosk/guest')
+def kiosk_guest():
+    return render_guest_menu(True)
+
+
+def render_guest_menu(kiosk):
     guest_scope()
     categories = Category.query.order_by(Category.order).all()
     def build_tree(cats, parent=None, seen=frozenset(), depth=0):
@@ -187,8 +196,8 @@ def menu_page():
                 result.append(cat_data)
         return result
     menu_tree = build_tree(categories)
-    return render_template('menu.html', menu_tree=menu_tree, table_context=guest_table_context(),
-                           allow_unassigned_orders=bool(app.config.get('ALLOW_UNASSIGNED_GUEST_ORDERS')))
+    return render_template('menu.html', menu_tree=menu_tree, table_context=guest_table_context(), kiosk=kiosk,
+                           allow_unassigned_orders=not kiosk and bool(app.config.get('ALLOW_UNASSIGNED_GUEST_ORDERS')))
 
 # The public arcade and analytics share one allowlist; keep historical game3d
 # identifiers so old sessions remain part of the same report.
@@ -628,26 +637,57 @@ admin_required = staff_required('admin')
 reports_required = staff_required('admin', 'manager')
 orders_required = staff_required('admin', 'manager', 'cashier')
 
-@app.route('/admin/login', methods=['GET', 'POST'])
-def admin_login():
+def staff_login_page(kiosk=False):
+    def home(who):
+        if kiosk:
+            if who.role not in POS_ROLES:abort(403)
+            session['kiosk_pos_mode']=True
+            return render_template('pos.html',staff_role=who.role,kiosk=True)
+        return redirect(url_for(home_endpoint(who.role)))
+    def login_form(error=None,status=200):
+        return render_template('admin/login.html',error=error,kiosk=kiosk),status
     if request.method == 'POST':
         allowed, retry = register_login_attempt(request.form.get('username'))
         if not allowed:
-            return render_template('admin/login.html',error='Слишком много попыток. Попробуйте позже.'), 429, {'Retry-After':str(retry)}
+            return render_template('admin/login.html',error='Слишком много попыток. Попробуйте позже.',kiosk=kiosk),429,{'Retry-After':str(retry)}
         who = authenticate(request.form.get('username'), request.form.get('password'))
+        if who and kiosk and who.role not in POS_ROLES:
+            return login_form('Эта роль не имеет доступа к POS.',403)
         if who and create_staff_session(who):
-            return redirect(url_for(home_endpoint(who.role)))
-        return render_template('admin/login.html', error='Неверные данные'), 401
+            if kiosk:session['kiosk_pos_mode']=True
+            return redirect(url_for('kiosk_pos') if kiosk else url_for(home_endpoint(who.role)))
+        return login_form('Неверные данные',401)
     who = current_staff()
-    if who: return redirect(url_for(home_endpoint(who.role)))
-    return render_template('admin/login.html')
+    return home(who) if who else login_form()
+
+
+@app.route('/admin/login', methods=['GET','POST'])
+def admin_login():
+    if session.get('kiosk_pos_mode') is True:return redirect(url_for('kiosk_pos'))
+    return staff_login_page()
+
+
+@app.route('/kiosk/pos', methods=['GET','POST'])
+def kiosk_pos():
+    return staff_login_page(kiosk=True)
+
+
+def end_staff_session():
+    revoke_staff_session()
+    session.clear()
 
 
 @app.route('/admin/logout', methods=['POST'])
 def admin_logout():
-    revoke_staff_session()
-    session.clear()
-    return redirect(url_for('admin_login'))
+    kiosk=session.get('kiosk_pos_mode') is True
+    end_staff_session()
+    return redirect(url_for('kiosk_pos' if kiosk else 'admin_login'))
+
+
+@app.route('/kiosk/pos/logout', methods=['POST'])
+def kiosk_pos_logout():
+    end_staff_session()
+    return redirect(url_for('kiosk_pos'))
 
 
 @app.route('/admin')

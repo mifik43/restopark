@@ -1,0 +1,102 @@
+"""Local-only kiosk guest and staff POS, real Chromium/synthetic database."""
+import os,re,sys,tempfile
+from pathlib import Path
+from threading import Thread
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright,expect
+from werkzeug.serving import make_server
+from werkzeug.security import generate_password_hash
+
+ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'scripts'))
+from launch_kiosk import health_check
+with tempfile.TemporaryDirectory(prefix='rp-kiosk-browser-') as tmp:
+    os.environ.update(DATABASE_URL='sqlite:///'+tmp+'/test.db',SECRET_KEY='kiosk-browser-test-only',SESSION_COOKIE_SECURE='false',ALLOW_UNASSIGNED_GUEST_ORDERS='false',PUBLIC_BASE_URL='',UPLOAD_FOLDER=tmp,ADMIN_USERNAME='',ADMIN_PASSWORD='',DISABLE_CAMERAS='1',PRINTER_TYPE='file',PRINTER_FILE_PATH=tmp+'/fixture-receipt.bin',PRINTER_USB_VENDOR='0',PRINTER_USB_PRODUCT='0',PRINTER_NETWORK_PORT='9100')
+    from app import app
+    from models import db,Category,MenuItem,Order,OrderEvent,StaffUser,DiningVisit,DiningRoom,DiningTable
+    pwd='synthetic-kiosk-password'
+    with app.app_context():
+        db.create_all();c=Category(name='Test',slug='test');room=DiningRoom(name='Main',name_key='main');db.session.add_all([c,room]);db.session.flush()
+        for name,price in [('Synthetic Soup',250),('Synthetic Salad',150)]:db.session.add(MenuItem(name=name,price=price,category_id=c.id,is_available=True))
+        for i in (1,2):db.session.add(DiningTable(room_id=room.id,label=f'Table {i}',label_key=f'table {i}',seats=4,x=i,y=1,active=True))
+        for role in ('admin','cashier','kitchen','waiter'):db.session.add(StaffUser(username=role,role=role,password_hash=generate_password_hash(pwd)))
+        db.session.commit()
+    server=make_server('127.0.0.1',0,app,threaded=True);thread=Thread(target=server.serve_forever,daemon=True);thread.start();base=f'http://127.0.0.1:{server.server_port}'
+    health_check(base,0)
+    try:
+        with sync_playwright() as p:
+            launch={'headless':True,'args':['--no-sandbox','--disable-dev-shm-usage']}
+            if os.getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE'):launch['executable_path']=os.environ['PLAYWRIGHT_CHROMIUM_EXECUTABLE']
+            browser=p.chromium.launch(**launch);errors=[];external=[];width=int(os.getenv('KIOSK_VIEWPORT_WIDTH','390'))
+            def page():
+                ctx=browser.new_context(viewport={'width':width,'height':844});
+                def route(r):
+                    if r.request.url.startswith(base+'/'):r.continue_()
+                    else:external.append(r.request.url);r.abort()
+                ctx.route('**/*',route);pg=ctx.new_page();pg.on('pageerror',lambda e:errors.append(str(e)));pg.on('dialog',lambda d:d.accept());return pg
+            staff=page();staff.goto(base+'/kiosk/pos');expect(staff.locator('h2')).to_contain_text('Вход сотрудника POS');expect(staff.locator('#hall')).to_have_count(0)
+            staff.locator('[name=username]').fill('waiter');staff.locator('[name=password]').fill(pwd);staff.locator('button[type=submit]').click();expect(staff).to_have_url(base+'/kiosk/pos');expect(staff.locator('body')).to_have_class('kiosk-pos');expect(staff.locator('#roomForm')).to_have_count(0)
+            expect(staff.locator('.table')).to_have_count(2);assert staff.locator('.table').first.bounding_box()['height']>=48
+            def select(n,open_if_needed=False):
+                staff.locator('.table').filter(has_text=f'Table {n}').click();expect(staff.locator('#visitTitle')).to_contain_text(f'Table {n}')
+                if open_if_needed:staff.get_by_role('button',name='Открыть счёт').click();expect(staff.locator('#detail')).to_contain_text('Счёт №')
+            def qr():
+                staff.get_by_role('button',name=re.compile('QR для гостя')).click();ctl=staff.get_by_role('textbox',name='Ссылка для гостя');expect(ctl).to_be_visible();return ctl.input_value()
+            select(1,True);url1=qr();select(2,True);url2=qr()
+            with app.app_context():v1=DiningVisit.query.filter_by(table_id=1).one().id;v2=DiningVisit.query.filter_by(table_id=2).one().id
+            guest=page();guest.goto(base+'/kiosk/guest');expect(guest.locator('body')).to_have_class('kiosk-guest');expect(guest.locator('#kioskPairForm')).to_be_visible();expect(guest.locator('.add-to-cart').first).to_be_disabled();assert guest.request.get(base+'/api/pos/hall').status==401
+            guest.locator('#kioskQr').fill('https://outside.invalid/table/join#'+'A'*43);guest.locator('#kioskPairBtn').click();expect(guest.locator('#kioskGuestStatus')).to_contain_text('локального ресторана')
+            def pair(url):
+                guest.locator('#kioskQr').fill(url);guest.locator('#kioskPairBtn').click()
+            pair(url1);expect(guest.locator('body')).to_contain_text('Ваш стол: Table 1');expect(guest.locator('#kioskPairForm')).to_be_hidden();expect(guest.locator('.add-to-cart').first).to_be_enabled();assert guest.locator('.add-to-cart').first.bounding_box()['height']>=48
+            def add(name):guest.locator(f'.add-to-cart[data-name="{name}"]').click();guest.locator('#cartIcon').click();expect(guest.locator('.cart-item')).to_contain_text(name)
+            add('Synthetic Soup')
+            keys=[];guest.on('request',lambda r:keys.append(r.headers.get('idempotency-key')) if r.method=='POST' and r.url.endswith('/api/order/create') else None)
+            assert not guest.evaluate("token=>JSON.stringify(localStorage).includes(token)||JSON.stringify(sessionStorage).includes(token)",urlsplit(url1).fragment)
+            guest.evaluate("()=>{window.savedSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restoparkKioskPending:'))throw new DOMException('quota','QuotaExceededError');return window.savedSetItem.call(this,k,v)}}")
+            guest.locator('#checkoutBtn').click();expect(guest.locator('#toast')).to_contain_text('Запрос не отправлен');expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');assert not keys
+            with app.app_context():assert Order.query.count()==0
+            guest.evaluate("()=>{Storage.prototype.setItem=window.savedSetItem;delete window.savedSetItem}")
+            def drop_reply(route):
+                actual=route.fetch();assert actual.status==200;route.fulfill(status=503,content_type='application/json',body='{"error":"temporary network failure"}')
+            guest.route('**/api/order/create',drop_reply,times=1)
+            with guest.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/api/order/create')):guest.locator('#checkoutBtn').click()
+            expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');expect(guest.locator('#checkoutBtn')).to_be_enabled();expect(guest.locator('#kioskDisconnect')).to_be_disabled()
+            with app.app_context():assert Order.query.count()==1 and Order.query.one().visit_id==v1
+            # Rotate the QR from the existing POS. An unconfirmed draft must stay
+            # bound to the old visit and a different QR must not change its grant.
+            select(1);new_url1=qr();assert new_url1!=url1
+            guest.reload();expect(guest.locator('#kioskPairForm')).to_be_visible();expect(guest.locator('#kioskGuestStatus')).to_contain_text('Неподтверждённый заказ счёта №'+str(v1))
+            pair(url2);expect(guest.locator('#kioskGuestStatus')).to_contain_text('Ожидается QR прежнего счёта');expect(guest.locator('.add-to-cart').first).to_be_disabled()
+            pair(new_url1);expect(guest.locator('body')).to_contain_text('Ваш стол: Table 1');expect(guest.locator('#kioskPairForm')).to_be_hidden();guest.locator('#cartIcon').click();expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку')
+            # Server confirms a replay, but browser fails to replace old cart.
+            # The stored key must survive so a reload cannot create a new order.
+            guest.evaluate("()=>{window.savedSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restoparkKioskCart:')&&v==='[]')throw new DOMException('quota','QuotaExceededError');return window.savedSetItem.call(this,k,v)}}")
+            guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');expect(guest.locator('#cartItems')).to_contain_text('250 ₽');expect(guest.locator('#kioskGuestStatus')).to_contain_text('Хранилище терминала недоступно');assert len(keys)==2 and keys[0]==keys[1]
+            assert guest.evaluate("scope=>JSON.parse(localStorage.getItem('restoparkKioskPending:'+scope)).key",str(v1))==keys[0]
+            guest.evaluate("()=>{Storage.prototype.setItem=window.savedSetItem;delete window.savedSetItem}")
+            guest.reload();guest.locator('#cartIcon').click();expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');assert len(keys)==3 and keys[0]==keys[1]==keys[2]
+            with app.app_context():assert Order.query.count()==1
+            guest.locator('#checkoutBtn').click();guest.locator('#kioskDisconnect').click();expect(guest.locator('#kioskPairForm')).to_be_visible();expect(guest.locator('.add-to-cart').first).to_be_disabled();pair(urlsplit(url2).fragment);expect(guest.locator('body')).to_contain_text('Ваш стол: Table 2');add('Synthetic Salad');guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');assert len(keys)==4 and keys[3]!=keys[0]
+            guest.locator('#checkoutBtn').click();guest.locator('#kioskDisconnect').click();expect(guest.locator('#kioskPairForm')).to_be_visible()
+            # Staff orders use the ordinary POS receipt path and same database.
+            select(1);staff.locator('#catalog').get_by_role('button',name='Synthetic Salad',exact=False).click()
+            if width>850:
+                staff.locator('#send').scroll_into_view_if_needed();assert staff.locator('#hall').evaluate('el=>el.getBoundingClientRect().top>=0 && el.getBoundingClientRect().bottom<=innerHeight+1')
+            staff.locator('#send').click();expect(staff.locator('#detail')).to_contain_text('2 заказов')
+            with app.app_context():
+                assert Order.query.count()==3 and OrderEvent.query.filter_by(event_type='created').count()==3
+                assert sorted((o.visit_id,o.total_price,o.source) for o in Order.query.all())==sorted([(v1,250,'guest'),(v2,150,'guest'),(v1,150,'staff')]);assert DiningVisit.query.filter_by(closed_at=None).count()==2
+            kitchen=page();kitchen.goto(base+'/admin/login');kitchen.locator('[name=username]').fill('kitchen');kitchen.locator('[name=password]').fill(pwd);kitchen.locator('button[type=submit]').click();expect(kitchen.locator('.order-card')).to_have_count(3)
+            for _ in range(3):kitchen.get_by_role('button',name='Начать готовить').first.click();expect(kitchen.get_by_role('button',name='Готово').first).to_be_visible()
+            for _ in range(3):kitchen.get_by_role('button',name='Готово').first.click()
+            expect(kitchen.locator('.status-ready')).to_have_count(3)
+            staff.goto(base+'/waiter');expect(staff.locator('#readyOrders .order-card')).to_have_count(3)
+            for _ in range(3):staff.get_by_role('button',name='Выдано',exact=True).first.click()
+            expect(staff.locator('#readyOrders .order-card')).to_have_count(0)
+            with app.app_context():assert all(o.fulfillment_status=='completed' and not o.paid for o in Order.query.all())
+            staff.get_by_role('link',name='← Залы и счета').click();expect(staff.locator('body')).to_have_class('kiosk-pos');assert staff.evaluate('document.documentElement.scrollWidth <= innerWidth+1');assert guest.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+            staff.locator('#logoutForm button').click();expect(staff).to_have_url(base+'/kiosk/pos');expect(staff.locator('h2')).to_contain_text('Вход сотрудника POS');assert staff.request.get(base+'/api/pos/hall').status==401
+            assert not errors,errors;assert not external,external
+            print(f'PASS: local kiosk guest/POS {width}px, exact QR recovery + separate sessions, real same DB order/KDS/waiter, logout, no external requests.')
+            browser.close()
+    finally:server.shutdown();thread.join(timeout=3)

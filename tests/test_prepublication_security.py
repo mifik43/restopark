@@ -151,7 +151,13 @@ def test_every_registered_staff_get_route_denies_anonymous():
     guest=app.test_client()
     public={'static','index','menu_page','games_page','cartoons_page','creative','table_cards',
         'tic_tac_toe','odd_one','memory_game','stars_game','game_3d','racing','match3','saper','snake','tetris','sudoku','maze',
-        'api_categories','admin_login','pos.table_join_page','healthz','menu_media'}
+        'api_categories','admin_login','kiosk_guest','kiosk_pos','pos.table_join_page','healthz','menu_media'}
+    # Kiosk guest is the public read-only menu; unauthenticated POS kiosk
+    # serves only a login form, not the protected working screen or API.
+    exposed=guest.get('/kiosk/pos');assert exposed.status_code==200
+    body=exposed.get_data(as_text=True);assert 'Вход сотрудника POS' in body and 'id="hall"' not in body and 'data-staff-id' not in body
+    assert guest.get('/api/pos/hall').status_code==401
+    assert guest.get('/kiosk/guest').headers['Cache-Control']=='no-store'
     for rule in app.url_map.iter_rules():
         if 'GET' not in rule.methods or rule.endpoint in public:continue
         from app import app as actual

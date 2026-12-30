@@ -178,7 +178,7 @@ def guest_order_context():
 @bp.get('/pos')
 @staff_required(*POS_ROLES)
 def pos_page():
-    return render_template('pos.html',staff_role=current_staff().role)
+    return render_template('pos.html',staff_role=current_staff().role,kiosk=session.get('kiosk_pos_mode') is True)
 
 
 @bp.get('/api/pos/hall')
@@ -350,19 +350,32 @@ def join_table():
     from security import public_allowed,guest_cookie_scope
     allowed,retry=public_allowed('table-join',1500,120,30,guest_cookie_scope())
     if not allowed:return jsonify(error='Слишком много запросов. Попробуйте позже.'),429,{'Retry-After':str(retry)}
-    try: token=json_body().get('token')
+    try: data=json_body();token=data.get('token')
     except ValueError as exc:return error(str(exc))
+    expected=data.get('expected_visit_id')
+    if expected is not None and not valid_id(expected):return error('Некорректный счёт для восстановления')
     if not isinstance(token,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',token):
         return error('QR недействителен или устарел. Обратитесь к официанту.',403)
     digest=hashlib.sha256(token.encode()).hexdigest()
     v=DiningVisit.query.filter_by(guest_token_hash=digest,closed_at=None).one_or_none()
     if not v or not v.table.active or not v.guest_token_expires_at or v.guest_token_expires_at<=now_utc():
         return error('QR недействителен или устарел. Обратитесь к официанту.',403)
+    if expected is not None and v.id!=expected:
+        return error('Ожидается QR прежнего счёта. Сначала подтвердите его заказ.',409)
     # A new visit starts a new guest idempotency scope. Scanning the same visit
     # again preserves the scope so a previously committed request can replay.
     if session.get('table_visit_id')!=v.id:session.pop('guest_scope',None)
     session['table_visit_id']=v.id;session['table_grant_hash']=digest;guest_scope()
     return jsonify(status='ok',visit_id=v.id)
+
+
+@bp.post('/api/kiosk/guest/disconnect')
+def disconnect_kiosk_guest():
+    # Local terminal detach only: do not close the visit or revoke QR grants
+    # belonging to other guests. The usual CSRF and same-origin guards apply.
+    for key in ('table_visit_id','table_grant_hash','guest_scope'):
+        session.pop(key,None)
+    return jsonify(status='ok')
 
 
 @bp.post('/api/pos/visits/<int:visit_id>/orders')

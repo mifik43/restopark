@@ -1,0 +1,61 @@
+/* Touch-sized local terminals. Scoped to kiosk routes, not ordinary menus. */
+body.kiosk-guest, body.kiosk-pos, body.kiosk-login { font-size: 18px; }
+.kiosk-guest [hidden], .kiosk-pos [hidden] { display: none !important; }
+.kiosk-guest button, .kiosk-pos button, .kiosk-pos select, .kiosk-pos input,
+.kiosk-login button, .kiosk-login input { min-height: 48px; touch-action: manipulation; }
+.kiosk-guest .container { max-width: 1600px; width: min(96%, 1600px); }
+.kiosk-guest header, .kiosk-guest .header-content { min-height: 64px; }
+.kiosk-guest header { position: static; }
+.kiosk-guest nav { top: 0; }
+.kiosk-mode-label { color: #fff; font-size: clamp(20px, 3vw, 30px); margin: 0; }
+.kiosk-guest .nav-container { gap: 12px; flex-wrap: wrap; padding-inline: 16px; }
+.kiosk-guest .theme-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 48px; min-height: 48px; margin: 0; }
+.kiosk-guest .category-nav { display: flex; flex: 1 1 260px; overflow-x: auto; }
+.kiosk-guest .category-nav a, .kiosk-guest .mobile-categories a, .kiosk-guest .drinks-tab { font-size: 18px; padding: 14px 18px; min-height: 48px; }
+.kiosk-guest .nav-right { margin-left: auto; }
+.kiosk-guest .kiosk-cart { position: relative; display: flex; align-items: center; gap: 8px; border: 0; border-radius: 12px; background: #d32f2f; color: white; font: bold 18px system-ui; padding: 12px 18px; }
+.kiosk-guest .kiosk-cart .cart-count { position: static; min-width: 24px; min-height: 24px; color: #202936; background: #fff; font-size: 16px; }
+.kiosk-guest .kiosk-cart:disabled, .kiosk-guest button:disabled { opacity: .5; cursor: not-allowed; }
+.kiosk-guest .menu-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: 20px; }
+.kiosk-guest .card-title { font-size: clamp(19px, 2.5vw, 24px); }
+.kiosk-guest .add-to-cart { font-size: 18px; padding: 12px 18px; border-radius: 10px; }
+.kiosk-guest .add-to-cart:enabled { color: white; background: #d32f2f; }
+.kiosk-guest .cart-content { max-width: 760px; max-height: 90vh; }
+.kiosk-guest .cart-item-controls button { width: 48px; min-height: 48px; font-size: 24px; }
+.kiosk-guest .cart-checkout { font-size: 20px; min-height: 56px; }
+.kiosk-guest .call-waiter-btn { position: static; transform: none; margin: 24px auto; width: min(94%,400px); }
+.kiosk-guest footer { display: none; }
+.kiosk-pair-panel { border: 1px solid var(--border-color); border-radius: 14px; padding: 16px; margin: 12px 0; background: var(--card-bg); }
+.kiosk-pair-panel h2 { font-size: 22px; margin: 0 0 8px; }
+.kiosk-pair-panel p { margin: 8px 0; }
+.kiosk-pair-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.kiosk-pair-row input { flex: 1 1 230px; min-width: 0; max-width: 100%; padding: 12px; min-height: 48px; font: inherit; border: 1px solid #9daaba; border-radius: 8px; }
+.kiosk-pair-row button { padding: 10px 16px; border-radius: 8px; border: 1px solid #68788c; font: 600 16px system-ui; background: #e6edf6; color: #202936; }
+#kioskPairBtn { color: #fff; background: #2563eb; }
+#kioskGuestStatus { font-weight: 600; }
+.kiosk-note { font-size: 15px; }
+.kiosk-pos main { max-width: 1700px; }
+.kiosk-pos .table { min-height: 110px; }
+.kiosk-pos .catalog { max-height: 45vh; }
+.kiosk-pos #send { min-height: 58px; width: 100%; font-size: 20px; }
+.kiosk-pos .kiosk-config { margin-top: 20px; }
+.kiosk-pos .kiosk-config summary { cursor: pointer; min-height: 48px; padding: 12px; font-weight: 700; }
+.kiosk-pos header nav { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.kiosk-pos header a { display: inline-flex; align-items: center; min-height: 44px; margin: 0; }
+.kiosk-login .container { max-width: min(92vw, 520px) !important; }
+/* A wide POS kiosk keeps the hall visible while the order pane scrolls. */
+@media (min-width: 851px) {
+  body.kiosk-pos { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+  .kiosk-pos header { flex: 0 0 auto; }
+  .kiosk-pos main { flex: 1 1 auto; min-height: 0; width: 100%; overflow: hidden; align-items: stretch; }
+  .kiosk-pos main > article { overflow: auto; min-height: 0; overscroll-behavior: contain; }
+}
+@media (max-width: 600px) {
+  .kiosk-guest .nav-container { display: flex; }
+  .kiosk-guest .category-nav { flex-basis: 100%; }
+  .kiosk-guest .menu-grid { grid-template-columns: minmax(0,1fr); }
+  .kiosk-guest .logo-container { width: 110px; }
+  .kiosk-guest .logo-container img { max-width: 110px; }
+  .kiosk-pair-row button { flex: 1 1 150px; }
+  .kiosk-pos .metrics { grid-template-columns: minmax(0,1fr); }
+}

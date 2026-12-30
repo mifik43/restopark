@@ -1,13 +1,14 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Вход в CRM</title>
+    <title>{% if kiosk %}RESTOPARK · Вход POS-терминала{% else %}Вход в CRM{% endif %}</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link href="/static/vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
+    {% if kiosk %}<link rel="stylesheet" href="{{ url_for('static', filename='css/kiosk.css') }}">{% endif %}
 </head>
-<body class="bg-light">
+<body class="bg-light{% if kiosk %} kiosk-login{% endif %}">
     <div class="container mt-5" style="max-width: 400px;">
-        <h2 class="mb-4">Вход сотрудника</h2>
+        <h2 class="mb-4">{% if kiosk %}Вход сотрудника POS{% else %}Вход сотрудника{% endif %}</h2>{% if kiosk %}<p>Локальный терминал. Войдите под своей учётной записью сотрудника.</p>{% endif %}
         {% if error %}
             <div class="alert alert-danger">{{ error }}</div>
         {% endif %}

@@ -268,3 +268,36 @@ def test_staff_retry_key_never_rebinds_to_other_account_or_actor():
         assert sorted((o.visit_id,o.total_price) for o in Order.query.all())==sorted([(v1,500),(v2,250)])
         assert OrderEvent.query.filter_by(event_type='created').count()==2
         assert Order.query.filter_by(paid=True).count()==0
+
+
+def test_local_kiosk_modes_keep_staff_roles_qr_scope_and_csrf():
+    admin,a,_,tables=setup_hall();v1=open_table(admin,a,tables[0]);v2=open_table(admin,a,tables[1]);q1=issue(admin,a,v1);q2=issue(admin,a,v2)
+    guest=app.test_client();g=token(guest,'/kiosk/guest')
+    page=guest.get('/kiosk/guest');assert page.headers['Cache-Control']=='no-store' and 'noindex' in page.headers['X-Robots-Tag']
+    assert 'Гостевой терминал' in page.get_data(as_text=True) and guest.get('/api/pos/hall').status_code==401
+    assert guest_order(guest,g).status_code==403
+    assert guest.post('/api/table/join',json={'token':q1}).status_code==400
+    assert post(guest,g,'/api/table/join',{'token':q2,'expected_visit_id':v1}).status_code==409
+    assert guest_order(guest,g).status_code==403
+    joined=post(guest,g,'/api/table/join',{'token':q1,'expected_visit_id':v1});assert joined.status_code==200 and joined.json['visit_id']==v1
+    assert 'Ваш стол: Стол 1' in guest.get('/kiosk/guest').get_data(as_text=True)
+    g=token(guest,'/kiosk/guest');key=str(uuid.uuid4());accepted=guest_order(guest,g,v1,key=key);assert accepted.status_code==200 and accepted.json['visit_id']==v1
+    assert guest.post('/api/kiosk/guest/disconnect',json={}).status_code==400
+    assert post(guest,g,'/api/kiosk/guest/disconnect',{},Origin='https://unrelated.invalid').status_code==403
+    assert post(guest,g,'/api/kiosk/guest/disconnect').status_code==200
+    assert guest_order(guest,g,v1).status_code==403
+    other=app.test_client();other_token=join(other,q1);assert guest_order(other,other_token,v1).status_code==200
+    with app.app_context():assert db.session.get(DiningVisit,v1).closed_at is None and Order.query.count()==2
+    staff=app.test_client();t=token(staff,'/kiosk/pos')
+    assert 'Вход сотрудника POS' in staff.get('/kiosk/pos').get_data(as_text=True)
+    assert staff.post('/kiosk/pos',data={'username':'waiter','password':TEST_PASSWORD}).status_code==400
+    denied=staff.post('/kiosk/pos',data={'username':'kitchen','password':TEST_PASSWORD,'csrf_token':t});assert denied.status_code==403
+    assert staff.get('/api/pos/hall').status_code==401
+    t=token(staff,'/kiosk/pos');logged=staff.post('/kiosk/pos',data={'username':'waiter','password':TEST_PASSWORD,'csrf_token':t});assert logged.status_code==302 and logged.location.endswith('/kiosk/pos')
+    page=staff.get('/kiosk/pos');assert 'POS-терминал' in page.get_data(as_text=True) and page.headers['Cache-Control']=='no-store'
+    assert 'roomForm' not in page.get_data(as_text=True) and staff.get('/api/pos/hall').status_code==200
+    assert 'kiosk-pos' in staff.get('/pos').get_data(as_text=True)
+    t=token(staff,'/kiosk/pos');assert staff.post('/kiosk/pos/logout').status_code==400
+    # Logging out from a linked work screen must also return to the kiosk.
+    logged_out=staff.post('/admin/logout',data={'csrf_token':t});assert logged_out.status_code==302 and logged_out.location.endswith('/kiosk/pos')
+    assert staff.get('/api/pos/hall').status_code==401

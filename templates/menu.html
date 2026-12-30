@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="theme-color" content="#1a1a1a">
-    <title>RESTOPARK — Меню</title>
+    <title>RESTOPARK — {% if kiosk %}Гостевой киоск{% else %}Меню{% endif %}</title>
     <link rel="stylesheet" href="/static/vendor/fontawesome/css/fontawesome.min.css"><link rel="stylesheet" href="/static/vendor/fontawesome/css/solid.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <style>
@@ -131,8 +131,9 @@
             }
         }
     </style>
+    {% if kiosk %}<link rel="stylesheet" href="{{ url_for('static', filename='css/kiosk.css') }}">{% endif %}
 </head>
-<body>
+<body{% if kiosk %} class="kiosk-guest"{% endif %}>
     <!-- Header -->
     <header>
         <div class="container header-content">
@@ -142,10 +143,10 @@
                 </div>
                 <button class="mobile-menu-btn" id="mobileMenuBtn"><i class="fas fa-bars"></i></button>
             </div>
-            <div class="contact-info">
+            {% if kiosk %}<h1 class="kiosk-mode-label">Гостевой терминал</h1>{% else %}<div class="contact-info">
                 <p><i class="fas fa-map-marker-alt"></i> г. Самара Южное шоссе 5</p>
                 <p><i class="fas fa-clock"></i> Пн-Вс: 10:00 - 22:00</p>
-            </div>
+            </div>{% endif %}
         </div>
     </header>
 
@@ -158,11 +159,12 @@
                 {% endfor %}
             </div>
             <div class="nav-right">
-                <a href="/" class="back-home"><i class="fas fa-arrow-left"></i><span>Назад</span></a>
+                {% if kiosk %}<button type="button" class="cart-icon kiosk-cart" id="cartIcon" aria-label="Корзина"><i class="fas fa-shopping-cart"></i><span>Корзина</span><span class="cart-count" id="cartCount">0</span></button>
+                {% else %}<a href="/" class="back-home"><i class="fas fa-arrow-left"></i><span>Назад</span></a>
                 <div class="cart-icon" id="cartIcon">
                     <i class="fas fa-shopping-cart"></i>
                     <span class="cart-count" id="cartCount">0</span>
-                </div>
+                </div>{% endif %}
                 <a href="#" class="theme-btn" id="themeToggleBtn">🌓</a>
             </div>
         </div>
@@ -185,6 +187,18 @@
         {% elif not allow_unassigned_orders %}<strong>Меню доступно для просмотра.</strong> Для заказа и вызова официанта отсканируйте QR-код вашего стола или обратитесь к сотруднику.
         {% endif %}
         <p id="cartContextNotice" role="status" hidden></p>
+        {% if kiosk %}
+        <section class="kiosk-pair-panel" aria-labelledby="kioskPairHeading">
+            <form id="kioskPairForm" {% if table_context %}hidden{% endif %}>
+                <h2 id="kioskPairHeading">Подключить открытый счёт</h2>
+                <p>Сотрудник открывает стол в POS и выдаёт QR. Отсканируйте его сканером или вставьте локальную QR-ссылку.</p>
+                <label for="kioskQr">QR-ссылка или код</label><div class="kiosk-pair-row"><input id="kioskQr" type="password" required maxlength="512" autocomplete="off" spellcheck="false" placeholder="QR открытого счёта"><button type="submit" id="kioskPairBtn">Подключить</button></div>
+            </form>
+            <p id="kioskGuestStatus" role="status" aria-live="polite"></p>
+            <div class="kiosk-pair-row"><button type="button" id="kioskRefresh">Обновить меню / стол</button><button type="button" id="kioskDisconnect" {% if not table_context %}hidden{% endif %}>Отключить стол</button><button type="button" id="kioskClearRecovery" hidden>Сбросить черновик после сверки сотрудником</button></div>
+            <p class="kiosk-note">Заказы добавляются к открытому счёту; оплата только у сотрудника или на кассе. Отключение не закрывает счёт и не отзывает QR других гостей.</p>
+        </section>
+        {% endif %}
     </aside>
     <!-- Основной контент -->
     <main class="container">
@@ -397,10 +411,13 @@
         });
 
         // --- Помощь ---
+        const kioskMode = {{ kiosk|default(false)|tojson }};
+        let kioskRecoveryScope=null,kioskStorageFailed=false;
         const tableContext = {{ table_context|default(none)|tojson }};
         const allowOrders = Boolean(tableContext) || {{ allow_unassigned_orders|default(false)|tojson }};
         const visitScope = tableContext ? String(tableContext.visit_id) : 'unassigned';
         function requireTable() {
+            if(kioskMode&&(kioskRecoveryScope||kioskStorageFailed)){showToast('Сначала сотрудник должен проверить предыдущий заказ или хранилище терминала.');return false;}
             if (allowOrders) return true;
             showToast('Отсканируйте QR-код вашего стола или обратитесь к официанту.');
             return false;
@@ -441,33 +458,44 @@
 
         // --- Корзина ---
         let cart = [];
-        const cartKey = 'restoparkCart:' + visitScope;
-        const pendingStorageKey = 'restoparkPending:' + visitScope;
+        const prefix=kioskMode?'restoparkKiosk':'restopark';
+        const scopeStorageKey=prefix+'CartScope';
+        const cartKey = prefix+'Cart:' + visitScope;
+        const pendingStorageKey = prefix+'Pending:' + visitScope;
         try {
-            const previousScope = localStorage.getItem('restoparkCartScope');
-            const oldKey = previousScope ? 'restoparkCart:' + previousScope : 'cart';
+            const previousScope = localStorage.getItem(scopeStorageKey);
+            const oldKey = previousScope ? prefix+'Cart:' + previousScope : kioskMode?null:'cart';
+            const oldPendingKey=previousScope?prefix+'Pending:'+previousScope:kioskMode?null:'restoparkPendingOrder';
             if (previousScope !== visitScope) {
-                const remaining = JSON.parse(localStorage.getItem(oldKey) || '[]');
-                if (Array.isArray(remaining) && remaining.length) {
-                    const warning = document.getElementById('cartContextNotice');
-                    warning.hidden = false;
-                    warning.textContent = 'Стол изменился. Корзина предыдущего стола сброшена. Если заказ уже отправлялся, уточните его у официанта.';
+                // A shared kiosk may lose its table grant during an uncertain
+                // checkout. Never delete or attach that frozen draft to a new visit.
+                if(kioskMode&&previousScope&&oldPendingKey&&localStorage.getItem(oldPendingKey)!==null){
+                    if(!/^[1-9]\d*$/.test(previousScope)||!Number.isSafeInteger(Number(previousScope)))kioskStorageFailed=true;
+                    else kioskRecoveryScope=previousScope;
+                }else{
+                    const remaining=oldKey?JSON.parse(localStorage.getItem(oldKey)||'[]'):[];
+                    if (Array.isArray(remaining) && remaining.length) {
+                        const warning = document.getElementById('cartContextNotice');
+                        warning.hidden = false;
+                        warning.textContent = 'Стол изменился. Корзина предыдущего стола сброшена. Если заказ уже отправлялся, уточните его у официанта.';
+                    }
+                    if(oldKey)localStorage.removeItem(oldKey);
+                    if(oldPendingKey)localStorage.removeItem(oldPendingKey);
+                    localStorage.removeItem(cartKey);localStorage.removeItem(pendingStorageKey);
+                    localStorage.setItem(scopeStorageKey,visitScope);
                 }
-                localStorage.removeItem(oldKey);
-                localStorage.removeItem(previousScope ? 'restoparkPending:' + previousScope : 'restoparkPendingOrder');
-                // A context change must never revive a draft from an earlier visit.
-                localStorage.removeItem(cartKey);
-                localStorage.removeItem(pendingStorageKey);
-                localStorage.setItem('restoparkCartScope', visitScope);
             }
-        } catch (_) {}
+        } catch (_) {if(kioskMode)kioskStorageFailed=true;}
         try {
-            const storedCart = JSON.parse(localStorage.getItem(cartKey) || '[]');
-            if (Array.isArray(storedCart)) cart = storedCart.filter(i =>
-                i && Number.isSafeInteger(Number(i.id)) && Number(i.id) > 0 &&
-                Number.isSafeInteger(i.quantity) && i.quantity > 0 &&
-                typeof i.name === 'string' && Number.isFinite(i.price));
-        } catch (_) { /* A damaged cart must not stop the menu. */ }
+            if(!kioskRecoveryScope&&!kioskStorageFailed){
+                const storedCart = JSON.parse(localStorage.getItem(cartKey) || '[]');
+                if (Array.isArray(storedCart)) cart = storedCart.filter(i =>
+                    i && Number.isSafeInteger(Number(i.id)) && Number(i.id) > 0 &&
+                    Number.isSafeInteger(i.quantity) && i.quantity > 0 &&
+                    typeof i.name === 'string' && Number.isFinite(i.price));
+                if(kioskMode&&(!Array.isArray(storedCart)||cart.length!==storedCart.length))kioskStorageFailed=true;
+            }
+        } catch (_) {if(kioskMode)kioskStorageFailed=true;}
         let pendingKey = null;
         let sendingOrder = false;
         let lastOrder = null;
@@ -481,30 +509,35 @@
         }
         // Persist an in-flight key only with its exact cart so reload can safely retry.
         try {
-            const pending = JSON.parse(localStorage.getItem(pendingStorageKey) || 'null');
-            if (pending && pending.cart === JSON.stringify(cart) &&
-                /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pending.key)) pendingKey = pending.key;
-        } catch (_) {}
+            if(!kioskRecoveryScope&&!kioskStorageFailed){
+                const raw=localStorage.getItem(pendingStorageKey);
+                const pending = JSON.parse(raw || 'null');
+                if (pending && pending.cart === JSON.stringify(cart) &&
+                    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pending.key)) pendingKey = pending.key;
+                else if(kioskMode&&raw!==null)kioskStorageFailed=true;
+            }
+        } catch (_) {if(kioskMode)kioskStorageFailed=true;}
         function persistKey() {
             try {
-                if (pendingKey) localStorage.setItem(pendingStorageKey, JSON.stringify({key: pendingKey, cart: JSON.stringify(cart)}));
-                else localStorage.removeItem(pendingStorageKey);
-            } catch (_) {}
+                if (pendingKey){const record=JSON.stringify({key:pendingKey,cart:JSON.stringify(cart)});localStorage.setItem(pendingStorageKey,record);return localStorage.getItem(pendingStorageKey)===record;}
+                localStorage.removeItem(pendingStorageKey);return localStorage.getItem(pendingStorageKey)===null;
+            } catch (_) {return false;}
         }
         function saveCart() {
-            try { localStorage.setItem(cartKey, JSON.stringify(cart)); } catch (_) {}
+            try {const record=JSON.stringify(cart);localStorage.setItem(cartKey,record);return localStorage.getItem(cartKey)===record;} catch (_) {return false;}
         }
         function mayEditPending() {
+            if(kioskMode&&pendingKey){showToast('Повторите неподтверждённый заказ без изменений или попросите сотрудника сверить его.');return false;}
             return !pendingKey || confirm('Предыдущая отправка не подтверждена. Проверьте заказ у официанта перед изменением корзины, чтобы не создать дубль. Изменить корзину?');
         }
         function cartEdited() {
             pendingKey = null; lastOrder = null;
-            persistKey(); saveCart(); updateCartCount(); renderCart();
+            const saved=saveCart(),cleared=persistKey();if(kioskMode&&(!saved||!cleared))kioskStorageFailed=true;updateCartCount();renderCart();
         }
         function updateCartCount() {
             const total = cart.reduce((sum, i) => sum + i.quantity, 0);
             document.getElementById('cartCount').textContent = total;
-            document.getElementById('cartIcon').style.color = total > 0 ? '#d32f2f' : '';
+            if(!kioskMode)document.getElementById('cartIcon').style.color = total > 0 ? '#d32f2f' : '';updateKioskControls();
         }
         function addToCart(id, name, price, modifiers) {
             if (sendingOrder || !requireTable() || !mayEditPending()) return;
@@ -542,6 +575,7 @@
             return button;
         }
         function renderCart() {
+            updateKioskControls();
             let cartModal = document.getElementById('cartModal');
             if (!cartModal) {
                 cartModal = element('div', 'cart-modal');
@@ -622,7 +656,10 @@
             sendingOrder = true;
             try {
                 if (!pendingKey) pendingKey = orderKey();
-                persistKey(); renderCart();
+                if(kioskMode){
+                    if(!saveCart()||!persistKey()){showToast('Не удалось сохранить заказ в терминале. Запрос не отправлен; обратитесь к сотруднику.');return;}
+                }else persistKey();
+                renderCart();
                 const response = await fetch('/api/order/create', {
                     method: 'POST',
                     headers: {...csrfHeaders, 'Idempotency-Key': pendingKey},
@@ -638,12 +675,74 @@
                 if (!OrderReceipt.matches(data,{key:pendingKey,visitId:tableContext?Number(visitScope):null,expectedTotal})) throw new Error('Некорректное подтверждение заказа');
                 lastOrder = data;
                 cart = []; pendingKey = null;
-                saveCart(); persistKey(); updateCartCount();
+                // Do not remove the durable retry key unless the old cart was
+                // actually replaced. Otherwise a reload could send it again
+                // with a new key after a confirmed order.
+                const saved=saveCart(),cleared=saved&&persistKey();
+                if(kioskMode&&(!saved||!cleared)){kioskStorageFailed=true;showToast('Заказ принят. Новые заказы заблокированы до проверки локального хранилища сотрудником.');}
+                updateCartCount();
             } catch (_) {
                 showToast('Не удалось подтвердить заказ. Повторите отправку без изменений.');
             } finally {
                 sendingOrder = false; renderCart();
             }
+        }
+
+        function updateKioskControls(){
+            if(!kioskMode)return;
+            const blocked=Boolean(kioskRecoveryScope||kioskStorageFailed),ready=Boolean(tableContext)&&!blocked;
+            const status=document.getElementById('kioskGuestStatus');
+            status.textContent=kioskStorageFailed?'Хранилище терминала недоступно или повреждено. Попросите сотрудника сверить заказы.':kioskRecoveryScope?'Неподтверждённый заказ счёта №'+kioskRecoveryScope+'. Повторно подключите именно этот счёт или попросите сотрудника сверить его.':pendingKey?'Заказ не подтверждён. Откройте корзину и повторите без изменений.':ready?'Терминал подключён к открытому счёту.':'Для заказа сотрудник должен подключить открытый счёт.';
+            document.getElementById('kioskPairForm').hidden=Boolean(tableContext)&&!kioskRecoveryScope;
+            document.getElementById('kioskPairBtn').disabled=kioskStorageFailed||sendingOrder;
+            document.getElementById('kioskDisconnect').disabled=!ready||Boolean(pendingKey)||sendingOrder;
+            document.getElementById('kioskClearRecovery').hidden=!(blocked||pendingKey);
+            document.getElementById('kioskClearRecovery').disabled=sendingOrder;
+            document.getElementById('kioskRefresh').disabled=sendingOrder;
+            document.getElementById('cartIcon').disabled=!ready||sendingOrder;
+            document.getElementById('callWaiterBtn').disabled=!ready||sendingOrder;
+            document.querySelectorAll('.add-to-cart').forEach(button=>button.disabled=!ready||Boolean(pendingKey)||sendingOrder);
+        }
+        function kioskToken(raw){
+            const value=raw.trim(),pattern=/^[A-Za-z0-9_-]{43}$/;
+            if(pattern.test(value))return value;
+            let u;try{u=new URL(value);}catch(_){throw new Error('Вставьте локальную QR-ссылку или код открытого счёта.');}
+            if(u.origin!==location.origin||u.pathname!=='/table/join'||u.search||u.username||u.password||!pattern.test(u.hash.slice(1)))throw new Error('Нужна QR-ссылка этого локального ресторана.');
+            return u.hash.slice(1);
+        }
+        if(kioskMode){
+            const form=document.getElementById('kioskPairForm'),input=document.getElementById('kioskQr'),pairButton=document.getElementById('kioskPairBtn'),status=document.getElementById('kioskGuestStatus');
+            form.addEventListener('submit',async e=>{
+                e.preventDefault();if(pairButton.disabled||sendingOrder||kioskStorageFailed)return;pairButton.disabled=true;
+                try{
+                    const token=kioskToken(input.value);input.value='';
+                    const body={token,...(kioskRecoveryScope?{expected_visit_id:Number(kioskRecoveryScope)}:{})};
+                    const response=await fetch('/api/table/join',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrfToken},body:JSON.stringify(body)});
+                    const result=await response.json().catch(()=>({}));
+                    if(!response.ok||result.status!=='ok'||!Number.isSafeInteger(result.visit_id)||result.visit_id<=0||(kioskRecoveryScope&&result.visit_id!==Number(kioskRecoveryScope)))throw new Error(result.error||'Подключение не подтверждено.');
+                    location.replace('/kiosk/guest');
+                }catch(err){input.value='';status.textContent=err instanceof TypeError?'Нет связи с рестораном. Повторите подключение.':err.message;pairButton.disabled=false;}
+            });
+            document.getElementById('kioskRefresh').addEventListener('click',()=>{if(!sendingOrder)location.reload();});
+            document.getElementById('kioskDisconnect').addEventListener('click',async()=>{
+                if(sendingOrder||pendingKey||kioskRecoveryScope||kioskStorageFailed)return;
+                if(!confirm(cart.length?'Отключить стол и удалить неотправленную корзину? Счёт останется открытым.':'Отключить этот терминал от стола? Счёт останется открытым.'))return;
+                const button=document.getElementById('kioskDisconnect');button.disabled=true;
+                try{
+                    const response=await fetch('/api/kiosk/guest/disconnect',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrfToken},body:'{}'});
+                    const result=await response.json().catch(()=>({}));if(!response.ok||result.status!=='ok')throw new Error(result.error||'Отключение не подтверждено.');
+                    localStorage.removeItem(cartKey);localStorage.removeItem(pendingStorageKey);localStorage.removeItem(scopeStorageKey);location.replace('/kiosk/guest');
+                }catch(err){status.textContent='Не удалось подтвердить отключение. Обновите стол; не передавайте терминал другому гостю.';button.disabled=false;}
+            });
+            document.getElementById('kioskClearRecovery').addEventListener('click',()=>{
+                if(sendingOrder||!confirm('Сотрудник проверил предыдущий счёт и состав заказа в POS? Удалится только локальный черновик, не заказ на кухне. Продолжить?'))return;
+                try{
+                    const old=localStorage.getItem(scopeStorageKey)||visitScope;
+                    localStorage.removeItem(prefix+'Cart:'+old);localStorage.removeItem(prefix+'Pending:'+old);
+                    if(old!==visitScope){localStorage.removeItem(cartKey);localStorage.removeItem(pendingStorageKey);}
+                    localStorage.removeItem(scopeStorageKey);location.reload();
+                }catch(_){status.textContent='Не удалось очистить локальное хранилище. Обратитесь к сотруднику.';}
+            });
         }
 
         function showToast(msg) {
