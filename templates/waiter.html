@@ -37,16 +37,17 @@
         {% include '_help_calls.html' %}
 
         <div class="row">
-            <!-- Колонка "Готовятся" -->
-            <div class="col-md-6 mb-4">
-                <div class="col-header">👨‍🍳 Приняты / готовятся</div>
-                <div id="cookingOrders">Загрузка...</div>
+            <!-- На узком экране сначала блюда, которые официант уже может
+                 выдать. На широком экране привычные две колонки сохранены.
+                 Порядок DOM также ставит доступные действия первыми. -->
+            <div class="col-md-6 mb-4 order-md-2" role="region" aria-labelledby="readyHeading">
+                <h2 class="col-header" id="readyHeading">✅ Готовы к выдаче</h2>
+                <div id="readyOrders">Загрузка...</div>
             </div>
 
-            <!-- Колонка "Готовы к выдаче" -->
-            <div class="col-md-6 mb-4">
-                <div class="col-header">✅ Готовы к выдаче</div>
-                <div id="readyOrders">Загрузка...</div>
+            <div class="col-md-6 mb-4 order-md-1" role="region" aria-labelledby="cookingHeading">
+                <h2 class="col-header" id="cookingHeading">👨‍🍳 Приняты / готовятся</h2>
+                <div id="cookingOrders">Загрузка...</div>
             </div>
         </div>
     </div>
