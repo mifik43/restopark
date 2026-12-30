@@ -387,6 +387,14 @@ def order_error(message, status=400):
     return jsonify(error=message), status
 
 
+def menu_checkout_rejected(message, key, visit_id):
+    # Only called after the locked visit's existing-order check and before any
+    # order insertion. An ordinary conflict is not proof of a declined checkout.
+    if visit_id is None:
+        return order_error(message, 409)
+    return jsonify(error=message, code='menu_changed', request_key=key, visit_id=visit_id), 409
+
+
 def parse_order(data, *, allow_courses=False):
     cart = data.get('cart')
     if not isinstance(cart, list) or not 1 <= len(cart) <= 100:
@@ -516,7 +524,7 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
                 db.session.rollback();return order_error('У стола слишком много активных порций. Обратитесь к официанту.',429)
         items=MenuItem.query.filter(MenuItem.id.in_(menu_ids)).order_by(MenuItem.id).with_for_update().all()
         if len(items)!=len(menu_ids) or any(not item.available_for_order or item.price<0 for item in items):
-            db.session.rollback();return order_error('Одно из блюд недоступно. Обновите меню.',409)
+            db.session.rollback();return menu_checkout_rejected('Одно из блюд недоступно. Обновите меню.',key,bound_id)
         menu_by_id={item.id:item for item in items}
         lines=[]; total=0
         try:
@@ -527,7 +535,7 @@ def place_order(*,scope,source,visit_id=None,actor_id=None):
                 # Quotes are assertions, never client-controlled prices. Do not
                 # create a new order at a different amount than the UI showed.
                 if (ident, options) in quotes and quotes[(ident, options)] != price:
-                    raise ValueError(f'Цена блюда «{item.name}» изменилась. Удалите позицию и добавьте её заново из обновлённого меню.')
+                    db.session.rollback();return menu_checkout_rejected(f'Цена блюда «{item.name}» изменилась. Удалите позицию и добавьте её заново из обновлённого меню.',key,bound_id)
                 recipe_id,ingredients=recipe_plan(item,options,quantity)
                 total+=price*quantity
                 lines.append((item,quantity,price,snapshots,recipe_id,ingredients,course))

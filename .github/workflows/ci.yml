@@ -78,6 +78,7 @@ jobs:
             /vendor/
             /scripts/vendor_browser_assets.py
             /scripts/check_git_artifacts.py
+            /scripts/launch_kiosk.py
             /tests/
             /templates/
             /migrations/
@@ -134,6 +135,7 @@ jobs:
           python tests/browser_smoke.py
           python tests/browser_pos_smoke.py
           python tests/browser_pos_drafts_smoke.py
+          POS_DRAFT_VIEWPORT_WIDTH=320 python tests/browser_pos_drafts_smoke.py
           KIOSK_VIEWPORT_WIDTH=320 python tests/browser_kiosk_smoke.py
           KIOSK_VIEWPORT_WIDTH=1100 python tests/browser_kiosk_smoke.py
           python tests/browser_reservations_smoke.py

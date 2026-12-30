@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix='rp-production-browser-') as tmp:
         DISABLE_CAMERAS='1',UPLOAD_FOLDER=tmp, ADMIN_USERNAME='',ADMIN_PASSWORD='',PRINTER_TYPE='file',PRINTER_FILE_PATH=tmp+'/receipt.bin')
     from app import app
     from models import db,StaffUser
-    from stock_models import StockWarehouse,StockProduct,StockBalance,StockDocument
+    from stock_models import StockWarehouse,StockProduct,StockBalance,StockDocument,StockMovement
     from cost_models import StockCostLayer
     from production_models import ProductionRun,ProductionCard
     from batch_policy import business_date
@@ -80,11 +80,46 @@ with tempfile.TemporaryDirectory(prefix='rp-production-browser-') as tmp:
             expect(admin.locator('#productSelect')).to_have_value(str(dough_id))
             expect(admin.locator('#versions')).to_contain_text('Версия 1 · Действует')
             expect(admin.locator('#runForm')).to_be_visible()
+            # Exact baseline defect: switching to Flour on a failed card GET
+            # left Dough actionable and could post its real stock movement.
+            card_posts=[];admin.on('request',lambda r:card_posts.append(r.url) if r.method=='POST' and '/api/production/cards' in r.url else None)
+            admin.evaluate("()=>{window.detachedDoughCard=document.querySelector('#versions button');window.detachedRetire=document.querySelector('#retireCard')}")
+            target='**/api/production/cards?product_id='+str(flour_id)
+            admin.route(target,lambda route:route.fulfill(status=503,json={'error':'card list unavailable'}),times=1)
+            admin.locator('#productSelect').select_option(str(flour_id));expect(admin.locator('#error')).to_contain_text('card list unavailable')
+            expect(admin.locator('#versions button')).to_have_count(0);expect(admin.locator('#cardDetail')).not_to_contain_text('Dough');expect(admin.locator('#runForm')).to_be_hidden();expect(admin.locator('#newCard')).to_be_disabled()
+            admin.evaluate("()=>{window.detachedDoughCard.click();window.detachedRetire.click();document.querySelector('#runForm').dispatchEvent(new Event('submit',{cancelable:true,bubbles:true}))}")
+            assert not card_posts
+            def wrong_product(route):
+                actual=route.fetch(url=base+'/api/production/cards?product_id='+str(dough_id));assert actual.status==200
+                route.fulfill(response=actual)
+            admin.route(target,wrong_product,times=1);admin.locator('#refresh').click();expect(admin.locator('#error')).to_contain_text('не соответствует выбранному товару')
+            expect(admin.locator('#versions button')).to_have_count(0);expect(admin.locator('#runForm')).to_be_hidden();expect(admin.locator('#newCard')).to_be_disabled()
+            admin.locator('#refresh').click();expect(admin.locator('#versions')).to_contain_text('нет техкарты');expect(admin.locator('#newCard')).to_be_enabled();admin.locator('#newCard').click()
+            expect(admin.locator('#standardOutput')).to_have_value('');expect(admin.locator('#cardIngredients select')).to_have_value('');admin.locator('#instructions').fill('Unsaved Flour draft')
+            admin.route('**/api/production/catalog',lambda route:route.fulfill(status=503,json={'error':'catalog unavailable'}),times=1)
+            admin.locator('#refresh').click();expect(admin.locator('#error')).to_contain_text('catalog unavailable');expect(admin.locator('#cardForm')).to_be_visible();expect(admin.locator('#instructions')).to_have_value('Unsaved Flour draft');expect(admin.locator('#cardForm button[type=submit]')).to_be_disabled()
+            admin.locator('#refresh').click();expect(admin.locator('#instructions')).to_have_value('Unsaved Flour draft');expect(admin.locator('#cardForm button[type=submit]')).to_be_enabled();admin.locator('#cancelCard').click()
+            admin.locator('#productSelect').select_option(str(dough_id));expect(admin.locator('#runCard')).to_contain_text('Dough');expect(admin.locator('#runForm')).to_be_visible()
+            with app.app_context():assert ProductionCard.query.count()==1 and ProductionRun.query.count()==StockMovement.query.count()==0 and db.session.get(StockBalance,(main_id,flour_id)).quantity_base==6000
+            assert not card_posts
             admin.locator('#source').select_option(str(main_id));admin.locator('#destination').select_option(str(prep_id))
             admin.locator('#useNorms').click()
             expect(admin.locator('#actualOutput')).to_have_value('1.5')
             admin.locator('#actualOutput').fill('1.4')
             admin.locator('#expiry').fill(expires);admin.locator('#runReason').fill('Actual weighed yield')
+            # Refresh failure for the same product keeps actual values, but
+            # hides/blocks posting until the exact published card is confirmed.
+            dough_cards='**/api/production/cards?product_id='+str(dough_id)
+            admin.route(dough_cards,lambda route:route.fulfill(status=503,json={'error':'same card unavailable'}),times=1);admin.locator('#refresh').click();expect(admin.locator('#error')).to_contain_text('same card unavailable');expect(admin.locator('#runForm')).to_be_hidden();expect(admin.locator('#newCard')).to_be_disabled();expect(admin.locator('#actualOutput')).to_have_value('1.4')
+            admin.evaluate("()=>document.querySelector('#runForm').dispatchEvent(new Event('submit',{cancelable:true,bubbles:true}))");assert not card_posts
+            def wrong_active(route):
+                actual=route.fetch();assert actual.status==200;data=actual.json();data['cards'][0]['status']='retired';route.fulfill(status=200,json=data)
+            admin.route(dough_cards,wrong_active,times=1);admin.locator('#refresh').click();expect(admin.locator('#error')).to_contain_text('действующая карта изменились');expect(admin.locator('#runForm')).to_be_hidden();expect(admin.locator('#newCard')).to_be_disabled()
+            def wrong_immutable_norm(route):
+                actual=route.fetch();assert actual.status==200;data=actual.json();data['cards'][0]['ingredients'][0]['quantity']='99';route.fulfill(status=200,json=data)
+            admin.route(dough_cards,wrong_immutable_norm,times=1);admin.locator('#refresh').click();expect(admin.locator('#error')).to_contain_text('Состав прежней версии не подтверждён');expect(admin.locator('#runForm')).to_be_hidden();expect(admin.locator('#newCard')).to_be_disabled();expect(admin.locator('#actualIngredients input')).to_have_value('2')
+            admin.locator('#refresh').click();expect(admin.locator('#runForm')).to_be_visible();expect(admin.locator('#actualOutput')).to_have_value('1.4');expect(admin.locator('#expiry')).to_have_value(expires);expect(admin.locator('#runReason')).to_have_value('Actual weighed yield');expect(admin.locator('#actualIngredients input')).to_have_value('2');expect(admin.locator('#source')).to_have_value(str(main_id));expect(admin.locator('#destination')).to_have_value(str(prep_id));assert not card_posts
             # Enough input remains for a duplicate run; a lost key could
             # cause a second batch, not merely an expected stock conflict.
             def wrong_card_reply(route):
@@ -113,8 +148,23 @@ with tempfile.TemporaryDirectory(prefix='rp-production-browser-') as tmp:
             expect(admin.locator('#productSelect')).to_have_value(str(dough_id))
             expect(admin.locator('#runDetail')).to_contain_text('факт 1.4')
             expect(admin.locator('#runDetail')).to_contain_text('0,66')
+            # A real concurrent publication changes the active immutable card.
+            # The first manager's same-product draft stays intact but may not
+            # silently adopt the second manager's new expected_published_id.
+            admin.locator('#newCard').click();admin.locator('#instructions').fill('Unsaved old Dough draft');admin.locator('#cardReason').fill('Unsaved reason');post_count=len(card_posts)
+            other=staff('admin',390);other.locator('#productSelect').select_option(str(dough_id));expect(other.locator('#runForm')).to_be_visible();other.locator('#newCard').click();other.locator('#cardReason').fill('Concurrent publication');other.get_by_role('button',name='Утвердить версию').click();expect(other.locator('#versions')).to_contain_text('Версия 2 · Действует');other.close()
+            admin.locator('#refresh').click();expect(admin.locator('#error')).to_contain_text('Действующая версия изменилась');expect(admin.locator('#cardForm')).to_be_visible();expect(admin.locator('#instructions')).to_have_value('Unsaved old Dough draft');expect(admin.locator('#cardForm button[type=submit]')).to_be_disabled();expect(admin.locator('#runForm')).to_be_hidden()
+            admin.evaluate("()=>document.querySelector('#cardForm').dispatchEvent(new Event('submit',{cancelable:true,bubbles:true}))");assert len(card_posts)==post_count
+            with app.app_context():assert ProductionCard.query.count()==2 and ProductionRun.query.count()==1
+            admin.locator('#cancelCard').click();admin.locator('#versions button').filter(has_text='Версия 2').click();expect(admin.locator('#runCard')).to_contain_text('версия 2');expect(admin.locator('#actualOutput')).to_have_value('')
             assert admin.evaluate('document.documentElement.scrollWidth <= innerWidth')
-            admin.locator('#runDetail a').click()
+            with app.app_context():run_id=ProductionRun.query.one().id;document_id=ProductionRun.query.one().document_id
+            route_detail='**/api/production/runs/'+str(run_id)
+            admin.route(route_detail,lambda route:route.fulfill(status=503,json={'error':'run detail unavailable'}),times=1);admin.get_by_role('button',name='Подробнее').click();expect(admin.locator('#error')).to_contain_text('run detail unavailable');expect(admin.locator('#runDetail a')).to_have_count(0)
+            def wrong_document(route):
+                actual=route.fetch();assert actual.status==200;data=actual.json();data['run']['document_id']+=1000;route.fulfill(status=200,json=data)
+            admin.route(route_detail,wrong_document,times=1);admin.get_by_role('button',name='Подробнее').click();expect(admin.locator('#error')).to_contain_text('не соответствует выбранному выпуску');expect(admin.locator('#runDetail a')).to_have_count(0)
+            admin.get_by_role('button',name='Подробнее').click();expect(admin.locator('#runDetail a')).to_have_attribute('href','/stock?document_id='+str(document_id));admin.locator('#runDetail a').click()
             expect(admin.locator('#documentDetail')).to_contain_text('Выпуск полуфабриката')
             expect(admin.locator('#documentTitle')).to_contain_text('Производство')
             admin.get_by_role('button',name='Партии и сроки').click()
@@ -129,11 +179,11 @@ with tempfile.TemporaryDirectory(prefix='rp-production-browser-') as tmp:
             expect(warehouse.locator('#newCard')).to_have_count(0)
             assert warehouse.evaluate('document.documentElement.scrollWidth <= innerWidth')
             with app.app_context():
-                assert ProductionRun.query.count()==1 and StockDocument.query.filter_by(origin='production').count()==1
+                assert ProductionRun.query.count()==1 and StockDocument.query.filter_by(origin='production').count()==1 and StockMovement.query.filter_by(document_id=document_id).count()==2
                 assert db.session.get(StockBalance,(main_id,flour_id)).quantity_base==4000
                 assert db.session.get(StockBalance,(prep_id,dough_id)).quantity_base==1400
             assert not errors,errors
             browser.close()
-            print('PASS: production browser quota blocks publication and actual batch, lost publication and wrong card acknowledgement exact replay, HTML 409 retains pending, product/card context restored, exact cost, lot trace, warehouse read-only.')
+            print('PASS: production browser quota blocks publication and actual batch, lost publication and wrong card acknowledgement exact replay, HTML 409 retains pending, product/card context restored, failed/wrong product reads and exact published context, same-card fact draft recovery, exact run-to-stock link, cost/lot trace, warehouse read-only.')
     finally:
         server.shutdown();thread.join()

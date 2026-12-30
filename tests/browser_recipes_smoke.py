@@ -44,14 +44,57 @@ with tempfile.TemporaryDirectory(prefix='rp-recipes-browser-') as tmp:
             admin.locator('#warehouseName').fill('Main stock');admin.locator('#warehouseForm button').click();expect(admin.locator('#warehouseList')).to_contain_text('Main stock')
             admin.locator('#supplierName').fill('Synthetic supplier');admin.locator('#supplierForm button').click();expect(admin.locator('#supplierList')).to_contain_text('Synthetic supplier')
             admin.get_by_role('button',name='Документы',exact=True).click();admin.locator('#newDocument').click();admin.locator('#toWarehouse').select_option(label='Main stock');admin.locator('#docSupplier').select_option(label='Synthetic supplier');admin.locator('#docReason').fill('Fixture receipt');admin.locator('#addLine').click();row=admin.locator('#docLines .line').first;row.get_by_label('Товар',exact=True).select_option(label='FLOUR · Flour');row.get_by_label('Количество',exact=True).fill('2');admin.get_by_role('button',name='Сохранить черновик').click();admin.get_by_role('button',name='Провести документ').click();d=admin.locator('dialog');d.get_by_label('Причина').fill('Receipt confirmed');d.get_by_role('button',name='Подтвердить').click();expect(admin.locator('#documentDetail')).to_contain_text('Проведён')
-            manager=staff('manager');manager.goto(base+'/recipes');manager.locator('#menuItem').select_option(label='Synthetic Soup');manager.locator('#newRecipe').click();manager.locator('#recipeWarehouse').select_option(label='Main stock');manager.locator('#outputLabel').fill('One bowl');manager.locator('#instructions').fill('Fixture cook v1');manager.locator('#reason').fill('First norm')
+            manager=staff('manager',int(os.getenv('RECIPE_VIEWPORT_WIDTH','1100')));manager.goto(base+'/recipes');manager.locator('#menuItem').select_option(label='Synthetic Soup');manager.locator('#newRecipe').click();manager.locator('#recipeWarehouse').select_option(label='Main stock');manager.locator('#outputLabel').fill('One bowl');manager.locator('#instructions').fill('Fixture cook v1');manager.locator('#reason').fill('First norm')
             manager.get_by_label('Extra · Cheese').check()
             for gross,net,scope in [('0.5','0.4','Базовый состав'),('0.25','0.2','Extra · Cheese')]:
                 manager.get_by_role('button',name='Добавить ингредиент').click();row=manager.locator('#ingredients .line').last;row.get_by_label('Состав').select_option(label=scope);row.get_by_label('Ингредиент').select_option(label='FLOUR · Flour');row.get_by_label('Брутто').fill(gross);row.get_by_label('Нетто').fill(net)
-            manager.get_by_role('button',name='Сохранить черновик').click();expect(manager.locator('#recipeDetail')).to_contain_text('Черновик')
+            # Baseline ignored denied storage: committed once on a lost reply,
+            # forgot the UUID on reload, and created a duplicate draft version.
+            from recipe_models import RecipeVersion,RecipeOperation
+            keys=[];manager.on('request',lambda r:keys.append(r.headers.get('idempotency-key')) if r.method=='POST' and r.url.endswith('/api/recipes/versions') else None)
+            manager.evaluate("()=>{window.savedSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restopark-recipes-pending-v1-'))throw new DOMException('quota','QuotaExceededError');return window.savedSetItem.call(this,k,v)}}")
+            manager.get_by_role('button',name='Сохранить черновик').click();expect(manager.locator('#pending')).to_contain_text('Ключ повтора не сохранён');expect(manager.locator('#error')).to_contain_text('Запрос не отправлен');assert not keys
+            expect(manager.locator('#instructions')).to_have_value('Fixture cook v1');expect(manager.locator('#instructions')).to_be_disabled();expect(manager.locator('#menuItem')).to_be_disabled()
+            with app.app_context():assert RecipeVersion.query.count()==RecipeOperation.query.count()==0
+            manager.evaluate("()=>{Storage.prototype.setItem=window.savedSetItem;delete window.savedSetItem}")
+            def fake_create_receipt(route):
+                sent=route.request.headers['idempotency-key'];route.fulfill(status=200,json={'recipe_id':987,'request_key':sent,'operation':'create','menu_item_id':999,'revision':0,'status':'draft','replayed':False})
+            manager.route('**/api/recipes/versions',fake_create_receipt,times=1);manager.get_by_role('button',name='Повторить операцию').click();expect(manager.locator('#error')).to_contain_text('Ответ операции не подтверждён');expect(manager.locator('#pending')).to_be_visible()
+            manager.route('**/api/recipes/versions',lambda route:route.fulfill(status=409,json={'error':'Unverified conflict'}),times=1);manager.get_by_role('button',name='Повторить операцию').click();expect(manager.locator('#error')).to_contain_text('Unverified conflict');expect(manager.locator('#pending')).to_be_visible()
+            with app.app_context():assert RecipeVersion.query.count()==0
+            manager.route('**/api/recipes/versions',drop_reply,times=1);manager.get_by_role('button',name='Повторить операцию').click();expect(manager.locator('#error')).to_contain_text('temporary network failure');expect(manager.locator('#pending')).to_be_visible();assert len(keys)==3 and len(set(keys))==1
+            with app.app_context():assert RecipeVersion.query.count()==RecipeOperation.query.count()==1
+            manager.reload();expect(manager.locator('#pending')).to_be_visible();expect(manager.locator('#newRecipe')).to_be_disabled()
+            # A confirmed replay whose local pending removal fails must retain
+            # the same UUID instead of allowing an accidental second draft.
+            manager.evaluate("()=>{window.savedRemoveItem=Storage.prototype.removeItem;Storage.prototype.removeItem=function(k){if(k.startsWith('restopark-recipes-pending-v1-'))throw new DOMException('quota','QuotaExceededError');return window.savedRemoveItem.call(this,k)}}")
+            manager.get_by_role('button',name='Повторить операцию').click();expect(manager.locator('#error')).to_contain_text('Не удалось освободить сохранённый ключ');expect(manager.locator('#pending')).to_be_visible();assert len(keys)==4 and len(set(keys))==1
+            with app.app_context():assert RecipeVersion.query.count()==RecipeOperation.query.count()==1
+            manager.evaluate("()=>{Storage.prototype.removeItem=window.savedRemoveItem;delete window.savedRemoveItem}")
+            manager.get_by_role('button',name='Повторить операцию').click();expect(manager.locator('#pending')).to_be_hidden();expect(manager.locator('#recipeDetail')).to_contain_text('Черновик');assert len(keys)==5 and len(set(keys))==1
+            with app.app_context():assert RecipeVersion.query.count()==RecipeOperation.query.count()==1
+            # A real, exact pre-commit publish rejection remains actionable.
+            # Add an unreviewed modifier in the synthetic catalogue only.
+            with app.app_context():
+                option=ModifierOption(group_id=ModifierGroup.query.one().id,name='New option',price_delta=5,active=True);db.session.add(option);db.session.flush();extra_id=option.id;db.session.commit()
+            manager.get_by_role('button',name='Опубликовать',exact=True).click();d=manager.locator('dialog');d.get_by_label('Причина').fill('Review new option');d.get_by_role('button',name='Подтвердить').click();expect(manager.locator('#error')).to_contain_text('Подтвердите состав каждого активного варианта');expect(manager.locator('#pending')).to_be_hidden();expect(manager.locator('#recipeDetail')).to_contain_text('Черновик')
+            with app.app_context():
+                assert RecipeVersion.query.count()==RecipeOperation.query.count()==1 and RecipeVersion.query.one().status=='draft'
+                db.session.get(ModifierOption,extra_id).active=False;db.session.commit()
+            manager.locator('#refresh').click();expect(manager.get_by_role('button',name='Опубликовать',exact=True)).to_be_enabled()
             def publish(page):
                 page.get_by_role('button',name='Опубликовать',exact=True).click();d=page.locator('dialog');d.get_by_label('Причина').fill('Published by fixture');d.get_by_role('button',name='Подтвердить').click();expect(page.locator('#recipeDetail')).to_contain_text('Опубликована')
-            manager.route('**/api/recipes/versions/*/publish',drop_reply,times=1);manager.get_by_role('button',name='Опубликовать',exact=True).click();d=manager.locator('dialog');d.get_by_label('Причина').fill('Published by fixture');d.get_by_role('button',name='Подтвердить').click();expect(manager.locator('#pending')).to_be_visible();manager.reload();manager.get_by_role('button',name='Повторить операцию').click();expect(manager.locator('#recipeDetail')).to_contain_text('Опубликована')
+            def fake_publish_receipt(route):
+                sent=route.request.headers['idempotency-key'];body=route.request.post_data_json;ident=int(route.request.url.split('/')[-2]);route.fulfill(status=200,json={'recipe_id':ident,'request_key':sent,'operation':'publish','menu_item_id':1,'revision':body['revision']+2,'status':'published','replayed':False})
+            manager.route('**/api/recipes/versions/*/publish',fake_publish_receipt,times=1);manager.get_by_role('button',name='Опубликовать',exact=True).click();d=manager.locator('dialog');d.get_by_label('Причина').fill('Published by fixture');d.get_by_role('button',name='Подтвердить').click();expect(manager.locator('#error')).to_contain_text('Ответ операции не подтверждён');expect(manager.locator('#pending')).to_be_visible()
+            with app.app_context():assert RecipeVersion.query.one().status=='draft' and RecipeOperation.query.count()==1
+            manager.route('**/api/recipes/versions/*/publish',drop_reply,times=1);manager.get_by_role('button',name='Повторить операцию').click();expect(manager.locator('#error')).to_contain_text('temporary network failure');expect(manager.locator('#pending')).to_be_visible()
+            # Simulate the legacy pending schema (URL/body/key only) after a
+            # committed-but-unacknowledged publish. Recover the exact version's
+            # dish via a safe GET before replaying the same UUID.
+            manager.evaluate("()=>{const k=Object.keys(sessionStorage).find(x=>x.startsWith('restopark-recipes-pending-v1-')),p=JSON.parse(sessionStorage.getItem(k));delete p.menuId;sessionStorage.setItem(k,JSON.stringify(p))}")
+            manager.reload();expect(manager.locator('#pending')).to_be_visible();manager.get_by_role('button',name='Повторить операцию').click();expect(manager.locator('#recipeDetail')).to_contain_text('Опубликована');expect(manager.locator('#pending')).to_be_hidden()
+            with app.app_context():assert RecipeVersion.query.one().status=='published' and RecipeOperation.query.count()==2
             admin.goto(base+'/pos');admin.locator('#roomName').fill('Main');admin.locator('#roomForm button').click();expect(admin.locator('#hall')).to_contain_text('Main');admin.locator('#tableLabel').fill('Table 1');admin.locator('#tableForm button').click();admin.locator('.table').click();admin.get_by_role('button',name='Открыть счёт').click();admin.get_by_role('button',name='QR для гостя').click();qr=admin.get_by_role('textbox',name='Ссылка для гостя');expect(qr).to_be_visible()
             guest=new_page(390);guest.goto(qr.input_value());expect(guest).to_have_url(base+'/menu')
             def add_cheese(page,selector):

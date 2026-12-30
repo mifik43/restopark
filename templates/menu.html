@@ -412,12 +412,12 @@
 
         // --- Помощь ---
         const kioskMode = {{ kiosk|default(false)|tojson }};
-        let kioskRecoveryScope=null,kioskStorageFailed=false;
+        let kioskRecoveryScope=null,kioskStorageFailed=false,kioskContextChanged=false;
         const tableContext = {{ table_context|default(none)|tojson }};
         const allowOrders = Boolean(tableContext) || {{ allow_unassigned_orders|default(false)|tojson }};
         const visitScope = tableContext ? String(tableContext.visit_id) : 'unassigned';
         function requireTable() {
-            if(kioskMode&&(kioskRecoveryScope||kioskStorageFailed)){showToast('Сначала сотрудник должен проверить предыдущий заказ или хранилище терминала.');return false;}
+            if(kioskMode&&(kioskRecoveryScope||kioskStorageFailed)){showToast(kioskContextChanged?'Корзина изменилась в другом окне. Обновите терминал.':'Сначала сотрудник должен проверить предыдущий заказ или хранилище терминала.');return false;}
             if (allowOrders) return true;
             showToast('Отсканируйте QR-код вашего стола или обратитесь к официанту.');
             return false;
@@ -497,6 +497,7 @@
             }
         } catch (_) {if(kioskMode)kioskStorageFailed=true;}
         let pendingKey = null;
+        let pendingMenuRejection = null;
         let sendingOrder = false;
         let lastOrder = null;
         function orderKey() {
@@ -513,26 +514,47 @@
                 const raw=localStorage.getItem(pendingStorageKey);
                 const pending = JSON.parse(raw || 'null');
                 if (pending && pending.cart === JSON.stringify(cart) &&
-                    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pending.key)) pendingKey = pending.key;
+                    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pending.key)) {
+                    pendingKey = pending.key;
+                    if(kioskMode&&OrderReceipt.menuRejected(pending.menuRejection,{key:pendingKey,visitId:Number(visitScope)}))pendingMenuRejection=pending.menuRejection;
+                }
                 else if(kioskMode&&raw!==null)kioskStorageFailed=true;
             }
         } catch (_) {if(kioskMode)kioskStorageFailed=true;}
         function persistKey() {
             try {
-                if (pendingKey){const record=JSON.stringify({key:pendingKey,cart:JSON.stringify(cart)});localStorage.setItem(pendingStorageKey,record);return localStorage.getItem(pendingStorageKey)===record;}
+                if (pendingKey){const record=JSON.stringify({key:pendingKey,cart:JSON.stringify(cart),...(pendingMenuRejection?{menuRejection:pendingMenuRejection}:{})});localStorage.setItem(pendingStorageKey,record);return localStorage.getItem(pendingStorageKey)===record;}
                 localStorage.removeItem(pendingStorageKey);return localStorage.getItem(pendingStorageKey)===null;
             } catch (_) {return false;}
         }
         function saveCart() {
             try {const record=JSON.stringify(cart);localStorage.setItem(cartKey,record);return localStorage.getItem(cartKey)===record;} catch (_) {return false;}
         }
+        function storedMenuRejectionMatches() {
+            if(!pendingMenuRejection)return false;
+            try {
+                const stored=JSON.parse(localStorage.getItem(pendingStorageKey)||'null'),currentCart=JSON.stringify(cart);
+                return Boolean(stored&&stored.key===pendingKey&&stored.cart===currentCart&&localStorage.getItem(cartKey)===currentCart&&localStorage.getItem(scopeStorageKey)===visitScope&&
+                    OrderReceipt.menuRejected(stored.menuRejection,{key:pendingKey,visitId:Number(visitScope)})&&stored.menuRejection.error===pendingMenuRejection.error);
+            }catch(_){return false;}
+        }
+        function blockChangedKioskContext(){
+            // Another document may have begun a retry or edited the cart.
+            // Leave its durable state untouched; this page must reload.
+            pendingMenuRejection=null;kioskContextChanged=true;kioskStorageFailed=true;renderCart();
+            showToast('Корзина изменилась в другом окне. Обновите терминал.');
+        }
         function mayEditPending() {
-            if(kioskMode&&pendingKey){showToast('Повторите неподтверждённый заказ без изменений или попросите сотрудника сверить его.');return false;}
+            if(kioskMode&&(kioskStorageFailed||kioskRecoveryScope))return false;
+            if(kioskMode&&pendingKey){
+                if(pendingMenuRejection){if(storedMenuRejectionMatches())return true;blockChangedKioskContext();return false;}
+                showToast('Повторите неподтверждённый заказ без изменений или попросите сотрудника сверить его.');return false;
+            }
             return !pendingKey || confirm('Предыдущая отправка не подтверждена. Проверьте заказ у официанта перед изменением корзины, чтобы не создать дубль. Изменить корзину?');
         }
         function cartEdited() {
-            pendingKey = null; lastOrder = null;
-            const saved=saveCart(),cleared=persistKey();if(kioskMode&&(!saved||!cleared))kioskStorageFailed=true;updateCartCount();renderCart();
+            pendingKey = null; pendingMenuRejection=null; lastOrder = null;
+            const saved=saveCart(),cleared=saved&&persistKey();if(kioskMode&&(!saved||!cleared))kioskStorageFailed=true;updateCartCount();renderCart();
         }
         function updateCartCount() {
             const total = cart.reduce((sum, i) => sum + i.quantity, 0);
@@ -570,7 +592,7 @@
         function control(label, onClick) {
             const button = element('button', '', label);
             button.type = 'button';
-            button.disabled = sendingOrder;
+            button.disabled = sendingOrder||kioskContextChanged;
             button.addEventListener('click', onClick);
             return button;
         }
@@ -610,7 +632,7 @@
             document.getElementById('cartHeading').textContent = lastOrder ? 'Заказ принят!' : 'Ваш заказ';
             document.getElementById('cartTotalRow').hidden = Boolean(lastOrder);
             document.getElementById('closeCartBtn').disabled = sendingOrder;
-            checkoutBtn.disabled = sendingOrder;
+            checkoutBtn.disabled = sendingOrder||kioskContextChanged;
             checkoutBtn.style.display = cart.length || lastOrder ? 'block' : 'none';
             checkoutBtn.textContent = lastOrder ? 'Продолжить выбор блюд' : sendingOrder ? 'Отправляем…' : pendingKey ? 'Повторить отправку' : 'Отправить заказ';
             if (lastOrder) {
@@ -635,7 +657,9 @@
                 container.append(row);
             });
             totalSpan.textContent = total;
-            if (pendingKey && !sendingOrder) notice.textContent = 'Предыдущая отправка не подтверждена. Повторите её без изменений, чтобы избежать дубля.';
+            if(kioskContextChanged)notice.textContent='Корзина изменилась в другом окне. Закройте корзину и обновите терминал, не очищая заказ.';
+            else if(pendingMenuRejection&&!sendingOrder)notice.textContent='Заказ не создан. '+pendingMenuRejection.error+' Закройте корзину, обновите меню и исправьте позиции. Остальные блюда сохранены.';
+            else if (pendingKey && !sendingOrder) notice.textContent = 'Предыдущая отправка не подтверждена. Повторите её без изменений, чтобы избежать дубля.';
         }
         function openCart() {
             if (!requireTable()) return;
@@ -657,7 +681,12 @@
             try {
                 if (!pendingKey) pendingKey = orderKey();
                 if(kioskMode){
-                    if(!saveCart()||!persistKey()){showToast('Не удалось сохранить заказ в терминале. Запрос не отправлен; обратитесь к сотруднику.');return;}
+                    // A retry can commit despite a lost response. Persist the
+                    // exact key without a rejection marker BEFORE sending it.
+                    const previousMenuRejection=pendingMenuRejection;
+                    if(previousMenuRejection&&!storedMenuRejectionMatches()){blockChangedKioskContext();return;}
+                    pendingMenuRejection=null;
+                    if(!saveCart()||!persistKey()){pendingMenuRejection=previousMenuRejection;showToast('Не удалось сохранить заказ в терминале. Запрос не отправлен; обратитесь к сотруднику.');return;}
                 }else persistKey();
                 renderCart();
                 const response = await fetch('/api/order/create', {
@@ -667,14 +696,20 @@
                 });
                 if (!response.ok) {
                     const failure = await response.json().catch(() => ({}));
+                    if(kioskMode&&response.status===409&&OrderReceipt.menuRejected(failure,{key:pendingKey,visitId:Number(visitScope)})){
+                        // Retain the same durable key until the user actually
+                        // edits. Do not unlock on a generic/mismatched 409.
+                        pendingMenuRejection={error:failure.error,code:failure.code,request_key:failure.request_key,visit_id:failure.visit_id};
+                        if(!persistKey())pendingMenuRejection=null;
+                    }
                     showToast(typeof failure.error === 'string' ? failure.error : 'Не удалось подтвердить заказ. Повторите отправку без изменений.');
-                    return;
+                    updateKioskControls();return;
                 }
                 const data = await response.json();
                 const expectedTotal=cart.reduce((sum,item)=>sum+item.price*item.quantity,0);
                 if (!OrderReceipt.matches(data,{key:pendingKey,visitId:tableContext?Number(visitScope):null,expectedTotal})) throw new Error('Некорректное подтверждение заказа');
                 lastOrder = data;
-                cart = []; pendingKey = null;
+                cart = []; pendingKey = null; pendingMenuRejection=null;
                 // Do not remove the durable retry key unless the old cart was
                 // actually replaced. Otherwise a reload could send it again
                 // with a new key after a confirmed order.
@@ -692,16 +727,16 @@
             if(!kioskMode)return;
             const blocked=Boolean(kioskRecoveryScope||kioskStorageFailed),ready=Boolean(tableContext)&&!blocked;
             const status=document.getElementById('kioskGuestStatus');
-            status.textContent=kioskStorageFailed?'Хранилище терминала недоступно или повреждено. Попросите сотрудника сверить заказы.':kioskRecoveryScope?'Неподтверждённый заказ счёта №'+kioskRecoveryScope+'. Повторно подключите именно этот счёт или попросите сотрудника сверить его.':pendingKey?'Заказ не подтверждён. Откройте корзину и повторите без изменений.':ready?'Терминал подключён к открытому счёту.':'Для заказа сотрудник должен подключить открытый счёт.';
+            status.textContent=kioskContextChanged?'Корзина изменилась в другом окне. Обновите терминал.':kioskStorageFailed?'Хранилище терминала недоступно или повреждено. Попросите сотрудника сверить заказы.':kioskRecoveryScope?'Неподтверждённый заказ счёта №'+kioskRecoveryScope+'. Повторно подключите именно этот счёт или попросите сотрудника сверить его.':pendingMenuRejection?'Меню изменилось. Заказ не создан; откройте корзину, чтобы исправить позиции.':pendingKey?'Заказ не подтверждён. Откройте корзину и повторите без изменений.':ready?'Терминал подключён к открытому счёту.':'Для заказа сотрудник должен подключить открытый счёт.';
             document.getElementById('kioskPairForm').hidden=Boolean(tableContext)&&!kioskRecoveryScope;
             document.getElementById('kioskPairBtn').disabled=kioskStorageFailed||sendingOrder;
             document.getElementById('kioskDisconnect').disabled=!ready||Boolean(pendingKey)||sendingOrder;
-            document.getElementById('kioskClearRecovery').hidden=!(blocked||pendingKey);
-            document.getElementById('kioskClearRecovery').disabled=sendingOrder;
+            document.getElementById('kioskClearRecovery').hidden=kioskContextChanged||!(blocked||(pendingKey&&!pendingMenuRejection));
+            document.getElementById('kioskClearRecovery').disabled=sendingOrder||kioskContextChanged;
             document.getElementById('kioskRefresh').disabled=sendingOrder;
             document.getElementById('cartIcon').disabled=!ready||sendingOrder;
             document.getElementById('callWaiterBtn').disabled=!ready||sendingOrder;
-            document.querySelectorAll('.add-to-cart').forEach(button=>button.disabled=!ready||Boolean(pendingKey)||sendingOrder);
+            document.querySelectorAll('.add-to-cart').forEach(button=>button.disabled=!ready||Boolean(pendingKey&&!pendingMenuRejection)||sendingOrder);
         }
         function kioskToken(raw){
             const value=raw.trim(),pattern=/^[A-Za-z0-9_-]{43}$/;
@@ -711,6 +746,9 @@
             return u.hash.slice(1);
         }
         if(kioskMode){
+            window.addEventListener('storage',event=>{
+                if(pendingMenuRejection&&(event.key===pendingStorageKey||event.key===cartKey||event.key===scopeStorageKey||event.key===null)&&!storedMenuRejectionMatches())blockChangedKioskContext();
+            });
             const form=document.getElementById('kioskPairForm'),input=document.getElementById('kioskQr'),pairButton=document.getElementById('kioskPairBtn'),status=document.getElementById('kioskGuestStatus');
             form.addEventListener('submit',async e=>{
                 e.preventDefault();if(pairButton.disabled||sendingOrder||kioskStorageFailed)return;pairButton.disabled=true;
@@ -735,7 +773,7 @@
                 }catch(err){status.textContent='Не удалось подтвердить отключение. Обновите стол; не передавайте терминал другому гостю.';button.disabled=false;}
             });
             document.getElementById('kioskClearRecovery').addEventListener('click',()=>{
-                if(sendingOrder||!confirm('Сотрудник проверил предыдущий счёт и состав заказа в POS? Удалится только локальный черновик, не заказ на кухне. Продолжить?'))return;
+                if(sendingOrder||kioskContextChanged||!confirm('Сотрудник проверил предыдущий счёт и состав заказа в POS? Удалится только локальный черновик, не заказ на кухне. Продолжить?'))return;
                 try{
                     const old=localStorage.getItem(scopeStorageKey)||visitScope;
                     localStorage.removeItem(prefix+'Cart:'+old);localStorage.removeItem(prefix+'Pending:'+old);

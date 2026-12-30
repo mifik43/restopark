@@ -14,7 +14,7 @@ from sqlalchemy import text
 from flask_migrate import upgrade
 
 from test_foundation import app, database, token, login, staff_post, uri, TEST_PASSWORD, cash_payload
-from models import db, DiningRoom, DiningTable, DiningVisit, VisitEvent, Order, OrderEvent, OrderItem, HelpRequest
+from models import db, DiningRoom, DiningTable, DiningVisit, VisitEvent, Order, OrderEvent, OrderItem, HelpRequest, MenuItem
 from pos import now_utc
 
 @pytest.fixture(autouse=True)
@@ -77,6 +77,29 @@ def finish(kitchen,k,waiter,w,cashier,c,oid):
     assert staff_post(kitchen,k,path+'/status',{'status':'ready'}).status_code==200
     assert staff_post(waiter,w,path+'/status',{'status':'completed'}).status_code==200
     assert staff_post(cashier,c,path+'/pay',cash_payload(oid)).status_code==200
+
+
+def test_menu_rejection_exact_scope_no_creation_and_replay_priority():
+    admin,t,_,tables=setup_hall();v1=open_table(admin,t,tables[0]);v2=open_table(admin,t,tables[1])
+    guest=app.test_client();g=join(guest,issue(admin,t,v1));key=str(uuid.uuid4())
+    quote=[{'id':1,'quantity':2,'expected_unit_price':250}]
+    with app.app_context():db.session.get(MenuItem,1).price=300;db.session.commit()
+    r=guest_order(guest,g,v1,key=key,cart=quote)
+    assert r.status_code==409 and r.json['code']=='menu_changed' and r.json['request_key']==key and r.json['visit_id']==v1
+    assert 'order_id' not in r.json and 'replayed' not in r.json
+    with app.app_context():assert Order.query.count()==OrderEvent.query.count()==OrderItem.query.count()==0
+    # Wrong table and unrelated conflict can never assert a menu rejection.
+    wrong=guest_order(guest,g,v2,key=key,cart=quote);assert wrong.status_code==409 and 'code' not in wrong.json
+    new_quote=[{'id':1,'quantity':2,'expected_unit_price':300}]
+    with app.app_context():db.session.get(MenuItem,1).stop_listed=True;db.session.commit()
+    stop=guest_order(guest,g,v1,key=key,cart=new_quote);assert stop.status_code==409 and stop.json['code']=='menu_changed' and stop.json['request_key']==key and stop.json['visit_id']==v1
+    with app.app_context():assert Order.query.count()==OrderEvent.query.count()==OrderItem.query.count()==0;db.session.get(MenuItem,1).stop_listed=False;db.session.commit()
+    # The same immutable intent may safely retry when the menu becomes valid.
+    created=guest_order(guest,g,v1,key=key,cart=new_quote);assert created.status_code==200 and created.json['total_price']==600
+    with app.app_context():db.session.get(MenuItem,1).price=350;db.session.get(MenuItem,1).stop_listed=True;db.session.commit()
+    replay=guest_order(guest,g,v1,key=key,cart=new_quote);assert replay.status_code==200 and replay.json['replayed'] and replay.json['order_id']==created.json['order_id'] and replay.json['total_price']==600
+    conflict=guest_order(guest,g,v1,key=key,cart=[{'id':1,'quantity':1,'expected_unit_price':300}]);assert conflict.status_code==409 and 'code' not in conflict.json
+    with app.app_context():assert Order.query.count()==OrderEvent.query.filter_by(event_type='created').count()==OrderItem.query.count()==1
 
 
 def test_floor_roles_and_validation():

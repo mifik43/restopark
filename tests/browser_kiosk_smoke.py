@@ -49,18 +49,68 @@ with tempfile.TemporaryDirectory(prefix='rp-kiosk-browser-') as tmp:
                 guest.locator('#kioskQr').fill(url);guest.locator('#kioskPairBtn').click()
             pair(url1);expect(guest.locator('body')).to_contain_text('Ваш стол: Table 1');expect(guest.locator('#kioskPairForm')).to_be_hidden();expect(guest.locator('.add-to-cart').first).to_be_enabled();assert guest.locator('.add-to-cart').first.bounding_box()['height']>=48
             def add(name):guest.locator(f'.add-to-cart[data-name="{name}"]').click();guest.locator('#cartIcon').click();expect(guest.locator('.cart-item')).to_contain_text(name)
-            add('Synthetic Soup')
+            add('Synthetic Soup');guest.locator('#closeCartBtn').click();guest.locator('.add-to-cart[data-name="Synthetic Salad"]').click();guest.locator('#cartIcon').click();expect(guest.locator('.cart-item')).to_have_count(2)
             keys=[];guest.on('request',lambda r:keys.append(r.headers.get('idempotency-key')) if r.method=='POST' and r.url.endswith('/api/order/create') else None)
+            with app.app_context():db.session.get(MenuItem,2).stop_listed=True;db.session.commit()
+            def wrong_rejection(route,kind):
+                sent=route.request.headers['idempotency-key'];body={'error':'Unverified response','code':'menu_changed','request_key':sent,'visit_id':v1}
+                if kind=='key':body['request_key']='00000000-0000-4000-8000-000000000000'
+                elif kind=='visit':body['visit_id']=v2
+                elif kind=='generic':body.pop('code')
+                route.fulfill(status=409,json=body)
+            for kind in ('key','visit','generic'):
+                guest.route('**/api/order/create',(lambda value:lambda route:wrong_rejection(route,value))(kind),times=1)
+                guest.locator('#checkoutBtn').click();expect(guest.locator('#cartNotice')).to_contain_text('Предыдущая отправка не подтверждена')
+                guest.locator('.cart-item').filter(has_text='Synthetic Salad').locator('button').last.click();expect(guest.locator('.cart-item')).to_have_count(2)
+                expect(guest.locator('#kioskClearRecovery')).to_be_visible()
+            guest.locator('#checkoutBtn').click();expect(guest.locator('#cartNotice')).to_contain_text('Заказ не создан');expect(guest.locator('#cartNotice')).to_contain_text('недоступно');expect(guest.locator('.cart-item')).to_have_count(2)
+            stop_key=keys[0];assert len(keys)==4 and all(k==stop_key for k in keys)
+            with app.app_context():assert Order.query.count()==OrderEvent.query.count()==0
+            guest.reload();guest.locator('#cartIcon').click();expect(guest.locator('#cartNotice')).to_contain_text('Заказ не создан');expect(guest.locator('.cart-item')).to_have_count(2)
+            # A second document in the same profile begins a retry by clearing
+            # the durable marker. This real storage event must lock the old
+            # window without overwriting the other document's pending key/cart.
+            other=guest.context.new_page();other.goto(base+'/kiosk/guest');expect(other.locator('#kioskGuestStatus')).to_contain_text('Меню изменилось')
+            other.evaluate("scope=>{const k='restoparkKioskPending:'+scope,p=JSON.parse(localStorage.getItem(k));delete p.menuRejection;localStorage.setItem(k,JSON.stringify(p))}",str(v1))
+            expect(guest.locator('#cartNotice')).to_contain_text('Корзина изменилась в другом окне');expect(guest.locator('#checkoutBtn')).to_be_disabled();expect(guest.locator('.cart-item')).to_have_count(2)
+            assert guest.evaluate("scope=>JSON.parse(localStorage.getItem('restoparkKioskPending:'+scope)).key",str(v1))==stop_key
+            assert guest.evaluate("scope=>!JSON.parse(localStorage.getItem('restoparkKioskPending:'+scope)).menuRejection",str(v1));other.close()
+            guest.reload();guest.locator('#cartIcon').click();expect(guest.locator('#cartNotice')).to_contain_text('Предыдущая отправка не подтверждена');guest.locator('#checkoutBtn').click();expect(guest.locator('#cartNotice')).to_contain_text('Заказ не создан');assert len(keys)==5 and keys[-1]==stop_key
+            # A missed/delayed storage event must not bypass the re-read at
+            # the point of edit. Simulate a change in this document (no event).
+            guest.evaluate("scope=>{const k='restoparkKioskPending:'+scope,p=JSON.parse(localStorage.getItem(k));delete p.menuRejection;localStorage.setItem(k,JSON.stringify(p))}",str(v1))
+            guest.locator('.cart-item').filter(has_text='Synthetic Salad').locator('button').last.click();expect(guest.locator('#cartNotice')).to_contain_text('Корзина изменилась в другом окне');expect(guest.locator('.cart-item')).to_have_count(2);assert len(keys)==5
+            assert guest.evaluate("scope=>{const p=JSON.parse(localStorage.getItem('restoparkKioskPending:'+scope));return p.cart===localStorage.getItem('restoparkKioskCart:'+scope)&&!p.menuRejection}",str(v1))
+            guest.reload();guest.locator('#cartIcon').click();guest.locator('#checkoutBtn').click();expect(guest.locator('#cartNotice')).to_contain_text('Заказ не создан');assert len(keys)==6 and keys[-1]==stop_key
+            guest.locator('.cart-item').filter(has_text='Synthetic Salad').locator('button').last.click();expect(guest.locator('.cart-item')).to_have_count(1);expect(guest.locator('.cart-item')).to_contain_text('Synthetic Soup');expect(guest.locator('#checkoutBtn')).to_have_text('Отправить заказ')
+            with app.app_context():db.session.get(MenuItem,2).stop_listed=False;db.session.get(MenuItem,1).price=300;db.session.commit()
+            guest.locator('#checkoutBtn').click();expect(guest.locator('#cartNotice')).to_contain_text('Цена блюда');expect(guest.locator('#cartNotice')).to_contain_text('Заказ не создан')
+            assert len(keys)==7 and keys[-1]!=stop_key;price_key=keys[-1];keys.clear()
+            guest.reload();guest.locator('#cartIcon').click();expect(guest.locator('#cartNotice')).to_contain_text('Заказ не создан');expect(guest.locator('#cartItems')).to_contain_text('250 ₽')
+            # A restored quote allows same-key replay. Lose its acknowledgement
+            # below: the old rejection marker must be absent before POST.
+            with app.app_context():assert Order.query.count()==OrderEvent.query.count()==0;db.session.get(MenuItem,1).price=250;db.session.commit()
             assert not guest.evaluate("token=>JSON.stringify(localStorage).includes(token)||JSON.stringify(sessionStorage).includes(token)",urlsplit(url1).fragment)
             guest.evaluate("()=>{window.savedSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restoparkKioskPending:'))throw new DOMException('quota','QuotaExceededError');return window.savedSetItem.call(this,k,v)}}")
             guest.locator('#checkoutBtn').click();expect(guest.locator('#toast')).to_contain_text('Запрос не отправлен');expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');assert not keys
             with app.app_context():assert Order.query.count()==0
+            expect(guest.locator('#cartNotice')).to_contain_text('Заказ не создан');assert guest.evaluate("scope=>JSON.parse(localStorage.getItem('restoparkKioskPending:'+scope)).menuRejection.request_key",str(v1))==price_key
             guest.evaluate("()=>{Storage.prototype.setItem=window.savedSetItem;delete window.savedSetItem}")
+            # Even a plausible HTTP200 with the wrong visit after an explicitly
+            # rejected checkout is ambiguous, not permission to change the cart.
+            guest.route('**/api/order/create',lambda route:route.fulfill(status=200,json={'order_id':987,'order_number':'FAKE','total_price':250,'request_key':price_key,'visit_id':v2,'replayed':False}),times=1)
+            guest.locator('#checkoutBtn').click();expect(guest.locator('#cartNotice')).to_contain_text('Предыдущая отправка не подтверждена');assert keys==[price_key]
+            assert guest.evaluate("scope=>!JSON.parse(localStorage.getItem('restoparkKioskPending:'+scope)).menuRejection",str(v1))
+            guest.locator('.cart-item').locator('button').last.click();expect(guest.locator('.cart-item')).to_have_count(1)
+            with app.app_context():assert Order.query.count()==0
             def drop_reply(route):
                 actual=route.fetch();assert actual.status==200;route.fulfill(status=503,content_type='application/json',body='{"error":"temporary network failure"}')
             guest.route('**/api/order/create',drop_reply,times=1)
             with guest.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/api/order/create')):guest.locator('#checkoutBtn').click()
             expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');expect(guest.locator('#checkoutBtn')).to_be_enabled();expect(guest.locator('#kioskDisconnect')).to_be_disabled()
+            assert keys==[price_key,price_key]
+            assert guest.evaluate("scope=>!JSON.parse(localStorage.getItem('restoparkKioskPending:'+scope)).menuRejection",str(v1))
+            guest.locator('.cart-item').locator('button').last.click();expect(guest.locator('.cart-item')).to_have_count(1)
             with app.app_context():assert Order.query.count()==1 and Order.query.one().visit_id==v1
             # Rotate the QR from the existing POS. An unconfirmed draft must stay
             # bound to the old visit and a different QR must not change its grant.
@@ -71,12 +121,12 @@ with tempfile.TemporaryDirectory(prefix='rp-kiosk-browser-') as tmp:
             # Server confirms a replay, but browser fails to replace old cart.
             # The stored key must survive so a reload cannot create a new order.
             guest.evaluate("()=>{window.savedSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('restoparkKioskCart:')&&v==='[]')throw new DOMException('quota','QuotaExceededError');return window.savedSetItem.call(this,k,v)}}")
-            guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');expect(guest.locator('#cartItems')).to_contain_text('250 ₽');expect(guest.locator('#kioskGuestStatus')).to_contain_text('Хранилище терминала недоступно');assert len(keys)==2 and keys[0]==keys[1]
+            guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');expect(guest.locator('#cartItems')).to_contain_text('250 ₽');expect(guest.locator('#kioskGuestStatus')).to_contain_text('Хранилище терминала недоступно');assert len(keys)==3 and keys[0]==keys[1]==keys[2]
             assert guest.evaluate("scope=>JSON.parse(localStorage.getItem('restoparkKioskPending:'+scope)).key",str(v1))==keys[0]
             guest.evaluate("()=>{Storage.prototype.setItem=window.savedSetItem;delete window.savedSetItem}")
-            guest.reload();guest.locator('#cartIcon').click();expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');assert len(keys)==3 and keys[0]==keys[1]==keys[2]
+            guest.reload();guest.locator('#cartIcon').click();expect(guest.locator('#checkoutBtn')).to_have_text('Повторить отправку');guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');assert len(keys)==4 and keys[0]==keys[1]==keys[2]==keys[3]
             with app.app_context():assert Order.query.count()==1
-            guest.locator('#checkoutBtn').click();guest.locator('#kioskDisconnect').click();expect(guest.locator('#kioskPairForm')).to_be_visible();expect(guest.locator('.add-to-cart').first).to_be_disabled();pair(urlsplit(url2).fragment);expect(guest.locator('body')).to_contain_text('Ваш стол: Table 2');add('Synthetic Salad');guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');assert len(keys)==4 and keys[3]!=keys[0]
+            guest.locator('#checkoutBtn').click();guest.locator('#kioskDisconnect').click();expect(guest.locator('#kioskPairForm')).to_be_visible();expect(guest.locator('.add-to-cart').first).to_be_disabled();pair(urlsplit(url2).fragment);expect(guest.locator('body')).to_contain_text('Ваш стол: Table 2');add('Synthetic Salad');guest.locator('#checkoutBtn').click();expect(guest.locator('#cartHeading')).to_have_text('Заказ принят!');assert len(keys)==5 and keys[4]!=keys[0]
             guest.locator('#checkoutBtn').click();guest.locator('#kioskDisconnect').click();expect(guest.locator('#kioskPairForm')).to_be_visible()
             # Staff orders use the ordinary POS receipt path and same database.
             select(1);staff.locator('#catalog').get_by_role('button',name='Synthetic Salad',exact=False).click()

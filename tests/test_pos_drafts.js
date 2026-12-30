@@ -65,3 +65,13 @@ test('order receipt binds the frozen UUID, exact visit, original total, order id
     assert.equal(matches({...valid,total_price:0},{...pending,expectedTotal:0}),true);
     assert.equal(matches({...valid,request_key:undefined},{...pending,key:undefined}),false);
 });
+
+
+test('menu rejection must prove exact pending key and visit, never look like an order receipt',()=>{
+    const sandbox={window:{}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/js/order-receipt.js'),'utf8'),sandbox);
+    const rejected=sandbox.window.OrderReceipt.menuRejected, pending={key,visitId:7};
+    const valid={code:'menu_changed',request_key:key,visit_id:7,error:'Price changed'};
+    assert.equal(rejected(valid,pending),true);
+    for(const variant of [{...valid,code:'conflict'},{...valid,request_key:'wrong'},{...valid,visit_id:8},{...valid,visit_id:'7'},{...valid,error:''},{...valid,error:'x'.repeat(1001)},{...valid,order_id:12},{...valid,order_number:'AB'},{...valid,total_price:50},{...valid,replayed:false},null,{}])assert.equal(rejected(variant,pending),false);
+    assert.equal(rejected(valid,{key,visitId:null}),false);
+});

@@ -50,6 +50,33 @@ def recipe(client,t,warehouse,product,gross='200',net='180',menu_id=1,current=No
     ident=r.json['recipe_id'];r=publish(client,t,ident,current);assert r.status_code==200,r.json;return ident
 
 
+def test_recipe_receipt_and_rejection_are_bound_to_operation_snapshot():
+    admin,a,warehouse,w,manager,m,main,prep,supplier,flour,milk,eggs=stock_setup()
+    body=payload(main,[ingredient(flour,'200','180')]);create_key=str(uuid.uuid4())
+    first=draft(manager,m,body,create_key);assert first.status_code==200
+    ident=first.json['recipe_id'];expected=dict(recipe_id=ident,request_key=create_key,operation='create',menu_item_id=1,revision=0,status='draft',replayed=False)
+    assert first.json==expected
+    # Old journal results only stored recipe_id. The immutable audit after
+    # must recover exact original context, not the current modified version.
+    with app.app_context():op=RecipeOperation.query.filter_by(request_key=create_key).one();op.result={'recipe_id':ident};db.session.commit()
+    edit_key=str(uuid.uuid4());edited={**body,'revision':0,'instructions':'Edited'}
+    changed=operation(manager,m,f'/api/recipes/versions/{ident}/edit',edited,edit_key);assert changed.json==dict(recipe_id=ident,request_key=edit_key,operation='edit',menu_item_id=1,revision=1,status='draft',replayed=False)
+    assert draft(manager,m,body,create_key).json=={**expected,'replayed':True}
+    conflict_key=str(uuid.uuid4());conflict=publish(manager,m,ident,revision=0,key=conflict_key)
+    assert conflict.status_code==409 and conflict.json==dict(error='Техкарта уже изменилась. Обновите экран.',code='recipe_not_committed',request_key=conflict_key,operation='publish',recipe_id=ident,menu_item_id=1,expected_revision=0)
+    invalid_key=str(uuid.uuid4());invalid=draft(manager,m,{**body,'ingredients':[ingredient(flour,'0','0')]},invalid_key)
+    assert invalid.status_code==400 and invalid.json['code']=='recipe_not_committed' and invalid.json['request_key']==invalid_key and invalid.json['recipe_id'] is None and invalid.json['expected_revision'] is None
+    reused=draft(manager,m,{**body,'instructions':'Different'},create_key);assert reused.status_code==409 and 'code' not in reused.json
+    other=draft(admin,a,body,create_key);assert other.status_code==409 and 'code' not in other.json
+    pub_key=str(uuid.uuid4());published=publish(manager,m,ident,revision=1,key=pub_key);assert published.json==dict(recipe_id=ident,request_key=pub_key,operation='publish',menu_item_id=1,revision=2,status='published',replayed=False)
+    retire_key=str(uuid.uuid4());retired=action(manager,m,ident,'retire',2,retire_key);assert retired.json==dict(recipe_id=ident,request_key=retire_key,operation='retire',menu_item_id=1,revision=3,status='retired',replayed=False)
+    assert publish(manager,m,ident,revision=1,key=pub_key).json=={**published.json,'replayed':True}
+    assert operation(manager,m,f'/api/recipes/versions/{ident}/edit',edited,edit_key).json=={**changed.json,'replayed':True}
+    with app.app_context():
+        assert RecipeVersion.query.count()==1 and RecipeOperation.query.count()==4
+        assert StockDocument.query.count()==StockMovement.query.count()==0 and db.session.get(RecipeVersion,ident).revision==3
+
+
 def test_recipe_permissions_exact_norms_and_versions_with_modifier_review():
     admin,a,warehouse,w,manager,m,main,prep,supplier,flour,milk,eggs=stock_setup();kitchen,k=login('kitchen');guest=app.test_client();g=token(guest);cashier,c=login('cashier')
     assert guest.get('/recipes').status_code==302 and guest.get('/api/recipes/catalog').status_code==401

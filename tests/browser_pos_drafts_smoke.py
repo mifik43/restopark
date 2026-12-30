@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
             if os.getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE'):launch['executable_path']=os.environ['PLAYWRIGHT_CHROMIUM_EXECUTABLE']
             b=p.chromium.launch(**launch);errors=[];dialogs=[]
             def staff(role,width=1100):
-                ctx=b.new_context(viewport={'width':width,'height':844});ctx.route('**/*',lambda route:route.continue_() if route.request.url.startswith(base+'/') else route.abort())
+                ctx=b.new_context(viewport={'width':width,'height':844},has_touch=width<=600);ctx.route('**/*',lambda route:route.continue_() if route.request.url.startswith(base+'/') else route.abort())
                 page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:(dialogs.append(d.message),d.accept()))
                 page.goto(base+'/admin/login');page.locator('[name=username]').fill(role);page.locator('[name=password]').fill(pwd);page.locator('button[type=submit]').click();page.wait_for_load_state()
                 page.goto(base+'/pos') if role=='admin' else None
@@ -48,7 +48,33 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
             def drop_reply(route):
                 actual=route.fetch();assert actual.status==200
                 route.fulfill(status=503,content_type='application/json',body='{"error":"temporary lost reply"}')
-            waiter=staff('waiter',int(os.getenv('POS_DRAFT_VIEWPORT_WIDTH','390')));expect(waiter.locator('.table')).to_have_count(3)
+            width=int(os.getenv('POS_DRAFT_VIEWPORT_WIDTH','390'))
+            def check_pos_width(page):
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+                if width<=850:
+                    # No masking via page overflow:hidden: navigation must fit,
+                    # remain readable, keyboard-focusable and touch-sized.
+                    assert page.locator('header nav a').evaluate_all("""links=>links.every(a=>{
+                        const r=a.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth+1 && r.height>=44 && a.tabIndex===0;
+                    })""")
+                    assert page.locator('.metrics .metric').evaluate_all("""cells=>cells.every(c=>{
+                        const r=c.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth+1 && c.scrollWidth<=c.clientWidth+1;
+                    })""")
+            waiter=staff('waiter',width);expect(waiter.locator('.table')).to_have_count(3)
+            check_pos_width(waiter)
+            # Keep physical hall coordinates rather than wrapping/reordering
+            # tables. The far table remains accessible by local scrolling,
+            # keyboard activation and touch, without panning the page.
+            if width==320:
+                grid=waiter.locator('.room-grid');third=waiter.locator('.table').filter(has_text='Table 3')
+                assert grid.evaluate('e=>e.scrollWidth>e.clientWidth')
+                grid.evaluate('e=>e.scrollLeft=e.scrollWidth');assert grid.evaluate('e=>e.scrollLeft>0')
+                third.focus();third.press('Enter')
+                expect(waiter.locator('#visitTitle')).to_contain_text('Table 3')
+                check_pos_width(waiter)
+                waiter.locator('.table').filter(has_text='Table 2').tap()
+                expect(waiter.locator('#visitTitle')).to_contain_text('Table 2')
+                check_pos_width(waiter)
             table(waiter,1,True);add(waiter,'Synthetic Soup');waiter.locator('#basket').get_by_role('button',name='+',exact=True).click()
             table(waiter,2,True);add(waiter,'Synthetic Salad')
             table(waiter,1)
@@ -150,6 +176,65 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
                 assert sorted((o.visit_id,o.total_price) for o in Order.query.all())==sorted([(v1,500),(v2,150)])
                 assert OrderEvent.query.filter_by(event_type='created').count()==2
                 assert Order.query.filter_by(paid=True).count()==0
+            # A manually selected table must replace the visible context immediately.
+            # In kiosk POS, a failed detail read must not leave the previous bill's
+            # order, QR, service/financial actions or a fake "free table" visible.
+            kiosk=staff('waiter',int(os.getenv('POS_DRAFT_VIEWPORT_WIDTH','390')));kiosk.goto(base+'/kiosk/pos');expect(kiosk.locator('body')).to_have_class('kiosk-pos');table(kiosk,1)
+            expect(kiosk.locator('#detail')).to_contain_text('Счёт №'+str(v1));expect(kiosk.locator('#detail')).to_contain_text('Synthetic Soup')
+            target='**/api/pos/visits/'+str(v2)
+            def detail_failed(route):route.fulfill(status=503,content_type='application/json',body='{"error":"temporary detail failure"}')
+            kiosk.route(target,detail_failed);kiosk.locator('.table').filter(has_text='Table 2').click();expect(kiosk.locator('#detailError')).to_contain_text('temporary detail failure')
+            expect(kiosk.locator('.table[aria-pressed=true]')).to_contain_text('Table 2')
+            expect(kiosk.locator('#visitTitle')).to_contain_text('Table 2');expect(kiosk.locator('#detail')).not_to_contain_text('Synthetic Soup');expect(kiosk.locator('#detail .order')).to_have_count(0)
+            expect(kiosk.locator('#detail button')).to_have_count(0);expect(kiosk.locator('#orderPane')).to_be_hidden();expect(kiosk.locator('#detail')).to_contain_text('Обновите')
+            kiosk.unroute(target,detail_failed);kiosk.locator('#refresh').click();expect(kiosk.locator('#detail')).to_contain_text('Счёт №'+str(v2));expect(kiosk.locator('#detail')).to_contain_text('Synthetic Salad')
+            # 200 carrying another bill must also fail closed. Never display A
+            # under B's table heading or send a draft to the wrong visit.
+            table(kiosk,1)
+            def unrelated_bill(route):route.fulfill(response=route.fetch(url=base+'/api/pos/visits/'+str(v1)))
+            kiosk.route(target,unrelated_bill,times=1);kiosk.locator('.table').filter(has_text='Table 2').click();expect(kiosk.locator('#detailError')).to_contain_text('не соответствует выбранному счёту')
+            expect(kiosk.locator('#detail .order')).to_have_count(0);expect(kiosk.locator('#orderPane')).to_be_hidden();kiosk.locator('#refresh').click();expect(kiosk.locator('#detail')).to_contain_text('Счёт №'+str(v2))
+            # Correct outer visit but foreign nested orders must not become actionable.
+            table(kiosk,1)
+            def foreign_orders(route):
+                actual=route.fetch();assert actual.status==200;data=actual.json()
+                other=kiosk.request.get(base+'/api/pos/visits/'+str(v1)).json();data['orders']=other['orders'];route.fulfill(status=200,json=data)
+            kiosk.route(target,foreign_orders,times=1);kiosk.locator('.table').filter(has_text='Table 2').click();expect(kiosk.locator('#detailError')).to_contain_text('не соответствует выбранному счёту')
+            expect(kiosk.locator('#detail .order')).to_have_count(0);kiosk.locator('#refresh').click();expect(kiosk.locator('#detail')).to_contain_text('Счёт №'+str(v2))
+            # A same-table refresh failure hides all active controls without
+            # erasing the unsent draft; it returns after a confirmed read.
+            add(kiosk,'Synthetic Salad');kiosk.route(target,detail_failed);kiosk.locator('#refresh').click();expect(kiosk.locator('#hallError')).to_contain_text('temporary detail failure')
+            expect(kiosk.locator('#orderPane')).to_be_hidden();expect(kiosk.locator('#detail button')).to_have_count(0);expect(kiosk.locator('#draftNotice')).to_contain_text('1 / 20')
+            kiosk.unroute(target,detail_failed);kiosk.locator('#refresh').click();expect(kiosk.locator('#detail')).to_contain_text('Счёт №'+str(v2));expect(kiosk.locator('#basket')).to_contain_text('Synthetic Salad');expect(kiosk.locator('#send')).to_be_enabled()
+            # Automatic polling must also fail closed, and a menu-only failure
+            # must not disable a bill whose exact detail was read successfully.
+            kiosk.route(target,detail_failed);expect(kiosk.locator('#hallError')).to_contain_text('temporary detail failure',timeout=12000)
+            expect(kiosk.locator('#orderPane')).to_be_hidden();expect(kiosk.locator('#detail button')).to_have_count(0)
+            kiosk.unroute(target,detail_failed);kiosk.locator('#refresh').click();expect(kiosk.locator('#send')).to_be_enabled();expect(kiosk.locator('#basket')).to_contain_text('Synthetic Salad')
+            # A hall response must not bind an open visit to the wrong table either.
+            def wrong_hall(route):
+                actual=route.fetch();assert actual.status==200;data=actual.json()
+                t=next(t for r in data['rooms'] for t in r['tables'] if t['visit'] and t['visit']['id']==v2);t['visit']['table_id']=1;route.fulfill(status=200,json=data)
+            kiosk.route('**/api/pos/hall',wrong_hall);kiosk.locator('#refresh').click();expect(kiosk.locator('#hallError')).to_contain_text('Некорректный план залов');expect(kiosk.locator('#detail button')).to_have_count(0);expect(kiosk.locator('#orderPane')).to_be_hidden()
+            kiosk.unroute('**/api/pos/hall',wrong_hall);kiosk.locator('#refresh').click();expect(kiosk.locator('#send')).to_be_enabled();expect(kiosk.locator('#basket')).to_contain_text('Synthetic Salad')
+            def menu_failed(route):route.fulfill(status=503,content_type='application/json',body='{"error":"temporary menu read failure"}')
+            kiosk.route('**/api/categories',menu_failed)
+            kiosk.locator('#refresh').click();expect(kiosk.locator('#hallError')).to_contain_text('temporary menu read failure');expect(kiosk.locator('#detail')).to_contain_text('Счёт №'+str(v2));expect(kiosk.locator('#orderPane')).to_be_visible();expect(kiosk.locator('#send')).to_be_enabled();kiosk.unroute('**/api/categories',menu_failed)
+            kiosk.close()
+            # Cashier role must not retain an actionable link for payments of A
+            # under B's selection. Do not execute any payment in this regression.
+            cashier=staff('cashier',int(os.getenv('POS_DRAFT_VIEWPORT_WIDTH','390')));cashier.goto(base+'/kiosk/pos');table(cashier,1)
+            expect(cashier.locator('#detail a[href^="/payments?order_id="]')).to_have_count(1)
+            cashier.route(target,detail_failed);cashier.locator('.table').filter(has_text='Table 2').click();expect(cashier.locator('#detailError')).to_contain_text('temporary detail failure')
+            expect(cashier.locator('#detail a[href^="/payments?order_id="]')).to_have_count(0);expect(cashier.locator('#detail button')).to_have_count(0)
+            cashier.unroute(target,detail_failed);cashier.locator('#refresh').click();expect(cashier.locator('#detail')).to_contain_text('Счёт №'+str(v2))
+            with app.app_context():
+                b_order=Order.query.filter_by(visit_id=v2).one().id
+                assert Order.query.count()==2 and OrderEvent.query.filter_by(event_type='created').count()==2 and Order.query.filter_by(paid=True).count()==0
+            expect(cashier.locator('#detail a[href^="/payments?order_id="]')).to_have_attribute('href','/payments?order_id='+str(b_order))
+            cashier.goto(base+'/pos?visit_id='+str(v2));expect(cashier.locator('#detail')).to_contain_text('Счёт №'+str(v2))
+            expect(cashier.locator('#detail a[href^="/payments?order_id="]')).to_have_attribute('href','/payments?order_id='+str(b_order));check_pos_width(cashier);cashier.close()
+            print('PASS: kiosk manual table and refresh context failures retain independent draft, no old bill/payment actions or extra orders.')
             # Physical transfer is not a new account. Draft follows its visit.
             add(waiter,'Synthetic Soup');waiter.get_by_role('button',name='Перенести счёт').click()
             dlg=waiter.locator('dialog');dlg.get_by_label('Новый стол').select_option(label='Main · Table 3')
@@ -160,7 +245,12 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
             # reattached to the next party after closure by a second terminal.
             table(waiter,1,True);add(waiter,'Synthetic Salad')
             with app.app_context():old=DiningVisit.query.filter_by(table_id=1,closed_at=None).one().id
-            admin=staff('admin');table(admin,1);admin.get_by_role('button',name='Закрыть счёт').click();expect(admin.get_by_role('button',name='Открыть счёт')).to_be_visible()
+            admin=staff('admin',width);expect(admin.locator('.table')).to_have_count(3);check_pos_width(admin)
+            if width<=600:
+                assert admin.locator('#tableForm input,#tableForm select,#roomForm input,#roomForm select').evaluate_all("""fields=>fields.every(e=>{
+                    const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.height>=44;
+                })""")
+            table(admin,1);admin.get_by_role('button',name='Закрыть счёт').click();expect(admin.get_by_role('button',name='Открыть счёт')).to_be_visible()
             admin.get_by_role('button',name='Открыть счёт').click();expect(admin.locator('#detail')).to_contain_text('Счёт №')
             waiter.locator('#refresh').click();expect(waiter.locator('#closedDrafts')).to_contain_text(f'Счёт №{old} закрыт или недоступен')
             expect(waiter.locator('#basket')).not_to_contain_text('Synthetic Salad');expect(waiter.locator('#send')).to_be_disabled()
@@ -180,7 +270,7 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
             expect(waiter.locator('#visitTitle')).to_contain_text('Table 3')
             expect(waiter.locator('#detail')).to_contain_text('Счёт №'+str(v1))
             expect(waiter.locator('#basket')).to_contain_text('Synthetic Soup')
-            assert waiter.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+            check_pos_width(waiter)
             kitchen=staff('kitchen');assert kitchen.goto(base+'/pos').status==403
             with app.app_context():
                 assert Order.query.count()==2 and OrderEvent.query.filter_by(event_type='created').count()==2

@@ -96,5 +96,22 @@
         const states={edit:['scheduled','missed'],cancel:['cancelled'],clock_in:['working'],clock_out:['completed'],supervisor_out:['completed']};
         return states[path[2]].includes(result.status);
     }
-    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt,supplierReceiptId,supplierRecord,personnelReceipt};
+    function recipeContext(pending){
+        if(!pending||typeof pending.key!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pending.key)||!id(pending.menuId)||!pending.body||typeof pending.body!=='object'||Array.isArray(pending.body))return null;
+        if(pending.url==='/api/recipes/versions')return pending.body.menu_item_id===pending.menuId?{operation:'create',recipeId:null,revision:null}:null;
+        const path=/^\/api\/recipes\/versions\/([1-9]\d{0,9})\/(edit|publish|retire|void)$/.exec(pending.url),revision=pending.body.revision;
+        if(!path||!id(Number(path[1]))||!Number.isSafeInteger(revision)||revision<0||revision>=2147483647||(path[2]==='edit'&&pending.body.menu_item_id!==pending.menuId))return null;
+        return {operation:path[2],recipeId:Number(path[1]),revision};
+    }
+    function recipeReceipt(pending,result){
+        const c=recipeContext(pending);if(!c||!validBase(result)||!id(result.recipe_id)||result.request_key!==pending.key||result.operation!==c.operation||result.menu_item_id!==pending.menuId)return false;
+        if(c.recipeId!==null&&result.recipe_id!==c.recipeId)return false;
+        const states={create:'draft',edit:'draft',publish:'published',retire:'retired',void:'void'};
+        return result.revision===(c.revision===null?0:c.revision+1)&&result.status===states[c.operation];
+    }
+    function recipeRejected(pending,result,status){
+        const c=recipeContext(pending);
+        return Boolean(c&&[400,404,409,413,422].includes(status)&&result&&result.code==='recipe_not_committed'&&result.request_key===pending.key&&result.operation===c.operation&&result.menu_item_id===pending.menuId&&result.recipe_id===c.recipeId&&result.expected_revision===c.revision&&typeof result.error==='string'&&result.error.trim().length>0&&!('replayed' in result)&&!('status' in result));
+    }
+    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt,supplierReceiptId,supplierRecord,personnelReceipt,recipeContext,recipeReceipt,recipeRejected};
 })();

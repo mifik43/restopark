@@ -11,5 +11,12 @@
             positiveId(receipt.order_id)&&typeof receipt.order_number==='string'&&
             receipt.order_number.trim().length>0&&receipt.order_number.length<=20&&typeof receipt.replayed==='boolean');
     }
-    window.OrderReceipt={matches};
+    // A verified, scoped pre-insert menu rejection is distinct from an
+    // ambiguous network failure, arbitrary 409 or mismatched order response.
+    function menuRejected(receipt,{key,visitId}) {
+        return Boolean(receipt&&uuid4.test(key)&&positiveId(visitId)&&receipt.code==='menu_changed'&&
+            receipt.request_key===key&&receipt.visit_id===visitId&&typeof receipt.error==='string'&&
+            receipt.error.trim().length>0&&receipt.error.length<=1000&&!('order_id' in receipt)&&!('order_number' in receipt)&&!('total_price' in receipt)&&!('replayed' in receipt));
+    }
+    window.OrderReceipt={matches,menuRejected};
 })();

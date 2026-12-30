@@ -52,7 +52,7 @@ async function executeOperation(){
     $('billMessage').textContent=op.kind==='transfer'?'Счёт перенесён. Старый QR отключён; выпустите новый для гостей.':'Изменение счёта сохранено.';
 }
 function openBillDialog(kind,order=null,item=null){
-    if(busy||pendingOperation||!visit)return;
+    if(busy||pendingOperation||!detailReady||!visit)return;
     const visitId=visit.id,revision=order?.financial_revision;
     const titles={transfer:'Перенести счёт',split:'Разделить заказ',discount:'Изменить скидку',cancel:'Отменить позицию'};
     const dialog=node('dialog',null,'bill-dialog');const title=node('h2',titles[kind]);title.id='bill-dialog-title';dialog.setAttribute('aria-labelledby',title.id);dialog.append(title);
@@ -89,7 +89,7 @@ function openBillDialog(kind,order=null,item=null){
     form.append(fields,error,controls);dialog.append(form);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     form.onsubmit=e=>{e.preventDefault();if(busy||pendingOperation)return;
         try{
-            if(visit?.id!==visitId)throw new Error('Счёт изменился. Откройте операцию заново.');
+            if(!detailReady||visit?.id!==visitId)throw new Error('Счёт изменился или не подтверждён. Обновите зал и откройте операцию заново.');
             const text=reason.value.trim();if(!text||text.length>200||/[\x00-\x1f\x7f]/.test(text))throw new Error('Укажите причину от 1 до 200 печатных символов в одну строку.');
             const body={...read(),reason:text};
             pendingOperation={kind,visitId,body,key:uuid(),url:'/api/pos/visits/'+visitId+'/'+(kind==='transfer'?'transfer':'orders/'+order.id+'/'+kind)};

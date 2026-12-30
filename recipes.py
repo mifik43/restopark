@@ -125,14 +125,16 @@ def parse_card(data):
         instructions=instructions_text(data.get('instructions','')),covered_option_ids=sorted(covered),ingredients=sorted(ingredients,key=lambda x:(x['modifier_option_id'] or 0,x['product_id'])))
 
 
-def parse_operation(kind,ident):
-    if ident is not None and not valid_id(ident):raise StockError('Техкарта не найдена',404)
-    data=body()
+def operation_key():
     try:
         parsed=uuid.UUID(request.headers.get('Idempotency-Key',''))
         if parsed.version!=4:raise ValueError()
-        key=str(parsed)
+        return str(parsed)
     except (ValueError,AttributeError):raise StockError('Требуется ключ операции UUID v4')
+
+
+def parse_operation(kind,ident,data,key):
+    if ident is not None and not valid_id(ident):raise StockError('Техкарта не найдена',404)
     payload={'reason':printable(data.get('reason'),200)}
     if kind!='create':
         if not integer(data.get('revision')):raise StockError('Требуется актуальная версия техкарты')
@@ -146,11 +148,33 @@ def parse_operation(kind,ident):
     return key,digest,payload
 
 
+def operation_receipt(key,kind,recipe_id,audit):
+    # The immutable journal snapshot describes the original result, even if a
+    # later operation edited/published/retired that version. Legacy journal
+    # results contained only recipe_id; their audited after already has context.
+    after=audit.get('after') if isinstance(audit,dict) else None
+    if not isinstance(after,dict) or after.get('id')!=recipe_id or not valid_id(after.get('menu_item_id')) or not integer(after.get('revision')) or after.get('status') not in ('draft','published','retired','void'):
+        return None
+    return dict(recipe_id=recipe_id,request_key=key,operation=kind,menu_item_id=after['menu_item_id'],revision=after['revision'],status=after['status'])
+
+
 def prior(key,digest,actor_id):
     op=RecipeOperation.query.filter_by(request_key=key).one_or_none()
     if op is None:return None
     if op.actor_id!=actor_id or op.request_digest!=digest:return error('Ключ уже использован для другой операции',409)
-    result=dict(op.result);db.session.rollback();return jsonify(**result,replayed=True)
+    result=operation_receipt(op.request_key,op.operation_type,op.version_id,op.detail)
+    db.session.rollback()
+    if result is None:return error('Не удалось подтвердить операцию по журналу. Требуется сверка.',503)
+    return jsonify(**result,replayed=True)
+
+
+def rejected_operation(message,status,key,kind,ident,menu_id,revision):
+    # The caller rolled back and looked up this exact key again. A key whose
+    # operation exists/conflicts is handled by prior(), not as a safe rejection.
+    if key and valid_id(menu_id) and (kind=='create' or (valid_id(ident) and integer(revision))) and status in (400,404,409,413,422):
+        db.session.rollback()
+        return jsonify(error=message,code='recipe_not_committed',request_key=key,operation=kind,recipe_id=ident,menu_item_id=menu_id,expected_revision=revision),status
+    return error(message,status)
 
 
 def lock_menu(menu_id):
@@ -181,16 +205,20 @@ def retire(recipe,who,reason,kind='retired'):
 
 
 def run(kind,ident=None):
-    who=current_staff();actor_id=who.id;key=digest=None
+    who=current_staff();actor_id=who.id;key=digest=menu_id=revision=None
     try:
-        key,digest,data=parse_operation(kind,ident);existing=prior(key,digest,actor_id)
+        raw=body();key=operation_key()
+        initial=None
+        if kind=='create':menu_id=raw.get('menu_item_id') if valid_id(raw.get('menu_item_id')) else None
+        elif valid_id(ident):
+            initial=db.session.get(RecipeVersion,ident)
+            menu_id=initial.menu_item_id if initial else None
+            revision=raw.get('revision') if integer(raw.get('revision')) else None
+        key,digest,data=parse_operation(kind,ident,raw,key);existing=prior(key,digest,actor_id)
         if existing is not None:return existing
         related=None
         if kind=='create':menu_id=data['menu_item_id']
-        else:
-            initial=db.session.get(RecipeVersion,ident)
-            if not initial:raise StockError('Техкарта не найдена',404)
-            menu_id=initial.menu_item_id
+        elif not initial:raise StockError('Техкарта не найдена',404)
         menu=lock_menu(menu_id);existing=prior(key,digest,actor_id)
         if existing is not None:return existing
         if not menu:raise StockError('Блюдо не найдено',404)
@@ -231,7 +259,8 @@ def run(kind,ident=None):
             else:retire(recipe,who,data['reason'],'void')
             audit={'before':before,'after':recipe_dict(recipe,True)}
             if related:audit['retired_recipe_id']=related
-        result={'recipe_id':recipe.id}
+        result=operation_receipt(key,kind,recipe.id,audit)
+        if result is None:raise StockError('Не удалось подтвердить снимок операции.',503)
         db.session.add(RecipeOperation(request_key=key,request_digest=digest,version_id=recipe.id,related_version_id=related,actor_id=actor_id,
             actor_name=who.username,operation_type=kind,reason=data['reason'],detail=audit,result=result))
         db.session.commit();return jsonify(**result,replayed=False)
@@ -240,11 +269,11 @@ def run(kind,ident=None):
         if key is not None:
             existing=prior(key,digest,actor_id)
             if existing is not None:return existing
-        return error(str(exc),exc.status)
+        return rejected_operation(str(exc),exc.status,key,kind,ident,menu_id,revision)
     except IntegrityError:
         db.session.rollback();existing=prior(key,digest,actor_id)
         if existing is not None:return existing
-        return error('Техкарта изменилась. Обновите данные и повторите операцию.',409)
+        return rejected_operation('Техкарта изменилась. Обновите данные и повторите операцию.',409,key,kind,ident,menu_id,revision)
 
 
 @bp.post('/api/recipes/versions')

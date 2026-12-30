@@ -8,7 +8,7 @@ const vm=require('node:vm');
 const {test}=require('node:test');
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/js/financial-pending.js'),'utf8'),sandbox);
-const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt,supplierReceiptId,supplierRecord,personnelReceipt}=sandbox.window.FinancialPending;
+const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt,supplierReceiptId,supplierRecord,personnelReceipt,recipeContext,recipeReceipt,recipeRejected}=sandbox.window.FinancialPending;
 const pending={url:'/api/cash/shifts/2/movement',key:'00000000-0000-4000-8000-000000000001',body:{amount:50,revision:0,kind:'deposit',reason:'Synthetic'}};
 test('financial pending write requires exact readback, handles denied access and silent discard',()=>{
     const mem=new Map();
@@ -151,4 +151,20 @@ test('personnel acknowledges the exact operation key, shift, revision and transi
     }
     assert.equal(personnelReceipt({url:'/api/personnel/shifts/7/edit',key,data:{revision:0}},{...created,revision:1,status:'missed'}),true);
     assert.equal(personnelReceipt({url:'/api/personnel/shifts/7/edit',key,data:{revision:-1}},created),false);
+});
+
+
+test('recipe journals acknowledge exact key, menu, version, action, revision and historical status',()=>{
+    const key=pending.key,create={url:'/api/recipes/versions',key,menuId:7,body:{menu_item_id:7}},base={recipe_id:9,request_key:key,operation:'create',menu_item_id:7,revision:0,status:'draft',replayed:false};
+    assert.equal(recipeReceipt(create,base),true);
+    for(const bad of [{...base,request_key:'wrong'},{...base,menu_item_id:8},{...base,recipe_id:0},{...base,revision:1},{...base,status:'published'},{...base,operation:'edit'},{...base,replayed:undefined},{}])assert.equal(recipeReceipt(create,bad),false);
+    for(const [operation,status] of [['edit','draft'],['publish','published'],['retire','retired'],['void','void']]){
+        const p={url:'/api/recipes/versions/9/'+operation,key,menuId:7,body:{menu_item_id:7,revision:3}};
+        const r={...base,operation,status,revision:4,replayed:true};assert.equal(recipeReceipt(p,r),true);assert.equal(recipeReceipt(p,{...r,recipe_id:10}),false);assert.equal(recipeReceipt(p,{...r,revision:3}),false);
+        const reject={code:'recipe_not_committed',error:'Conflict',request_key:key,operation,recipe_id:9,menu_item_id:7,expected_revision:3};
+        assert.equal(recipeRejected(p,reject,409),true);assert.equal(recipeRejected(p,reject,503),false);
+        for(const bad of [{...reject,request_key:'wrong'},{...reject,recipe_id:10},{...reject,menu_item_id:8},{...reject,operation:'create'},{...reject,expected_revision:4},{...reject,code:'conflict'},{...reject,replayed:false},{}])assert.equal(recipeRejected(p,bad,409),false);
+    }
+    assert.equal(recipeContext({...create,menuId:8}),null);
+    assert.equal(recipeRejected(create,{code:'recipe_not_committed',error:'Invalid',request_key:key,operation:'create',recipe_id:null,menu_item_id:7,expected_revision:null},400),true);
 });
