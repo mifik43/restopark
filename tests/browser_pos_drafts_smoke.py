@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
             def drop_reply(route):
                 actual=route.fetch();assert actual.status==200
                 route.fulfill(status=503,content_type='application/json',body='{"error":"temporary lost reply"}')
-            waiter=staff('waiter',390);expect(waiter.locator('.table')).to_have_count(3)
+            waiter=staff('waiter',int(os.getenv('POS_DRAFT_VIEWPORT_WIDTH','390')));expect(waiter.locator('.table')).to_have_count(3)
             table(waiter,1,True);add(waiter,'Synthetic Soup');waiter.locator('#basket').get_by_role('button',name='+',exact=True).click()
             table(waiter,2,True);add(waiter,'Synthetic Salad')
             table(waiter,1)
@@ -61,6 +61,61 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
             with app.app_context():
                 v1=DiningVisit.query.filter_by(table_id=1,closed_at=None).one().id
                 v2=DiningVisit.query.filter_by(table_id=2,closed_at=None).one().id
+            # Booking and other existing handoffs name one exact visit. A
+            # missing visit may not substitute another saved guest's draft.
+            waiter.goto(base+'/pos?visit_id=999999')
+            expect(waiter.locator('#hallError')).to_contain_text('Счёт по ссылке уже закрыт или не найден')
+            expect(waiter.locator('.table[aria-pressed=true]')).to_have_count(0)
+            expect(waiter.locator('#orderPane')).to_be_hidden()
+            expect(waiter.locator('#draftNotice')).to_contain_text('2 / 20')
+            # Menu availability is separate from finding an existing account.
+            waiter.route('**/api/categories',lambda route:route.fulfill(status=503,content_type='application/json',body='{"error":"temporary menu read failure"}'),times=1)
+            waiter.goto(base+'/pos?visit_id='+str(v2))
+            expect(waiter.locator('#visitTitle')).to_contain_text('Table 2')
+            expect(waiter.locator('#detail')).to_contain_text('Счёт №'+str(v2))
+            expect(waiter.locator('#basket')).to_contain_text('Synthetic Salad')
+            expect(waiter.locator('#hallError')).to_contain_text('temporary menu read failure')
+            waiter.locator('#refresh').click()
+            expect(waiter.locator('#catalog')).to_contain_text('Synthetic Soup')
+            # An unrelated or failed detail reply cannot turn an explicit link
+            # into an actionable different guest's bill. Refresh retries the link.
+            def wrong_visit(route):
+                actual=route.fetch(url=base+'/api/pos/visits/'+str(v1));assert actual.status==200
+                route.fulfill(response=actual)
+            waiter.route('**/api/pos/visits/'+str(v2),wrong_visit,times=1)
+            waiter.goto(base+'/pos?visit_id='+str(v2))
+            expect(waiter.locator('#detailError')).to_contain_text('Ответ не соответствует счёту по ссылке')
+            expect(waiter.locator('.table[aria-pressed=true]')).to_have_count(0)
+            expect(waiter.locator('#orderPane')).to_be_hidden()
+            waiter.locator('#refresh').click()
+            expect(waiter.locator('#detail')).to_contain_text('Счёт №'+str(v2))
+            expect(waiter.locator('#basket')).to_contain_text('Synthetic Salad')
+            # Same visit ID but a table changed since the hall read: wait for
+            # a consistent pair, rather than exposing the old table heading.
+            def wrong_table(route):
+                actual=route.fetch();assert actual.status==200
+                data=actual.json();data['visit']['table_id']=3
+                route.fulfill(status=200,json=data)
+            waiter.route('**/api/pos/visits/'+str(v2),wrong_table,times=1)
+            waiter.goto(base+'/pos?visit_id='+str(v2))
+            expect(waiter.locator('#detailError')).to_contain_text('Ответ не соответствует счёту по ссылке')
+            expect(waiter.locator('.table[aria-pressed=true]')).to_have_count(0)
+            waiter.locator('#refresh').click();expect(waiter.locator('#detail')).to_contain_text('Счёт №'+str(v2))
+            waiter.route('**/api/pos/visits/'+str(v1),lambda route:route.fulfill(status=503,content_type='application/json',body='{"error":"temporary bill read failure"}'),times=1)
+            waiter.goto(base+'/pos?visit_id='+str(v1))
+            expect(waiter.locator('#detailError')).to_contain_text('Не удалось открыть счёт по ссылке')
+            expect(waiter.locator('.table[aria-pressed=true]')).to_have_count(0)
+            expect(waiter.locator('#orderPane')).to_be_hidden()
+            waiter.locator('#refresh').click()
+            expect(waiter.locator('#detail')).to_contain_text('Счёт №'+str(v1))
+            expect(waiter.locator('#basket')).to_contain_text('Synthetic Soup')
+            waiter.route('**/api/pos/hall',lambda route:route.fulfill(status=503,content_type='application/json',body='{"error":"temporary hall read failure"}'),times=1)
+            waiter.goto(base+'/pos?visit_id='+str(v1))
+            expect(waiter.locator('#hallError')).to_contain_text('temporary hall read failure')
+            expect(waiter.locator('#orderPane')).to_be_hidden()
+            waiter.locator('#refresh').click()
+            expect(waiter.locator('#detail')).to_contain_text('Счёт №'+str(v1))
+            expect(waiter.locator('#basket')).to_contain_text('Synthetic Soup')
             # First request commits but response is lost. Both local drafts and
             # their distinct visit bindings survive switching and reload.
             waiter.route('**/api/pos/visits/*/orders',drop_reply,times=1)
@@ -90,6 +145,21 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
             waiter.locator('#refresh').click();expect(waiter.locator('#closedDrafts')).to_contain_text(f'Счёт №{old} закрыт или недоступен')
             expect(waiter.locator('#basket')).not_to_contain_text('Synthetic Salad');expect(waiter.locator('#send')).to_be_disabled()
             table(waiter,3);expect(waiter.locator('#basket')).to_contain_text('Synthetic Soup')
+            # A real closed visit linked from booking history is unavailable,
+            # even if the same table now has another open visit.
+            waiter.goto(base+'/pos?visit_id='+str(old))
+            expect(waiter.locator('#hallError')).to_contain_text('Счёт по ссылке уже закрыт или не найден')
+            expect(waiter.locator('.table[aria-pressed=true]')).to_have_count(0)
+            expect(waiter.locator('#orderPane')).to_be_hidden()
+            table(waiter,3);expect(waiter.locator('#basket')).to_contain_text('Synthetic Soup')
+            expect(waiter.locator('#hallError')).to_be_empty()
+            assert 'visit_id=' not in waiter.url
+            waiter.reload();expect(waiter.locator('#visitTitle')).to_contain_text('Table 3');expect(waiter.locator('#basket')).to_contain_text('Synthetic Soup')
+            # The original valid visit link still follows a physical transfer.
+            waiter.goto(base+'/pos?visit_id='+str(v1))
+            expect(waiter.locator('#visitTitle')).to_contain_text('Table 3')
+            expect(waiter.locator('#detail')).to_contain_text('Счёт №'+str(v1))
+            expect(waiter.locator('#basket')).to_contain_text('Synthetic Soup')
             assert waiter.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
             kitchen=staff('kitchen');assert kitchen.goto(base+'/pos').status==403
             with app.app_context():
@@ -97,6 +167,6 @@ with tempfile.TemporaryDirectory(prefix='rp-draft-browser-') as tmp:
                 assert db.session.get(DiningVisit,v1).table_id==3
                 assert db.session.get(DiningVisit,old).closed_at is not None
             assert not errors,errors
-            print('PASS: real mobile POS independent drafts, switching, reload, lost response/replay, transfer, isolation after closure/reopen, RBAC and unchanged sums.')
+            print('PASS: POS exact visit links and failed reads, independent drafts, reload, lost response/replay, transfer, isolation after closure/reopen, RBAC and unchanged sums.')
             b.close()
     finally:server.shutdown();thread.join(timeout=3)

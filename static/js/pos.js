@@ -5,6 +5,8 @@ let cashShifts=[],chosenCashShift=null;
 async function refreshCashShifts(){if(!canPay)return;try{const data=await api('/api/cash/registers');cashShifts=data.registers.map(r=>r.shift).filter(Boolean);if(!cashShifts.some(s=>s.id===chosenCashShift))chosenCashShift=null;}catch(e){cashShifts=[];chosenCashShift=null;}}
 const csrf=document.querySelector('meta[name="csrf-token"]').content;
 let rooms=[], selected=null, visit=null, orders=[], operations=[], helpRequests=[], catalog=[], cart=new Map(), key=null, busy=false, polling=false, qrExpiry=null, stateEpoch=0;
+// An explicit booking/waiter link is a visit identity, not a table or draft preference.
+let requestedVisit=new URLSearchParams(location.search).get('visit_id'),restorePreferred=true;
 let browserDraftStorage;try{browserDraftStorage=window.sessionStorage;}catch(_){browserDraftStorage={getItem(){throw new Error('Storage unavailable');},setItem(){throw new Error('Storage unavailable');},removeItem(){throw new Error('Storage unavailable');}};}
 const draftStore=POSDrafts.create(browserDraftStorage,document.body.dataset.staffId);
 function storeDraft(){if(!visit||visit.closed_at)return true;if(cart.size)return draftStore.save({tableId:visit.table_id||selected,visitId:visit.id,items:[...cart.values()].map(({id,name,price,quantity,modifier_ids,modifier_names,course_number})=>({id:Number(id),name,price,quantity,modifier_ids,modifier_names,course_number:course_number||1})),key});return draftStore.remove(visit.id);}
@@ -50,9 +52,40 @@ function renderHall(){
 async function getHall(){rooms=(await api('/api/pos/hall')).rooms;renderHall();}
 function applyDetail(data){const changed=visit?.id!==data?.visit?.id||Boolean(data?.visit?.closed_at);if(visit&&changed)abandonChangedVisit();if(data){if(qrExpiry&&qrExpiry!==data.visit.qr_expires_at){clearQr();$('detailError').textContent='QR этого счёта заменён.';}visit=data.visit;orders=data.orders;operations=data.operations||[];helpRequests=data.help_requests||[];if(changed)restoreDraft(visit);}else{visit=null;orders=[];operations=[];helpRequests=[];cart.clear();key=null;draftStore.select(null);clearQr();}renderDetail();}
 
-async function refreshDetail(){const moved=visit&&tables().find(t=>t.visit?.id===visit.id);if(moved&&moved.id!==selected){selected=moved.id;clearQr();renderHall();}const t=tables().find(t=>t.id===selected);if(!t){selected=null;applyDetail(null);return;}applyDetail(t.visit?await api('/api/pos/visits/'+t.visit.id):null);}
-
-function choose(id){run(async()=>{if(id!==selected){if(cart.size&&!persistDraft())throw new Error('Черновик не сохранён. Не меняйте стол до восстановления хранилища.');cart.clear();key=null;visit=null;$('courseForNew').value='1';clearQr();}selected=id;renderHall();await refreshDetail();});}
+function clearLinkedSelection(){
+ // The unresolved visit link must neither display an unrelated bill nor
+ // remove the previously selected draft from this tab's storage.
+ if(visit&&cart.size)abandonChangedVisit();
+ selected=null;visit=null;orders=[];operations=[];helpRequests=[];cart.clear();key=null;clearQr();
+ renderHall();renderDetail();$('detail').append(node('p','Счёт по ссылке пока не открыт. Нажмите «Обновить» или выберите другой стол вручную.','small'));
+}
+async function refreshLinkedVisit(){
+ const requested=requestedVisit;
+ clearLinkedSelection();$('detailError').textContent='';
+ const target=/^[1-9]\d*$/.test(requested)?tables().find(t=>t.visit&&String(t.visit.id)===requested):null;
+ if(!target){$('hallError').textContent='Счёт по ссылке уже закрыт или не найден. Обновите зал или выберите стол вручную.';return;}
+ try{
+   const data=await api('/api/pos/visits/'+target.visit.id);
+   // The detail can arrive after a transfer/closure or be the wrong response.
+   // Keep the original link unresolved until the hall and actual open bill agree.
+   if(String(data?.visit?.id)!==requested||data.visit.closed_at!==null||data.visit.table_id!==target.id||!Array.isArray(data.orders)){
+     $('detailError').textContent='Ответ не соответствует счёту по ссылке. Обновите зал.';return;
+   }
+   selected=target.id;renderHall();applyDetail(data);requestedVisit=null;$('hallError').textContent='';
+ }catch(e){clearLinkedSelection();$('detailError').textContent='Не удалось открыть счёт по ссылке. Обновите зал. '+(e instanceof TypeError?'Нет связи.':e.message);}
+}
+async function refreshDetail(){if(requestedVisit!==null){await refreshLinkedVisit();return;}const moved=visit&&tables().find(t=>t.visit?.id===visit.id);if(moved&&moved.id!==selected){selected=moved.id;clearQr();renderHall();}const t=tables().find(t=>t.id===selected);if(!t){selected=null;applyDetail(null);return;}applyDetail(t.visit?await api('/api/pos/visits/'+t.visit.id):null);}
+async function refreshWorkspace(){
+ await refreshCashShifts();await getHall();
+ if(restorePreferred){restorePreferred=false;if(requestedVisit===null){const preferred=tables().find(t=>t.visit?.id===draftStore.selected)||tables().find(t=>t.visit&&draftStore.get(t.visit.id));if(preferred){selected=preferred.id;renderHall();}}}
+ // The menu is independent of accessing an already-open account.
+ await refreshDetail();await refreshCatalog();
+}
+function choose(id){run(async()=>{if(id!==selected){if(cart.size&&!persistDraft())throw new Error('Черновик не сохранён. Не меняйте стол до восстановления хранилища.');cart.clear();key=null;visit=null;$('courseForNew').value='1';clearQr();}
+ // Only an explicit manual table choice leaves the deep-link context (also
+ // on a later page reload). Failed reads never fall back to another draft.
+ const url=new URL(location.href);if(url.searchParams.has('visit_id')){url.searchParams.delete('visit_id');history.replaceState(history.state,'',url.pathname+url.search+url.hash);$('hallError').textContent='';}
+ requestedVisit=null;restorePreferred=false;selected=id;renderHall();await refreshDetail();});}
 
 function metric(label,value){const n=node('div',label,'metric');n.append(node('strong',value==null?'Нужна сверка':fmt(value)));return n;}
 function renderDetail(){const pane=$('detail');pane.replaceChildren();$('orderPane').hidden=!visit||Boolean(visit.closed_at);const t=tables().find(t=>t.id===selected);$('visitTitle').textContent=t?t.room_name+' · '+t.label:'Выберите стол';if(!t){renderBasket();return;}
@@ -85,7 +118,7 @@ function renderBasket(){const b=$('basket');b.replaceChildren();let total=0;[...
 function moveCourse(id,course){if(busy||!mayEditPending()){renderBasket();return;}const item=cart.get(id);if(!item||course===(item.course_number||1)){renderBasket();return;}const next=courseVariantKey(item.id,item.modifier_ids,course),existing=cart.get(next);if(existing&&existing.price!==item.price){$('detailError').textContent='Разные цены блюда. Обновите корзину перед объединением.';renderBasket();return;}cart.delete(id);cart.set(next,{...item,course_number:course,quantity:item.quantity+(existing?.quantity||0)});key=null;renderBasket();}
 function change(id,delta){if(busy||!mayEditPending())return;const item=cart.get(id);item.quantity+=delta;if(item.quantity<=0)cart.delete(id);key=null;renderBasket();}
 $('send').onclick=()=>run(async()=>{if(!visit||!cart.size||pendingOperation)return;if(!key)key=uuid();if(!persistDraft())throw new Error('Не удалось сохранить ключ отправки. Восстановите хранилище браузера и повторите без изменения корзины.');await api('/api/pos/visits/'+visit.id+'/orders',{cart:Array.from(cart.values(),i=>({id:Number(i.id),quantity:i.quantity,expected_unit_price:i.price,...((i.course_number||1)>1?{course_number:i.course_number}:{}),...(i.modifier_ids?.length?{modifier_ids:i.modifier_ids}:{})})),serve_time:'now',customer_name:'Гость',is_main_order:true},key);cart.clear();key=null;$('courseForNew').value='1';persistDraft();await getHall();await refreshDetail();});
-$('search').oninput=renderCatalog;$('refresh').onclick=()=>run(async()=>{await refreshCashShifts();await getHall();await refreshDetail();await refreshCatalog();},'hallError');
+$('search').oninput=renderCatalog;$('refresh').onclick=()=>run(refreshWorkspace,'hallError');
 if(canConfigure){
  $('roomSelect').onchange=()=>{$('roomName').value=rooms.find(r=>String(r.id)===$('roomSelect').value)?.name||'';};
  $('tableSelect').onchange=()=>{const t=tables().find(t=>String(t.id)===$('tableSelect').value);$('tableLabel').value=t?.label||'';$('tableSeats').value=t?.seats||4;$('tableX').value=t?.x??1;$('tableY').value=t?.y??1;$('tableActive').checked=t?.active??true;if(t)$('tableRoom').value=t.room_id;};
@@ -93,7 +126,7 @@ if(canConfigure){
  $('tableForm').onsubmit=e=>{e.preventDefault();run(async()=>{await api('/api/pos/tables'+($('tableSelect').value?'/'+$('tableSelect').value:''),{room_id:Number($('tableRoom').value),label:$('tableLabel').value.trim(),seats:Number($('tableSeats').value),x:Number($('tableX').value),y:Number($('tableY').value),active:$('tableActive').checked});await getHall();await refreshDetail();$('tableSelect').value='';$('tableSelect').onchange();},'hallError');};
 }
 $('logoutForm').onsubmit=e=>{if(pendingOperation&&!confirm('Операция не подтверждена. Сохраните её до выхода, чтобы избежать дубля. Всё равно выйти?')){e.preventDefault();return;}persistDraft();const drafts=draftStore.list();if(drafts.length&&!confirm(drafts.some(d=>d.key)?'Есть неподтверждённые отправки. Проверьте счета перед выходом. Удалить локальные черновики и выйти?':'Все локальные черновики этой вкладки будут удалены. Выйти?')){e.preventDefault();return;}draftStore.clear();try{sessionStorage.removeItem(operationStorageKey);}catch(_){}};
-renderPendingOperation();run(async()=>{await refreshCashShifts();await getHall();await refreshCatalog();const requested=new URLSearchParams(location.search).get('visit_id');const requestedTable=requested&&/^\d+$/.test(requested)?tables().find(x=>x.visit&&String(x.visit.id)===requested):null;if(requested&&!requestedTable)$('hallError').textContent='Посещение по брони уже закрыто или не найдено.';const preferred=requestedTable||tables().find(t=>t.visit?.id===draftStore.selected)||tables().find(t=>t.visit&&draftStore.get(t.visit.id));if(preferred){selected=preferred.id;renderHall();await refreshDetail();}},'hallError');
+renderPendingOperation();run(refreshWorkspace,'hallError');
 
-async function poll(){if(busy||polling||document.hidden||document.activeElement?.closest('input,select,textarea'))return;polling=true;const wanted=selected,epoch=stateEpoch;try{await refreshCashShifts();const data=await api('/api/pos/hall');const flat=data.rooms.flatMap(r=>r.tables);const t=(visit&&flat.find(x=>x.visit?.id===visit.id))||flat.find(x=>x.id===wanted);const detail=t?.visit?await api('/api/pos/visits/'+t.visit.id):null;if(busy||selected!==wanted||stateEpoch!==epoch)return;rooms=data.rooms;if(t&&visit&&t.visit?.id===visit.id&&t.id!==wanted){selected=t.id;clearQr();$('billMessage').textContent='Счёт перенесён. Новый стол выбран.';}renderHall();if(wanted)applyDetail(detail);if(!document.querySelector('dialog[open]'))await refreshCatalog();}catch(_){if(!busy)$('hallError').textContent='Не удалось обновить зал. Проверьте соединение.';}finally{polling=false;}}
+async function poll(){if(busy||polling||requestedVisit!==null||document.hidden||document.activeElement?.closest('input,select,textarea'))return;polling=true;const wanted=selected,epoch=stateEpoch;try{await refreshCashShifts();const data=await api('/api/pos/hall');const flat=data.rooms.flatMap(r=>r.tables);const t=(visit&&flat.find(x=>x.visit?.id===visit.id))||flat.find(x=>x.id===wanted);const detail=t?.visit?await api('/api/pos/visits/'+t.visit.id):null;if(busy||selected!==wanted||stateEpoch!==epoch)return;rooms=data.rooms;if(t&&visit&&t.visit?.id===visit.id&&t.id!==wanted){selected=t.id;clearQr();$('billMessage').textContent='Счёт перенесён. Новый стол выбран.';}renderHall();if(wanted)applyDetail(detail);if(!document.querySelector('dialog[open]'))await refreshCatalog();}catch(_){if(!busy)$('hallError').textContent='Не удалось обновить зал. Проверьте соединение.';}finally{polling=false;}}
 setInterval(poll,5000);
