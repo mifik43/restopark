@@ -40,18 +40,7 @@
         <p id="actionFeedback" class="text-light small" role="status" aria-live="polite"></p>
         {% if current_staff().role in ('admin','manager') %}<a class="btn btn-outline-light mb-3" href="/pos">← Залы и счета</a>{% endif %}<h1>👨‍🍳 Кухня — Активные заказы</h1>
 
-        <!-- Блок запросов помощи -->
-        <div class="card bg-dark mb-4">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h4 class="mb-0">🆘 Запросы помощи</h4>
-                <span class="badge bg-warning text-dark" id="helpCount">0</span>
-            </div>
-            <p id="helpError" class="text-warning px-3" role="status"></p>
-            <p id="helpActionError" class="text-danger px-3" role="alert"></p>
-            <div class="card-body" id="helpRequestsContainer">
-                <p class="text-muted">Нет активных запросов</p>
-            </div>
-        </div>
+        {% include '_help_calls.html' %}
 
         <!-- Блок заказов -->
         <div class="card bg-dark">
@@ -229,42 +218,7 @@
                 showError('orderError', null);return true;
             } catch (error) { connection.stale();showError('orderError', error);return false; }
         }
-        let helpLoading = false;
-        const helpBusy = new Set();
-        async function loadHelpRequests() {
-            if (helpLoading || helpBusy.size) return;
-            helpLoading = true;
-            try {
-                const requests = await json('/api/help-requests/active');
-                if (!Array.isArray(requests)) throw new Error('Некорректный ответ сервера');
-                if (helpBusy.size) return;
-                const container = document.getElementById('helpRequestsContainer');
-                document.getElementById('helpCount').textContent = requests.length;
-                container.replaceChildren();
-                if (!requests.length) container.append(el('p', 'text-light', 'Нет активных запросов'));
-                for (const req of requests) {
-                    const row = el('div', 'help-card d-flex justify-content-between align-items-center');
-                    const info = el('div');
-                    info.append(el('strong', '', req.table_number ? (req.room_name ? req.room_name + ' · ' : '') + 'Стол: ' + req.table_number : 'Без указания стола'),
-                        el('br'), el('small', 'text-light', new Date(req.created_at).toLocaleTimeString('ru-RU')));
-                    const button = el('button', 'btn btn-sm btn-outline-warning', 'Принято');
-                    button.addEventListener('click', () => resolveHelp(req.id, button));
-                    row.append(info, button); container.append(row);
-                }
-                showError('helpError', null);
-            } catch (error) { showError('helpError', error); }
-            finally { helpLoading = false; }
-        }
-        async function resolveHelp(id, button) {
-            const key = String(id);
-            if (helpBusy.has(key)) return;
-            helpBusy.add(key); button.disabled = true;
-            try {
-                await json('/api/help-request/' + encodeURIComponent(id) + '/resolve', {method:'POST', headers});
-                showError('helpActionError', null);
-            } catch (error) { showError('helpActionError', error); }
-            finally { helpBusy.delete(key); button.disabled = false; await loadHelpRequests(); }
-        }
+        const helpQueue=KDSConnection.helpRequests(headers);
         async function loadStations() {
             try {
                 const data=await json('/api/kds/stations');
@@ -303,8 +257,8 @@
         });
         setInterval(loadStations,30000);
         loadStations();
-        loadOrders(); loadHelpRequests(); loadCancellations();
-        setInterval(() => { loadOrders(); loadHelpRequests(); loadCancellations(); }, 5000);
+        loadOrders(); helpQueue.poll(); loadCancellations();
+        setInterval(() => { loadOrders(); helpQueue.poll(); loadCancellations(); }, 5000);
     </script>
 </body>
 </html>

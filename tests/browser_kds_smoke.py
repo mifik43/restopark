@@ -1,5 +1,6 @@
 """Real browser KDS regression on a fresh synthetic SQLite DB (never live)."""
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -52,6 +53,46 @@ with tempfile.TemporaryDirectory(prefix='rp-kds-browser-') as tmp:
             admin.locator('.table').click();admin.get_by_role('button',name='Открыть счёт').click();admin.get_by_role('button',name='QR для гостя').click()
             qr=admin.get_by_role('textbox',name='Ссылка для гостя');expect(qr).to_be_visible()
             guest=new_page(390);guest.goto(qr.input_value());expect(guest).to_have_url(base+'/menu')
+            # A guest can ask for service before placing any order. Waiters must receive
+            # the very same existing request independently of their active food queue.
+            help_kitchen=staff('kitchen')
+            for width in (320,1100):
+                service=staff('waiter',width)
+                if width==320:service.route('**/api/orders/active',lambda route:route.fulfill(status=503,content_type='application/json',body='{"error":"food queue unavailable"}'))
+                service.goto(base+'/waiter')
+                if width==320:expect(service.locator('#queueConnection')).to_have_attribute('data-state','stale');expect(service.locator('#orderError')).to_contain_text('food queue unavailable')
+                for _ in range(2):
+                    guest.locator('#callWaiterBtn').click();guest.locator('#sendHelpBtn').click();expect(guest.locator('#toast')).to_contain_text('Запрос отправлен');expect(guest.locator('#helpModal')).not_to_have_class(re.compile(r'\bactive\b'))
+                expect(help_kitchen.locator('#helpCount')).to_have_text('1',timeout=12000)
+                expect(service.locator('#helpCount')).to_have_text('1',timeout=12000)
+                expect(service.locator('#helpRequestsContainer')).to_contain_text('Main · Стол: Table 1')
+                expect(service.locator('#readyOrders .order-card')).to_have_count(0)
+                with app.app_context():
+                    request=HelpRequest.query.filter_by(resolved=False).one();rid=request.id;vid=request.visit_id;assert Order.query.count()==0
+                link=service.locator('#helpRequestsContainer').get_by_role('link',name='Открыть счёт');expect(link).to_have_attribute('href','/pos?visit_id='+str(vid))
+                service.route('**/api/help-requests/active',lambda route:route.fulfill(status=503,content_type='application/json',body='{"error":"calls unavailable"}'))
+                service.get_by_role('button',name='Обновить вызовы').click();expect(service.locator('#helpError')).to_contain_text('calls unavailable')
+                expect(service.locator('#helpCount')).to_have_text('1');expect(service.locator('#helpRequestsContainer').get_by_role('button',name='Принято')).to_be_disabled()
+                service.unroute('**/api/help-requests/active');service.get_by_role('button',name='Обновить вызовы').click();expect(service.locator('#helpRequestsContainer').get_by_role('button',name='Принято')).to_be_enabled()
+                link.click();expect(service.locator('#visitTitle')).to_contain_text('Table 1');expect(service.locator('#detail')).to_contain_text('Гость вызвал официанта')
+                if width==320:
+                    service.goto(base+'/waiter');expect(service.locator('#helpCount')).to_have_text('1')
+                    ack=[];service.on('request',lambda r:ack.append(r.url) if r.method=='POST' and r.url.endswith('/resolve') else None)
+                    service.route('**/api/help-request/*/resolve',lambda route:route.abort('failed'),times=1);service.locator('#helpRequestsContainer').get_by_role('button',name='Принято').click()
+                    expect(service.locator('#helpActionError')).to_contain_text('Вызов ещё активен');expect(service.locator('#helpCount')).to_have_text('1');assert len(ack)==1
+                    with app.app_context():assert not db.session.get(HelpRequest,rid).resolved
+                    service.route('**/api/help-request/*/resolve',drop_reply,times=1);service.locator('#helpRequestsContainer').get_by_role('button',name='Принято').click()
+                    expect(service.locator('#helpCount')).to_have_text('0');expect(service.locator('#helpActionError')).to_contain_text('Вызов больше не активен');assert len(ack)==2
+                else:
+                    service.get_by_role('button',name='Принять вызов').click();expect(service.locator('#detail')).not_to_contain_text('Гость вызвал официанта')
+                    service.goto(base+'/waiter');expect(service.locator('#helpCount')).to_have_text('0')
+                expect(help_kitchen.locator('#helpCount')).to_have_text('0',timeout=12000)
+                with app.app_context():
+                    assert db.session.get(HelpRequest,rid).resolved and HelpRequest.query.filter_by(resolved=False).count()==0
+                assert service.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+                service.close()
+            help_kitchen.close()
+            print('PASS: QR guest call without order, kitchen/waiter/POS shared request, exact visit, independent failed call read, single acknowledgement, 320px and 1100px.')
             def add_variants(page,selector):
                 for label in ('Red','White'):
                     page.locator(selector).first.click();expect(page.locator('dialog')).to_be_visible()

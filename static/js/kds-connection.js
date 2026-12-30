@@ -98,5 +98,65 @@
         window.addEventListener('online',refresh);
         return {get fresh(){return fresh;},get generation(){return generation;},stale,confirmed,uncertain,reconcile,clearFeedback(){feedback.textContent='';}};
     }
-    window.KDSConnection={json,create,refreshQueue};
+    // Guest service calls use the existing shared queue in kitchen and POS.
+    // Keep them independent of the food queue: a table may call before ordering.
+    function helpRequests(headers,{openVisit=false}={}) {
+        const container=document.getElementById('helpRequestsContainer'),count=document.getElementById('helpCount');
+        const error=document.getElementById('helpError'),feedback=document.getElementById('helpActionError');
+        let rows=[],signature=null,fresh=false,resolving=false,generation=0,pending=null;
+        const queue=refreshQueue(read,()=>resolving);
+        function el(tag,classes,text){const node=document.createElement(tag);node.className=classes;if(text!=null)node.textContent=String(text);return node;}
+        function controls(){container.querySelectorAll('button').forEach(button=>button.disabled=!fresh||resolving);}
+        function stale(message){fresh=false;error.textContent=message;controls();}
+        function render(){
+            // Avoid replacing a staff member's focused control on unchanged polls.
+            const next=JSON.stringify(rows);
+            if(next!==signature){
+                signature=next;count.textContent=String(rows.length);container.replaceChildren();
+                if(!rows.length)container.append(el('p','text-light mb-0','Нет активных вызовов'));
+                for(const req of rows){
+                    const row=el('div','border rounded p-2 mb-2 d-flex flex-wrap gap-2 justify-content-between align-items-center');
+                    const info=el('div','');
+                    info.append(el('strong','',req.table_number?(req.room_name?req.room_name+' · ':'')+'Стол: '+req.table_number:'Без указания стола'));
+                    const time=new Date(req.created_at);
+                    info.append(el('br',''),el('small','text-light',Number.isFinite(time.getTime())?time.toLocaleTimeString('ru-RU'):'Время неизвестно'));
+                    const actions=el('div','d-flex flex-wrap gap-2');
+                    if(openVisit&&req.visit_id!=null){const link=el('a','btn btn-sm btn-outline-light','Открыть счёт');link.href='/pos?visit_id='+encodeURIComponent(req.visit_id);actions.append(link);}
+                    const button=el('button','btn btn-sm btn-outline-warning','Принято');button.type='button';button.addEventListener('click',()=>resolve(req.id));
+                    actions.append(button);row.append(info,actions);container.append(row);
+                }
+            }
+            controls();
+        }
+        async function read(){
+            const epoch=generation;
+            try{
+                const result=await json('/api/help-requests/active');
+                if(!Array.isArray(result)||result.some(req=>!req||!Number.isSafeInteger(req.id)||req.id<=0||req.visit_id!=null&&(!Number.isSafeInteger(req.visit_id)||req.visit_id<=0)))throw new Error('Некорректный список вызовов');
+                if(resolving||epoch!==generation||queue.pending||navigator.onLine===false)return false;
+                rows=result;fresh=true;error.textContent='';render();
+                if(pending){
+                    if(rows.some(req=>req.id===pending.id))feedback.textContent='Вызов ещё активен. Проверьте стол перед повторным подтверждением.';
+                    else feedback.textContent=pending.confirmed?'Вызов принят.':'Вызов больше не активен. Повтор не отправлен.';
+                    pending=null;
+                }
+                return true;
+            }catch(err){if(epoch===generation&&!resolving)stale('Список вызовов не подтверждён: '+err.message+'. Обновите вызовы.');return false;}
+        }
+        async function resolve(id){
+            if(!fresh||resolving||!rows.some(req=>req.id===id))return;
+            resolving=true;generation++;stale('Обновляем вызовы после действия.');feedback.textContent='';pending={id,confirmed:false};
+            try{
+                const result=await json('/api/help-request/'+encodeURIComponent(id)+'/resolve',{method:'POST',headers});
+                if(result?.status!=='ok')throw new Error('Некорректное подтверждение');
+                pending.confirmed=true;feedback.textContent='Вызов принят. Обновляем список.';
+            }catch(err){feedback.textContent='Ответ не подтверждён: '+err.message+'. Проверяем активные вызовы; повтор не отправляется.';}
+            finally{resolving=false;generation++;await queue.request();}
+        }
+        document.getElementById('refreshHelp').addEventListener('click',()=>queue.request());
+        window.addEventListener('offline',()=>{generation++;stale('Нет подключения. Вызовы могут измениться.');});
+        window.addEventListener('online',()=>queue.request());
+        return queue;
+    }
+    window.KDSConnection={json,create,refreshQueue,helpRequests};
 })();

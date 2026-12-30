@@ -34,6 +34,8 @@
         <p id="actionFeedback" class="text-light small" role="status" aria-live="polite"></p>
         <a class="btn btn-outline-light mb-3" href="/pos">← Залы и счета</a><h1 class="mb-4">🍽️ Панель официанта</h1>
 
+        {% include '_help_calls.html' %}
+
         <div class="row">
             <!-- Колонка "Готовятся" -->
             <div class="col-md-6 mb-4">
@@ -182,8 +184,9 @@
                 lastOrders=orders;connection.confirmed();renderOrders(orders);showError('orderError',null);return true;
             }catch(error){connection.stale();showError('orderError',error);return false;}
         }
-        loadOrders();
-        setInterval(loadOrders, 5000);
+        const helpQueue=KDSConnection.helpRequests(headers,{openVisit:true});
+        loadOrders();helpQueue.poll();
+        setInterval(()=>{loadOrders();helpQueue.poll();},5000);
     </script>
 </body>
 </html>
