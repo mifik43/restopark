@@ -329,7 +329,7 @@ def replay(key,digest,who):
     prior=PersonnelOperation.query.filter_by(request_key=key).one_or_none()
     if prior:
         if prior.actor_id!=who.id or prior.request_digest!=digest:raise ShiftError('Ключ операции уже использован для другого запроса',409)
-        return dict(prior.result,replayed=True)
+        return dict(prior.result,replayed=True,request_key=key)
     return None
 
 
@@ -399,7 +399,7 @@ def mutate(action,ident=None):
             reason=data.get('reason') or ('Личная отметка начала' if action=='clock_in' else 'Личная отметка окончания'),
             detail=dict(before=before,after=snapshot(shift)),result=result,created_at=now))
         db.session.commit()
-        return jsonify(dict(result,replayed=False))
+        return jsonify(dict(result,replayed=False,request_key=key))
     except ShiftError as exc:return error(str(exc),exc.status)
     except IntegrityError:
         db.session.rollback()

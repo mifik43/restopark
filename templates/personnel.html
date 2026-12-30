@@ -68,5 +68,5 @@
 {% else %}<tr><td colspan="6">Нет смен или событий за период</td></tr>{% endfor %}</tbody></table></div></article>{% endif %}
 <section><h2>{% if management %}Смены{% else %}Мой график{% endif %} · {{data.start}} — {{data.end}}</h2>
 <div class="shift-grid">{% for s in data.shifts %}{{shift_card(s)}}{% else %}<article>Нет назначенных смен за период.</article>{% endfor %}</div></section>
-{% endif %}</main><script defer src="{{ url_for('static',filename='js/personnel.js') }}"></script>
+{% endif %}</main><script defer src="{{ url_for('static',filename='js/financial-pending.js') }}"></script><script defer src="{{ url_for('static',filename='js/personnel.js') }}"></script>
 </body></html>

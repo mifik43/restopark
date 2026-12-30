@@ -87,5 +87,14 @@
         return id(body.supplier_id)&&body.supplier_id===supplierId&&record.kind===body.kind&&amount!==null&&BigInt(record.delta_kopecks)===amount*sign&&
             record.receipt_document_id===(body.receipt_document_id??null)&&record.return_id===(body.return_id??null)&&record.reverses_id===null;
     }
-    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt,supplierReceiptId,supplierRecord};
+    function personnelReceipt(pending,result){
+        if(!validBase(result)||!id(result.shift_id)||typeof pending.key!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pending.key)||result.request_key!==pending.key)return false;
+        if(pending.url==='/api/personnel/shifts')return result.revision===0&&['scheduled','missed'].includes(result.status);
+        const path=/^\/api\/personnel\/shifts\/([1-9]\d{0,9})\/(edit|cancel|clock_in|clock_out|supervisor_out)$/.exec(pending.url);
+        const revision=pending.data?.revision;
+        if(!path||Number(path[1])!==result.shift_id||!Number.isInteger(revision)||revision<0||revision>=2147483647||result.revision!==revision+1)return false;
+        const states={edit:['scheduled','missed'],cancel:['cancelled'],clock_in:['working'],clock_out:['completed'],supervisor_out:['completed']};
+        return states[path[2]].includes(result.status);
+    }
+    window.FinancialPending={persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt,supplierReceiptId,supplierRecord,personnelReceipt};
 })();

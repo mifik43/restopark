@@ -37,7 +37,8 @@ def test_acl_schedule_overlap_past_audit_and_replay(monkeypatch):
     assert create(w,wt,waiter).status_code==403
     key=str(uuid4());r=create(m,mt,waiter,key=key);assert r.status_code==200,r.json
     shift=r.json['shift_id']
-    assert create(m,mt,waiter,key=key).json['replayed']
+    assert r.json['request_key']==key
+    assert create(m,mt,waiter,key=key).json==dict(r.json,replayed=True)
     assert create(a,at,waiter,key=key).status_code==409
     assert create(m,mt,waiter,reason='other',key=key).status_code==409
     assert create(m,mt,waiter,start='2026-12-27T17:59',end='2026-12-27T20:00').status_code==409
@@ -76,7 +77,8 @@ def test_actual_marks_immutable_report_and_supervisor(monkeypatch):
     moment[0]=datetime(2026,12,27,5,45)
     key=str(uuid4());r=change(w,wt,shift,'clock_in',{'revision':0},key)
     assert r.status_code==200,r.json
-    assert change(w,wt,shift,'clock_in',{'revision':0},key).json['replayed']
+    assert r.json['request_key']==key and r.json['revision']==1 and r.json['status']=='working'
+    assert change(w,wt,shift,'clock_in',{'revision':0},key).json==dict(r.json,replayed=True)
     assert change(w,wt,shift,'clock_in',{'revision':0}).status_code==409
     assert change(m,mt,shift,'cancel',{'revision':1,'reason':'Нельзя'}).status_code==409
     assert change(m,mt,shift,'edit',{'revision':1,'planned_start':'2026-12-27T09:00','planned_end':'2026-12-27T17:00','reason':'Нельзя'}).status_code==409
@@ -149,3 +151,18 @@ def test_personnel_migration_preserves_existing_staff():
         upgrade(directory=str(root/'migrations'),revision='20261227_personnel')
         assert StaffUser.query.filter_by(username='existing_chef').count()==1
         assert PersonnelShift.query.count()==0 and PersonnelOperation.query.count()==0
+
+
+def test_legacy_personnel_journal_replay_acknowledges_original_request_key(monkeypatch):
+    monkeypatch.setitem(app.config,'RESTAURANT_TIMEZONE','Europe/Moscow')
+    monkeypatch.setattr('personnel.now_utc',lambda: datetime(2026,12,27,6,0))
+    manager,t=login('manager');waiter=staff_id('waiter')
+    key=str(uuid4());result=create(manager,t,waiter,key=key).json
+    assert result['request_key']==key and result['revision']==0
+    with app.app_context():
+        # The stored journal result intentionally retains its original shape.
+        event=PersonnelOperation.query.filter_by(request_key=key).one()
+        assert event.result=={k:v for k,v in result.items() if k not in ('request_key','replayed')}
+    assert create(manager,t,waiter,key=key).json==dict(result,replayed=True)
+    with app.app_context():
+        assert PersonnelShift.query.count()==1 and PersonnelOperation.query.count()==1

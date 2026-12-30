@@ -8,7 +8,7 @@ const vm=require('node:vm');
 const {test}=require('node:test');
 const sandbox={window:{}};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/js/financial-pending.js'),'utf8'),sandbox);
-const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt,supplierReceiptId,supplierRecord}=sandbox.window.FinancialPending;
+const {persist,cashReceipt,paymentReceipt,billReceipt,purchaseReceipt,stockReceipt,productionReceipt,supplierReceiptId,supplierRecord,personnelReceipt}=sandbox.window.FinancialPending;
 const pending={url:'/api/cash/shifts/2/movement',key:'00000000-0000-4000-8000-000000000001',body:{amount:50,revision:0,kind:'deposit',reason:'Synthetic'}};
 test('financial pending write requires exact readback, handles denied access and silent discard',()=>{
     const mem=new Map();
@@ -132,4 +132,23 @@ test('supplier acknowledgement requires exact immutable return or ledger record'
     assert.equal(supplierRecord(reverse,ackReverse,reversal,5),true);
     assert.equal(supplierRecord(reverse,ackReverse,{...reversal,reverses_id:2},5),false);
     assert.equal(supplierRecord(reverse,ackReverse,{...reversal,delta_kopecks:-1000},5),false);
+});
+
+
+test('personnel acknowledges the exact operation key, shift, revision and transition',()=>{
+    const key='00000000-0000-4000-8000-000000000001';
+    const creation={url:'/api/personnel/shifts',key,data:{employee_id:4}};
+    const created={request_key:key,shift_id:7,revision:0,status:'scheduled',replayed:false};
+    assert.equal(personnelReceipt(creation,created),true);
+    assert.equal(personnelReceipt({...creation,key:undefined},{...created,request_key:undefined}),false);
+    assert.equal(personnelReceipt(creation,{...created,status:'missed',replayed:true}),true);
+    for(const bad of [{request_key:'other'},{request_key:undefined},{shift_id:0},{shift_id:'7'},{revision:1},{status:'working'},{replayed:undefined}])assert.equal(personnelReceipt(creation,{...created,...bad}),false);
+    for(const [action,status] of Object.entries({edit:'scheduled',cancel:'cancelled',clock_in:'working',clock_out:'completed',supervisor_out:'completed'})){
+        const op={url:'/api/personnel/shifts/7/'+action,key,data:{revision:1}};
+        const ack={...created,status,revision:2,replayed:true};
+        assert.equal(personnelReceipt(op,ack),true);
+        for(const bad of [{shift_id:8},{revision:1},{status:'unknown'},{request_key:'other'},{replayed:'true'}])assert.equal(personnelReceipt(op,{...ack,...bad}),false);
+    }
+    assert.equal(personnelReceipt({url:'/api/personnel/shifts/7/edit',key,data:{revision:0}},{...created,revision:1,status:'missed'}),true);
+    assert.equal(personnelReceipt({url:'/api/personnel/shifts/7/edit',key,data:{revision:-1}},created),false);
 });
