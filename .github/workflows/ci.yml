@@ -139,6 +139,7 @@ jobs:
           KIOSK_VIEWPORT_WIDTH=320 python tests/browser_kiosk_smoke.py
           KIOSK_VIEWPORT_WIDTH=1100 python tests/browser_kiosk_smoke.py
           python tests/browser_reservations_smoke.py
+          python tests/browser_reservation_draft_smoke.py
           python tests/browser_kds_smoke.py
           python tests/browser_kds_focus_smoke.py
           python tests/browser_waiter_priority_smoke.py
