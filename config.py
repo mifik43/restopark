@@ -32,6 +32,15 @@ class Config:
     # Optional one-time bootstrap, never a compiled-in username/password.
     ADMIN_USERNAME = os.getenv('ADMIN_USERNAME')
     ADMIN_PASSWORD = os.getenv('ADMIN_PASSWORD')
+    # Optional developer feedback. One destination and sender are set only
+    # in the protected server environment, never by a website visitor.
+    DEVELOPER_FEEDBACK_TO = os.getenv('DEVELOPER_FEEDBACK_TO', '')
+    DEVELOPER_FEEDBACK_FROM = os.getenv('DEVELOPER_FEEDBACK_FROM', '')
+    DEVELOPER_FEEDBACK_SMTP_HOST = os.getenv('DEVELOPER_FEEDBACK_SMTP_HOST', '')
+    DEVELOPER_FEEDBACK_SMTP_PORT = os.getenv('DEVELOPER_FEEDBACK_SMTP_PORT', '')
+    DEVELOPER_FEEDBACK_SMTP_TLS = os.getenv('DEVELOPER_FEEDBACK_SMTP_TLS', 'starttls').lower()
+    DEVELOPER_FEEDBACK_SMTP_USERNAME = os.getenv('DEVELOPER_FEEDBACK_SMTP_USERNAME', '')
+    DEVELOPER_FEEDBACK_SMTP_PASSWORD = os.getenv('DEVELOPER_FEEDBACK_SMTP_PASSWORD', '')
     PRINTER_TYPE = os.getenv('PRINTER_TYPE', 'file')
     PRINTER_USB_VENDOR = int(os.getenv('PRINTER_USB_VENDOR', '0'), 0)
     PRINTER_USB_PRODUCT = int(os.getenv('PRINTER_USB_PRODUCT', '0'), 0)

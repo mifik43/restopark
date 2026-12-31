@@ -1,0 +1,18 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RESTOPARK · Написать разработчику</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/production.css') }}"></head>
+<body><header><div class="brand">RESTOPARK · ОБРАТНАЯ СВЯЗЬ</div><h1>Написать разработчику</h1><nav aria-label="Навигация"><a href="{{ url_for('workspace.page') }}">Рабочие разделы</a></nav></header>
+<main><article style="max-width:720px;margin:12px auto">
+<p>Опишите ошибку или предложите улучшение. Разработчик получит только введённую вами тему и сообщение по электронной почте.</p>
+<p class="notice">Не указывайте пароли, данные клиентов, банковские реквизиты или другую конфиденциальную информацию. Учётные данные сотрудника к сообщению автоматически не добавляются.</p>
+{% for message in get_flashed_messages(category_filter=['feedback_success']) %}<p role="status" class="notice">{{ message }}</p>{% endfor %}
+{% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+{% if not available %}<p class="warning">Отправка пока не настроена. Обратитесь к администратору сайта.</p>{% endif %}
+<form method="post" action="{{ url_for('developer_feedback.form') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<label for="topic">Тема<input id="topic" name="topic" type="text" maxlength="{{ topic_max }}" required value="{{ topic }}"></label>
+<label for="body">Сообщение<textarea id="body" name="body" rows="8" maxlength="{{ body_max }}" required>{{ body }}</textarea></label>
+<p class="small">Тема: до {{ topic_max }} символов. Сообщение: до {{ body_max }} символов.</p>
+<button type="submit" class="primary"{% if not available %} disabled{% endif %}>Отправить</button>
+</form>
+</article></main></body></html>

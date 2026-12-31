@@ -37,6 +37,7 @@ from purchases import init_purchases
 from planning import init_planning
 from losses import init_losses
 from workspace import init_workspace
+from developer_feedback import init_developer_feedback
 from personnel import init_personnel
 from suppliers import init_suppliers
 from supplier_settlements import init_supplier_settlements
@@ -87,6 +88,10 @@ def request_security():
         request_size = request.content_length
         if request.path.startswith('/api/game/'):
             max_request_size = 1024
+        elif request.path == '/developer-feedback':
+            max_request_size = 65536
+            if request_size is None:
+                return 'Слишком большой или неопределённый размер запроса.', 413
         elif request.path in ('/admin/login','/kiosk/pos'):
             max_request_size = 8192
         elif request.path.startswith('/api/'):
@@ -110,7 +115,7 @@ if not os.environ.get('SECRET_KEY'):
 
 @app.after_request
 def response_security(response):
-    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/costs','/production','/purchases','/planning','/losses','/workspace','/personnel','/suppliers','/supplier-returns','/supplier-settlements','/payments','/table/join','/kiosk','/healthz')) or request.path == '/menu':
+    if request.path.startswith(('/admin','/api','/kitchen','/waiter','/camera','/pos','/kds','/cash','/stock','/recipes','/costs','/production','/purchases','/planning','/losses','/workspace','/developer-feedback','/personnel','/suppliers','/supplier-returns','/supplier-settlements','/payments','/table/join','/kiosk','/healthz')) or request.path == '/menu':
         response.headers['Cache-Control'] = 'no-store'
     if request.path.startswith(('/table/join','/api/table/join','/pos','/api/pos','/kiosk','/api/kiosk')):
         response.headers['X-Robots-Tag']='noindex, nofollow'
@@ -1293,6 +1298,7 @@ init_purchases(app)
 init_planning(app)
 init_losses(app)
 init_workspace(app)
+init_developer_feedback(app)
 init_personnel(app)
 init_suppliers(app)
 init_supplier_settlements(app)

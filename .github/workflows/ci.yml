@@ -61,6 +61,7 @@ jobs:
             /planning.py
             /losses.py
             /workspace.py
+            /developer_feedback.py
             /security.py
             /security_models.py
             /personnel.py
@@ -160,6 +161,7 @@ jobs:
           python tests/browser_supplier_settlements_smoke.py
           python tests/browser_payments_smoke.py
           python tests/browser_workspace_losses_smoke.py
+          python tests/browser_developer_feedback_smoke.py
           python tests/browser_security_smoke.py
           python tests/browser_arcade_smoke.py
           python tests/browser_classic_games_smoke.py
