@@ -48,6 +48,30 @@ with tempfile.TemporaryDirectory(prefix='rp-kiosk-browser-') as tmp:
             def pair(url):
                 guest.locator('#kioskQr').fill(url);guest.locator('#kioskPairBtn').click()
             pair(url1);expect(guest.locator('body')).to_contain_text('Ваш стол: Table 1');expect(guest.locator('#kioskPairForm')).to_be_hidden();expect(guest.locator('.add-to-cart').first).to_be_enabled();assert guest.locator('.add-to-cart').first.bounding_box()['height']>=48
+            # Exercise actual category fadeIn phases deterministically. With
+            # the previous exact 48px min-height, Chromium could report
+            # 47.99993896484375 during a fractional translateY. Keep the
+            # original strict >=48 hit-area check above, with no tolerance.
+            fade_heights=guest.locator('.add-to-cart').first.evaluate("""button=>{
+                const section=button.closest('.category-section'),oldStyle=section.getAttribute('style');
+                section.style.animation='none';void section.offsetHeight;section.style.animation='fadeIn .3s';
+                const animation=section.getAnimations().find(a=>a.animationName==='fadeIn');
+                if(!animation)throw new Error('Expected category fadeIn');
+                animation.pause();
+                try{
+                    const heights=[];
+                    for(let t=0;t<=300;t+=3){
+                        animation.currentTime=t;
+                        heights.push(button.getBoundingClientRect().height);
+                    }
+                    return heights;
+                }finally{
+                    animation.cancel();
+                    if(oldStyle===null)section.removeAttribute('style');else section.setAttribute('style',oldStyle);
+                }
+            }""")
+            assert len(fade_heights)==101 and min(fade_heights)>=48,(width,min(fade_heights))
+            print('Kiosk touch geometry:',width,'101 fade frames, minimum height',min(fade_heights),flush=True)
             def add(name):guest.locator(f'.add-to-cart[data-name="{name}"]').click();guest.locator('#cartIcon').click();expect(guest.locator('.cart-item')).to_contain_text(name)
             add('Synthetic Soup');guest.locator('#closeCartBtn').click();guest.locator('.add-to-cart[data-name="Synthetic Salad"]').click();guest.locator('#cartIcon').click();expect(guest.locator('.cart-item')).to_have_count(2)
             keys=[];guest.on('request',lambda r:keys.append(r.headers.get('idempotency-key')) if r.method=='POST' and r.url.endswith('/api/order/create') else None)

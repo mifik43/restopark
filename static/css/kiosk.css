@@ -18,7 +18,9 @@ body.kiosk-guest, body.kiosk-pos, body.kiosk-login { font-size: 18px; }
 .kiosk-guest .kiosk-cart:disabled, .kiosk-guest button:disabled { opacity: .5; cursor: not-allowed; }
 .kiosk-guest .menu-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: 20px; }
 .kiosk-guest .card-title { font-size: clamp(19px, 2.5vw, 24px); }
-.kiosk-guest .add-to-cart { font-size: 18px; padding: 12px 18px; border-radius: 10px; }
+/* Keep at least 48 CSS pixels of actual hit area even during the base
+   press scale (.98) and the fractional-position category animation. */
+.kiosk-guest .add-to-cart { font-size: 18px; padding: 12px 18px; border-radius: 10px; height: auto; min-height: 50px; }
 .kiosk-guest .add-to-cart:enabled { color: white; background: #d32f2f; }
 .kiosk-guest .cart-content { max-width: 760px; max-height: 90vh; }
 .kiosk-guest .cart-item-controls button { width: 48px; min-height: 48px; font-size: 24px; }
