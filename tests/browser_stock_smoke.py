@@ -159,6 +159,39 @@ with tempfile.TemporaryDirectory(prefix='rp-stock-browser-') as tmp:
             warehouse.get_by_role('button',name='Остатки').click();warehouse.locator('#balanceWarehouse').select_option(label='Prep stock');expect(warehouse.locator('#balanceRows')).to_contain_text(re.compile(r'0(?:\.0+)? кг'));expect(warehouse.locator('#balanceRows .low-tag')).to_be_visible()
             with warehouse.expect_download() as downloaded: warehouse.get_by_role('link',name='Скачать CSV').click()
             assert downloaded.value.suggested_filename.endswith('.csv')
+            # The warehouse filter must never show a previous warehouse's
+            # balances / export link when its new request fails. Main and Prep
+            # have different actual balances in this isolated fixture.
+            expect(warehouse.locator('#balanceRows')).to_contain_text('Prep stock')
+            expect(warehouse.locator('#balanceCsv')).to_have_attribute('href','/api/stock/balances/export.csv?warehouse_id=2')
+            warehouse.route(re.compile(r'/api/stock/balances\?warehouse_id=1$'),lambda route:route.fulfill(status=503,content_type='application/json',body='{"error":"temporary balance filter failure"}'),times=1)
+            warehouse.locator('#balanceWarehouse').select_option(label='Main stock')
+            expect(warehouse.locator('#error')).to_contain_text('temporary balance filter failure')
+            print('Balance-filter failure state:',warehouse.locator('#balanceRows').inner_text(),warehouse.locator('#balanceCsv').get_attribute('href'),flush=True)
+            expect(warehouse.locator('#balanceRows')).not_to_contain_text('Prep stock',timeout=2000)
+            expect(warehouse.locator('#balanceRows')).to_contain_text('Не удалось загрузить остатки')
+            expect(warehouse.locator('#balanceCsv')).to_be_hidden()
+            assert warehouse.locator('#balanceCsv').get_attribute('href') is None
+            # Local search and minimum filter cannot resurrect stale rows or
+            # stale CSV. Retry loads the still-selected warehouse, no reset.
+            warehouse.locator('#balanceSearch').fill('Flour')
+            warehouse.locator('#lowOnly').check()
+            expect(warehouse.locator('#balanceRows')).to_contain_text('Не удалось загрузить остатки')
+            expect(warehouse.locator('#balanceRows')).not_to_contain_text('Prep stock')
+            expect(warehouse.locator('#balanceCsv')).to_be_hidden()
+            warehouse.locator('#refresh').click()
+            expect(warehouse.locator('#balanceCsv')).to_have_attribute('href','/api/stock/balances/export.csv?warehouse_id=1')
+            expect(warehouse.locator('#balanceWarehouse')).to_have_value('1')
+            expect(warehouse.locator('#balanceSearch')).to_have_value('Flour')
+            expect(warehouse.locator('#lowOnly')).to_be_checked()
+            # Main has more than the minimum, so a valid empty filter is not
+            # a load error. Removing low-only displays its real balance.
+            expect(warehouse.locator('#balanceRows')).to_contain_text('Нет остатков по выбранным условиям')
+            warehouse.locator('#lowOnly').uncheck()
+            expect(warehouse.locator('#balanceRows')).to_contain_text('Main stock')
+            expect(warehouse.locator('#balanceRows')).not_to_contain_text('Prep stock')
+            with warehouse.expect_download() as downloaded: warehouse.get_by_role('link',name='Скачать CSV').click()
+            assert downloaded.value.suggested_filename.endswith('.csv')
             assert not errors,errors
             print('PASS: stock browser quota blocks draft/post, lost draft and wrong document acknowledgement safely replay, HTML 409 retains pending, warehouse-bound inventory, receipt/edit/post, transfer, controlled writeoff, zero count, void, balances/movements CSV.')
             browser.close()

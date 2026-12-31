@@ -4,6 +4,7 @@ const manager=['admin','manager'].includes(document.body.dataset.role);
 const headers={'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]').content};
 const storageKey='restopark-stock-pending-v1-'+document.body.dataset.staffId;
 let lastType='receipt',baselineWarehouse=null;
+let balanceState='loading',balanceScope=null;
 let batches=[],batchCursor=null,traceLayer=null;
 let catalog={products:[],warehouses:[],suppliers:[]},balances=[],docs=[],moves=[],docCursor=null,moveCursor=null,selected=null,detail=null,editing=null,lines=[],baseline=new Map(),pending=null,pendingDurable=false,busy=false,tab='balances';
 const types={receipt:'Приход',transfer:'Перемещение',writeoff:'Списание',inventory:'Инвентаризация',production:'Производство'},statuses={draft:'Черновик',posted:'Проведён',void:'Аннулирован'},units={kg:'кг',g:'г',l:'л',ml:'мл',pcs:'шт'};
@@ -27,11 +28,33 @@ function emptyRow(cols,text){const tr=el('tr'),td=el('td',text,'small');td.colSp
 function showTab(name){tab=name;document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===name)));['balances','batches','documents','movements','catalog'].forEach(t=>$('tab-'+t).hidden=t!==name);}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{showTab(b.dataset.tab);if(b.dataset.tab==='batches')run(()=>loadBatches(true));});
 async function loadCatalog(){catalog=await api('/api/stock/catalog');renderCatalog();}
-async function loadBalances(){const id=$('balanceWarehouse').value;balances=(await api('/api/stock/balances'+(id?'?warehouse_id='+id:''))).balances;renderBalances();}
+async function loadBalances(){
+ const id=$('balanceWarehouse').value;balanceScope=id;balanceState='loading';balances=[];renderBalances();
+ try{const data=await api('/api/stock/balances'+(id?'?warehouse_id='+encodeURIComponent(id):''));
+  if(!Array.isArray(data.balances))throw new Error('Не удалось получить список остатков.');
+  balances=data.balances;balanceState='ready';
+ }catch(error){balanceState='error';throw error;}
+ finally{renderBalances();}
+}
 async function loadDocs(reset=true){const d=await api('/api/stock/documents'+(!reset&&docCursor?'?before_id='+docCursor:''));docs=reset?d.documents:[...docs,...d.documents.filter(x=>!docs.some(y=>y.id===x.id))];docCursor=d.next_before_id;renderDocs();}
 async function loadMoves(reset=true){const q=new URLSearchParams();if($('movementWarehouse').value)q.set('warehouse_id',$('movementWarehouse').value);if($('movementProduct').value)q.set('product_id',$('movementProduct').value);if(!reset&&moveCursor)q.set('before_id',moveCursor);const d=await api('/api/stock/movements?'+q);moves=reset?d.movements:[...moves,...d.movements.filter(x=>!moves.some(y=>y.id===x.id))];moveCursor=d.next_before_id;renderMoves();}
 async function refresh(){await loadCatalog();await loadBalances();await loadDocs();await loadMoves();await loadBatchAlert();if(tab==='batches')await loadBatches(true);if(selected&&!editing){detail=await api('/api/stock/documents/'+selected);renderDetail();}}
-function renderBalances(){const q=$('balanceSearch').value.toLocaleLowerCase('ru'),only=$('lowOnly').checked;const list=balances.filter(b=>(!only||b.low_stock)&&(b.name+' '+b.sku).toLocaleLowerCase('ru').includes(q));const n=$('balanceRows');n.replaceChildren(...list.map(b=>{const value=el('span',b.quantity+' '+units[b.base_unit]);if(b.low_stock)value.append(el('div','Ниже минимума','low-tag'));return tableRow([b.warehouse_name,b.sku,b.name,value,b.batches_consistent?b.usable_quantity+' '+units[b.base_unit]:'Требуется сверка',b.expired_quantity+' / '+b.unknown_expiry_quantity+' '+units[b.base_unit],b.minimum_quantity+' '+units[b.base_unit]],b.low_stock?'low':null);}));if(!list.length)n.append(emptyRow(7,'Нет остатков по выбранным условиям'));$('balanceCsv').href='/api/stock/balances/export.csv'+($('balanceWarehouse').value?'?warehouse_id='+$('balanceWarehouse').value:'');}
+function renderBalances(){
+ const id=$('balanceWarehouse').value,n=$('balanceRows'),csv=$('balanceCsv');
+ // The rows and the download link belong to the same successful warehouse
+ // request, not simply the most recent selection. Loading/failed states
+ // cannot be mistaken for an empty list or resurrected by local filters.
+ if(balanceState!=='ready'||balanceScope!==id){
+  csv.hidden=true;csv.removeAttribute('href');
+  n.replaceChildren(emptyRow(7,balanceState==='loading'&&balanceScope===id?'Загрузка остатков…':'Не удалось загрузить остатки выбранного склада. Нажмите «Обновить».'));
+  return;
+ }
+ const q=$('balanceSearch').value.toLocaleLowerCase('ru'),only=$('lowOnly').checked;
+ const list=balances.filter(b=>(!only||b.low_stock)&&(b.name+' '+b.sku).toLocaleLowerCase('ru').includes(q));
+ n.replaceChildren(...list.map(b=>{const value=el('span',b.quantity+' '+units[b.base_unit]);if(b.low_stock)value.append(el('div','Ниже минимума','low-tag'));return tableRow([b.warehouse_name,b.sku,b.name,value,b.batches_consistent?b.usable_quantity+' '+units[b.base_unit]:'Требуется сверка',b.expired_quantity+' / '+b.unknown_expiry_quantity+' '+units[b.base_unit],b.minimum_quantity+' '+units[b.base_unit]],b.low_stock?'low':null);}));
+ if(!list.length)n.append(emptyRow(7,'Нет остатков по выбранным условиям'));
+ csv.href='/api/stock/balances/export.csv'+(id?'?warehouse_id='+encodeURIComponent(id):'');csv.hidden=false;
+}
 function movementCost(m){const state=m.valuation_state;
  if(state==='known')return money(m.cost_kopecks);
  if(state==='partial')return 'Частично известно: '+money(m.known_cost_kopecks)+(m.unpriced_quantity!=null?' · Не оценено '+m.unpriced_quantity+' '+units[m.base_unit]:'');
